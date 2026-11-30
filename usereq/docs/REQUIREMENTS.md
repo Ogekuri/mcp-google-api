@@ -51,18 +51,19 @@ mcp-google-api/
 │       └── toolProfiles.ts      # tool -> Google API dependency profiles
 ├── tests/                       # node:test unit suites + smoke.test.ts (live e2e)
 ├── package.json
+├── eslint.config.js             # ESLint flat config (typescript-eslint base; checks src/ and tests/)
 ├── tsconfig.json
 └── tsup.config.ts
 ```
 
 Components and libraries (evidence: `package.json` `dependencies`/`devDependencies`, direct imports in `src/`):
 - `@modelcontextprotocol/sdk` ^1.32.0 — McpServer, StdioServerTransport, StreamableHTTPServerTransport (`src/core/BaseMcpServer.ts`).
-- `@googlemaps/places` ^2.1.0 — PlacesClient for Places API (New) (`src/services/NewPlacesService.ts`).
+- `@googlemaps/places` ^3.1.0 — PlacesClient for Places API (New) (`src/services/NewPlacesService.ts`).
 - `@googlemaps/google-maps-services-js` ^3.4.0 — legacy Client for geocode/reverse-geocode/timezone/elevation (`src/services/toolclass.ts`).
 - `express` ^4.21.2 — HTTP server hosting `/mcp` (`src/core/BaseMcpServer.ts`).
 - `yargs` ^17.7.2 — CLI command parsing (`src/cli.ts`).
 - `zod` ^3.25.0 — tool input schemas (`src/tools/maps/*.ts`, `src/config.ts`).
-- Dev toolchain: `typescript` ^5.7.3, `tsup` ^8.4.0 (ESM build), `tsx` ^4.19.2 (test runner).
+- Dev toolchain: `typescript` ^5.7.3, `tsup` ^8.4.0 (ESM build), `tsx` ^4.19.2 (test runner), `typescript-eslint` ^8.72.1 (ESLint linting via `eslint.config.js`).
 
 ## 2. Project Requirements
 
@@ -234,6 +235,7 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 - **PKG-143**: `scripts/pre-release-check.sh` MUST record the pre-run `git status --porcelain --ignored` snapshot after `--install` provisioning, so provisioning never changes the integrity baseline.
 - **PKG-144**: After `--install` provisioning, the PKG-081 toolchain validation MUST run unchanged and MUST name every prerequisite that is still missing.
 - **PKG-145**: `scripts/pre-release-check.sh` MUST reject every argument other than `--install` with a FAILED usage diagnostic on stderr and a non-zero exit status.
+- **PKG-146**: `package.json` MUST define a `lint` script that runs ESLint over `src/` and `tests/` through the `eslint.config.js` flat configuration and MUST exit non-zero on any lint finding.
 
 ## 3. Requirements
 
@@ -587,3 +589,4 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 - **TST-037**: MUST verify REQ-235 by running `npm test` (`tests/registrationBinding.unit.test.ts`): a source-checkout or `_npx` entrypoint yields a refusal naming `npm install -g mcp-google-api@latest` and no registration write.
 - **TST-038**: MUST verify PKG-140/PKG-141/PKG-142/PKG-143/PKG-144/PKG-145 by running `npm test` (`tests/preReleaseCheck.unit.test.ts`): stubbed-`npm` sandbox runs assert no install in default mode, `npm ci` provisioning under `--install`, provisioning failure aborting in the `provisioning` phase, an unchanged integrity baseline after provisioning, and rejection of unsupported arguments.
 - **TST-039**: MUST verify REQ-242/REQ-243 by running `npm test` (`tests/configTableRenderer.unit.test.ts`, `tests/configRenderer.unit.test.ts`, `tests/configCommands.unit.test.ts`): structural validators accept only rounded-corner borders with the `╞═╪═╡` header separator and golden comparisons assert the new table border style; pass when all assertions hold.
+- **TST-040**: MUST verify PKG-146 by running `npm run lint` from the repository root after `npm ci`; pass requires exit status 0 with no ESLint findings for `src/` and `tests/`.
