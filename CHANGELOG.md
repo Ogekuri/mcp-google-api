@@ -1,29 +1,26 @@
 # Changelog
 
+## [0.27.1](https://github.com/Ogekuri/mcp-google-api/compare/v0.27.0..v0.27.1) - 2026-11-30
+### 🚜  Changes
+- add npm lint script and align SRS ESLint entries [useReq] *(lint)*
+  PKG-146 new: package.json lint script runs ESLint over src/ and tests/ via the
+  eslint.config.js flat configuration, failing non-zero on findings; verify
+  pipeline unchanged (PKG-019). TST-040 new: npm run lint exit-0 gate after npm ci.
+  SRS 1.2: repository tree gains eslint.config.js; dev toolchain inventory adds
+  typescript-eslint ^8.72.1 and corrects @googlemaps/places to ^3.1.0 (lockfile).
+  Bug fix: README blob/master absolute links moved to blob/main, restoring the
+  PKG-114/PKG-034 contract tests (docsContract, npmPublishContract).
+  Verification: npm run lint exit 0 (no findings); npm run typecheck clean;
+  npm test 237/237 pass (base was 235/237); req-static-check surface unchanged
+  (zero src/tests delta; per-file tsc findings pre-exist without tsconfig context).
+
 ## [0.27.0](https://github.com/Ogekuri/mcp-google-api/compare/v0.26.0..v0.27.0) - 2026-11-30
 ### ⛰️  Features
-- add npm lint script and align SRS ESLint toolchain entries [useReq] *(lint)*
-  PKG-146 new: package.json lint script runs ESLint over src/ and tests/ through the
-  eslint.config.js flat configuration, failing non-zero on any finding; verify pipeline
-  unchanged (PKG-019). TST-040 new: npm run lint exit-0 gate after npm ci.
-  SRS 1.2: repository tree gains eslint.config.js; dev toolchain inventory adds
-  typescript-eslint ^8.72.1 and corrects @googlemaps/places ^2.1.0 to ^3.1.0
-  (package-lock 3.1.0, NewPlacesService comment).
-  Verification: npm run lint exit 0; npm run typecheck clean; npm test 237/237 pass;
-  req-static-check eslint OK via project config; per-file tsc findings pre-existing
-  (default checker runs without the project tsconfig; zero src/tests delta vs base).
 - Update gitalias config.
 - add scripts/clean.sh build-artifact cleaner [useReq] *(clean)*
   PKG-094..PKG-101 new: standalone cwd-independent cleaner removing exactly the PKG-072 generated dist/ files, pruning emptied ancestor directories including dist/ itself, preserving non-generated entries and symlinks, idempotent absent-dist no-op, PASS/FAILED reporting, no install/publish/destructive-git; scripts/clean.sh new: EXIT-trapped temp list, NUL-delimited sweep, deepest-first rmdir pruning; TST-030 new: tests/cleanScript.unit.test.ts, 2 static + 6 sandbox tests (8 total); SRS 1.2 tree line updated for scripts/clean.sh
 
 ### 🐛  Bug Fixes
-- fix README absolute repository links from master to main [useReq] *(docs)*
-  PKG-114/PKG-034 contract tests failed on the base tree: docsContract expected the
-  absolute URL https://github.com/Ogekuri/mcp-google-api/blob/main/docs/TOOLS.md and
-  npmPublishContract expected the absolute URL .../blob/main/LICENSE, while README.md
-  still linked the blob/master/ URLs for TOOLS.md, CONFIGURATION.md, SKILLS_AUTHORING.md,
-  and LICENSE. Update the five README links to the blob/main/ absolute URLs.
-  Tests: npm test 237/237 pass (was 235/237 on the base tree).
 - Update .gitignore file.
 - link packaged skills into the temporary bundle root [useReq] *(mcp-google-api.sh)*
   The launcher rebuilt cli.js under <tmp>/build and package root <tmp> lacked skills/, so show/install/uninstall/api-key threw 'skills resources root not found' from resolveSkillsResourcesRoot (PKG-024, PRJ-018, REQ-117/REQ-118).\nThe launcher now links the repository skills/ tree at the private package root, read-only and never copied, so skills-consuming commands resolve <packageRoot>/skills exactly like the installed distribution; the EXIT trap still removes only the private temp dir (PRJ-027) and dist/ stays untouched (PRJ-025/PRJ-026).\nAdds a sandboxed reproducer test asserting the temporary package root exposes the skills payload.
@@ -761,6 +758,7 @@
 - \[0.25.0\]: https://github.com/Ogekuri/mcp-google-api/releases/tag/v0.25.0
 - \[0.26.0\]: https://github.com/Ogekuri/mcp-google-api/releases/tag/v0.26.0
 - \[0.27.0\]: https://github.com/Ogekuri/mcp-google-api/releases/tag/v0.27.0
+- \[0.27.1\]: https://github.com/Ogekuri/mcp-google-api/releases/tag/v0.27.1
 
 [0.2.0]: https://github.com/Ogekuri/mcp-google-api/releases/tag/v0.2.0
 [0.3.0]: https://github.com/Ogekuri/mcp-google-api/compare/v0.2.0..v0.3.0
@@ -787,3 +785,4 @@
 [0.25.0]: https://github.com/Ogekuri/mcp-google-api/compare/v0.24.0..v0.25.0
 [0.26.0]: https://github.com/Ogekuri/mcp-google-api/compare/v0.25.0..v0.26.0
 [0.27.0]: https://github.com/Ogekuri/mcp-google-api/compare/v0.26.0..v0.27.0
+[0.27.1]: https://github.com/Ogekuri/mcp-google-api/compare/v0.27.0..v0.27.1
