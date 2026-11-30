@@ -162,16 +162,18 @@ function padCell(text: string, width: number): string {
 /**
  * @brief Renders one box-drawing table as attached detail lines.
  * @details Column widths are the maximum display width of the header and all
- * cells plus one space of padding on both sides; the top border uses
- * `┌ ┬ ┐`, the header separator `├ ┼ ┤`, data rows `│`, and the bottom border
- * `└ ┴ ┘`, so `┬`, `┼`, and `┴` align with every `│` (REQ-217). An empty row
+ * cells plus one space of padding on both sides; the top border uses the
+ * rounded corners `╭ ┬ ╮`, the header separator is the double line `╞ ═ ╪ ╡`,
+ * data rows use `│`, and the bottom border uses the rounded corners
+ * `╰ ┴ ╯`, so `┬`, `╪`, and `┴` align with every `│` (REQ-217, REQ-242,
+ * REQ-243). An empty row
  * list returns no lines so empty collections omit the table entirely (REQ-218).
  * Cells carrying newlines or control characters are escaped before measuring
  * widths and are never truncated (REQ-210, REQ-218).
  * @param table {ConfigTable} Headers plus rows.
  * @return {string[]} Rendered lines without any tree prefix.
  * @note Complexity O(rows * columns). Pure.
- * @satisfies REQ-217, REQ-218
+ * @satisfies REQ-217, REQ-218, REQ-242, REQ-243
  */
 export function renderConfigTable(table: ConfigTable): string[] {
   const columnCount = table.headers.length;
@@ -193,20 +195,20 @@ export function renderConfigTable(table: ConfigTable): string[] {
     }
     return width;
   });
-  const segment = (index: number): string => "─".repeat(widths[index] + TABLE_PADDING * 2);
-  const border = (left: string, middle: string, right: string): string =>
-    left + widths.map((_width, index) => segment(index)).join(middle) + right;
+  const segment = (index: number, fill: string): string => fill.repeat(widths[index] + TABLE_PADDING * 2);
+  const border = (left: string, middle: string, right: string, fill: string = "─"): string =>
+    left + widths.map((_width, index) => segment(index, fill)).join(middle) + right;
   const line = (cells: readonly string[]): string =>
     "│" +
     widths
       .map((width, index) => " ".repeat(TABLE_PADDING) + padCell(cells[index] ?? "", width) + " ".repeat(TABLE_PADDING))
       .join("│") +
     "│";
-  const lines: string[] = [border("┌", "┬", "┐"), line(headers), border("├", "┼", "┤")];
+  const lines: string[] = [border("╭", "┬", "╮"), line(headers), border("╞", "╪", "╡", "═")];
   for (const row of rows) {
     lines.push(line(row));
   }
-  lines.push(border("└", "┴", "┘"));
+  lines.push(border("╰", "┴", "╯"));
   return lines;
 }
 

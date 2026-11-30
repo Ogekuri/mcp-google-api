@@ -82,23 +82,24 @@ function wrapCell(text: string, width: number): string[] {
 /**
  * @brief Render a box-drawing grid table with aligned and wrapped cells.
  * @details Column widths are the longest cell capped by `maxWidth`; the
- * header row is framed by the `┌─┬┐` top border and the `├─┼┤` separator,
+ * header row is framed by the rounded `╭─┬╮` top border and the double-line
+ * `╞═╪═╡` header separator,
  * data rows are emitted as `│`-delimited lines without inter-row borders,
- * the table closes with the `└─┴┘` bottom border, and multi-line cells are
- * padded to the row height (REQ-185, REQ-186).
+ * the table closes with the rounded `╰─┴╯` bottom border, and multi-line cells are
+ * padded to the row height (REQ-185, REQ-186, REQ-242, REQ-243).
  * @param headers {string[]} Column header labels.
  * @param rows {string[][]} Row cell values.
  * @param maxWidth {number} Maximum column width in characters.
  * @return {string} Rendered table text without trailing newline.
- * @satisfies REQ-185, REQ-186
+ * @satisfies REQ-185, REQ-186, REQ-242, REQ-243
  */
 export function renderAsciiTable(headers: string[], rows: string[][], maxWidth = MAX_CELL_WIDTH): string {
   const widths = headers.map((header, index) => {
     const lengths = [header.length, ...rows.map((row) => (row[index] ?? "").length)];
     return Math.max(1, Math.min(Math.max(...lengths), Math.max(1, maxWidth)));
   });
-  const borderLine = (left: string, middle: string, right: string): string =>
-    left + widths.map((width) => "─".repeat(width + 2)).join(middle) + right;
+  const borderLine = (left: string, middle: string, right: string, fill: string = "─"): string =>
+    left + widths.map((width) => fill.repeat(width + 2)).join(middle) + right;
   const renderRow = (cells: string[]): string[] => {
     const wrapped = cells.map((cell, index) => wrapCell(cell ?? "", widths[index]));
     const height = Math.max(...wrapped.map((part) => part.length));
@@ -109,11 +110,11 @@ export function renderAsciiTable(headers: string[], rows: string[][], maxWidth =
     }
     return lines;
   };
-  const output = [borderLine("┌", "┬", "┐"), ...renderRow(headers), borderLine("├", "┼", "┤")];
+  const output = [borderLine("╭", "┬", "╮"), ...renderRow(headers), borderLine("╞", "╪", "╡", "═")];
   for (const row of rows) {
     output.push(...renderRow(row));
   }
-  output.push(borderLine("└", "┴", "┘"));
+  output.push(borderLine("╰", "┴", "╯"));
   return output.join("\n");
 }
 

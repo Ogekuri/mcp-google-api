@@ -136,7 +136,7 @@ test("test_config_print_renders_contiguous_array_rows_and_detail_prefixes", () =
     assert.equal(runConfigPrintCommand({ home, streams: view, info: false }), 0);
     const text = view.out.join("");
     assert.match(text, /enabled = \(2 items \| row target: Settings:enabled:<Idx> \| add: Settings:enabled:\+\)/);
-    assert.match(text, /│ {3}┌─────┬──────────┐/);
+    assert.match(text, /│ {3}╭─────┬──────────╮/);
     assert.match(text, /│ {3}│ 0 {3}│ "pi" {5}│/);
     assert.match(text, /│ {3}│ 1 {3}│ "claude" │/);
     assert.equal(view.err.length, 0);

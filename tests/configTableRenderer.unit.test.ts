@@ -30,7 +30,7 @@ const CONTEXT: ConfigSchemaContext = {
 
 /**
  * @brief Computes the display-width offsets of the interior column boundaries.
- * @details A boundary is the display offset of every `┬`/`┼`/`┴`/`│` separator;
+ * @details A boundary is the display offset of every `┬`/`╪`/`┴`/`│` separator;
  * alignment is judged on display width, not character index, so wide characters
  * inside cells cannot hide a misaligned border (REQ-217).
  * @param line {string} Rendered table line.
@@ -40,7 +40,7 @@ function interiorBoundaries(line: string): number[] {
   const boundaries: number[] = [];
   let width = 0;
   for (const character of line) {
-    if (character === "┬" || character === "┼" || character === "┴") {
+    if (character === "┬" || character === "╪" || character === "┴") {
       boundaries.push(width);
     }
     width += displayWidth(character);
@@ -61,7 +61,7 @@ function analyzeLine(line: string): { separators: number[]; width: number; edges
   let width = 0;
   const characters = [...line];
   characters.forEach((character, index) => {
-    if (index > 0 && index < characters.length - 1 && ["│", "┬", "┼", "┴"].includes(character)) {
+    if (index > 0 && index < characters.length - 1 && ["│", "┬", "╪", "┴"].includes(character)) {
       separators.push(width);
     }
     width += displayWidth(character);
@@ -82,7 +82,7 @@ function validateTables(lines: string[], label: string): number {
   let tables = 0;
   let index = 0;
   while (index < lines.length) {
-    const start = lines[index].indexOf("┌");
+    const start = lines[index].indexOf("╭");
     if (start < 0) {
       index += 1;
       continue;
@@ -94,7 +94,7 @@ function validateTables(lines: string[], label: string): number {
       assert.ok(lines[cursor].startsWith(prefix), `${label}: table line lost its owner prefix: ${lines[cursor]}`);
       const content = lines[cursor].slice(prefix.length);
       block.push(content);
-      if (content.startsWith("└")) {
+      if (content.startsWith("╰")) {
         cursor += 1;
         break;
       }
@@ -105,11 +105,11 @@ function validateTables(lines: string[], label: string): number {
     for (const entry of analyzed) {
       assert.deepEqual(entry.separators, boundaries, `${label}: separator offsets must align on display width`);
       assert.equal(entry.width, analyzed[0].width, `${label}: every table line must share one width`);
-      assert.ok(["┌", "├", "└", "│"].includes(entry.edges[0]), `${label}: malformed left border`);
-      assert.ok(["┐", "┤", "┘", "│"].includes(entry.edges[1]), `${label}: malformed right border`);
+      assert.ok(["╭", "╞", "╰", "│"].includes(entry.edges[0]), `${label}: malformed left border`);
+      assert.ok(["╮", "╡", "╯", "│"].includes(entry.edges[1]), `${label}: malformed right border`);
     }
-    assert.ok(block[0].startsWith("┌") && block[0].endsWith("┐"), `${label}: malformed top border`);
-    assert.ok(block[block.length - 1].startsWith("└") && block[block.length - 1].endsWith("┘"), `${label}: malformed bottom border`);
+    assert.ok(block[0].startsWith("╭") && block[0].endsWith("╮"), `${label}: malformed top border`);
+    assert.ok(block[block.length - 1].startsWith("╰") && block[block.length - 1].endsWith("╯"), `${label}: malformed bottom border`);
     assert.equal(displayWidth(block[0]), displayWidth(block[block.length - 1]), `${label}: border widths must match`);
     tables += 1;
     index = cursor;
@@ -133,12 +133,12 @@ test("test_config_table_renderer_emits_rectangular_borders_padded_on_both_sides"
     ],
   };
   assert.deepEqual(renderConfigTable(table), [
-    "┌─────┬──────────┐",
+    "╭─────┬──────────╮",
     "│ Idx │ Value    │",
-    "├─────┼──────────┤",
+    "╞═════╪══════════╡",
     '│ 0   │ "pi"     │',
     '│ 1   │ "claude" │',
-    "└─────┴──────────┘",
+    "╰─────┴──────────╯",
   ]);
 });
 

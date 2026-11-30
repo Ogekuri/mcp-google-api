@@ -226,12 +226,12 @@ test("test_config_tree_renderer_attaches_a_selection_table_to_its_owner", () => 
   assert.deepEqual(lines, [
     "Root",
     "└── mode = \"automatic\" (default)",
-    "    ┌─────┬───────────┐",
+    "    ╭─────┬───────────╮",
     "    │ Sel │ Value     │",
-    "    ├─────┼───────────┤",
+    "    ╞═════╪═══════════╡",
     "    │ [*] │ automatic │",
     "    │ [ ] │ manual    │",
-    "    └─────┴───────────┘",
+    "    ╰─────┴───────────╯",
   ]);
   validateTreeStructure(lines, "selection table");
 });
@@ -252,11 +252,11 @@ test("test_config_tree_renderer_attaches_an_object_array_table", () => {
   assert.deepEqual(lines, [
     "Root",
     "└── rows = (1 row | cell target: Section:rows:<Idx>:<Field> | add: Section:rows:+)",
-    "    ┌─────┬───────────┬──────────┐",
+    "    ╭─────┬───────────┬──────────╮",
     "    │ Idx │ pattern   │ regex    │",
-    "    ├─────┼───────────┼──────────┤",
+    "    ╞═════╪═══════════╪══════════╡",
     '    │ 0   │ "VERSION" │ "[0-9]+" │',
-    "    └─────┴───────────┴──────────┘",
+    "    ╰─────┴───────────┴──────────╯",
   ]);
   validateTreeStructure(lines, "object array table");
 });
@@ -268,7 +268,7 @@ test("test_config_print_view_renders_an_empty_collection_hint_without_a_table", 
   const lines = renderConfigTree(view.root);
   const enabledLine = lines.find((line) => line.includes("enabled = "));
   assert.equal(enabledLine, '    ├── enabled = (empty list | add: --set Settings:enabled:+ "pi")');
-  assert.ok(!lines.some((line) => line.includes("┌")), "no table may be rendered for an empty collection");
+  assert.ok(!lines.some((line) => line.includes("╭")), "no table may be rendered for an empty collection");
   validateTreeStructure(lines, "empty collection");
 });
 

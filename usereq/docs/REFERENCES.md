@@ -1718,7 +1718,7 @@ flushing, or replacement fails; the temporary file is best-effort removed.
 
 ---
 
-# cliShow.ts | TypeScript | 247L | 8 symbols | 5 imports | 11 comments
+# cliShow.ts | TypeScript | 248L | 8 symbols | 5 imports | 11 comments
 > Path: `src/utils/cliShow.ts`
 - @brief Render the CLI Configuration and Installation Status report tables.
 - @details Builds the human-readable `show` output: a CLI Configuration
@@ -1748,24 +1748,25 @@ chunks, and greedily packs words without exceeding `width`.
 - @param width {number} Maximum line width in characters; MUST be positive.
 - @return {string[]} Rendered lines; `[""]` for an empty value.
 
-### fn `export function renderAsciiTable(headers: string[], rows: string[][], maxWidth = MAX_CELL_WIDTH): string` (L95-118)
+### fn `export function renderAsciiTable(headers: string[], rows: string[][], maxWidth = MAX_CELL_WIDTH): string` (L96-119)
 - @brief Render a box-drawing grid table with aligned and wrapped cells.
 - @details Column widths are the longest cell capped by `maxWidth`; the
-header row is framed by the `┌─┬┐` top border and the `├─┼┤` separator,
+header row is framed by the rounded `╭─┬╮` top border and the double-line
+`╞═╪═╡` header separator,
 data rows are emitted as `│`-delimited lines without inter-row borders,
-the table closes with the `└─┴┘` bottom border, and multi-line cells are
-padded to the row height (REQ-185, REQ-186).
+the table closes with the rounded `╰─┴╯` bottom border, and multi-line cells are
+padded to the row height (REQ-185, REQ-186, REQ-242, REQ-243).
 - @param headers {string[]} Column header labels.
 - @param rows {string[][]} Row cell values.
 - @param maxWidth {number} Maximum column width in characters.
 - @return {string} Rendered table text without trailing newline.
-- @satisfies REQ-185, REQ-186
+- @satisfies REQ-185, REQ-186, REQ-242, REQ-243
 
-### fn `const borderLine = (left: string, middle: string, right: string): string =>` (L100-111)
+### fn `const borderLine = (left: string, middle: string, right: string, fill: string = "─"): string =>` (L101-112)
 
-### fn `const renderRow = (cells: string[]): string[] =>` (L102-111)
+### fn `const renderRow = (cells: string[]): string[] =>` (L103-112)
 
-### fn `function buildCliRows(home?: string): string[][]` (L130-141)
+### fn `function buildCliRows(home?: string): string[][]` (L131-142)
 - @brief Build the CLI Configuration table rows.
 - @details One row per supported CLI in alphabetical registry order
 (antigravity, claude, codex, copilot, openclaw, opencode, pi; REQ-117):
@@ -1775,7 +1776,7 @@ directory (REQ-240).
 - @return {string[][]} `(CLI, Enabled, MCP Config Path, Skills Config Path)` rows.
 - @satisfies REQ-117, REQ-240
 
-### fn `function buildInstallRows(` (L158-192)
+### fn `function buildInstallRows(` (L159-193)
 - @brief Build the Installation Status table rows.
 - @details Emits rows only for enabled CLIs: one `Server` row for the
 managed `mcp-google-api` entry plus one `Skill` row per manifest skill,
@@ -1790,7 +1791,7 @@ debug-overlay-extended installed `SKILL.md` (REQ-158).
 - @return {string[][]} `(Type, Name, CLI, Enabled, Installed, Launcher)` rows.
 - @satisfies REQ-118, REQ-158, REQ-237, REQ-240, REQ-241
 
-### fn `function resolveExpectedLauncher(options:` (L204-213)
+### fn `function resolveExpectedLauncher(options:` (L205-214)
 - @brief Resolve the launcher `show` compares stored bindings against.
 - @details Returns the injected launcher unchanged, otherwise resolves the
 global installation tolerantly: an unresolvable root yields undefined so
@@ -1800,7 +1801,7 @@ the table degrades to presence-only status instead of failing (REQ-237).
 - @note Complexity O(1) plus one child round-trip on the resolution path.
 - @satisfies REQ-237
 
-### fn `export function buildCliShowReport(options:` (L228-245)
+### fn `export function buildCliShowReport(options:` (L229-246)
 - @brief Build the complete `show` report text.
 - @details Renders the CLI Configuration table (always, REQ-119) and the
 Installation Status table (empty when no CLI is enabled), in this order,
@@ -1817,13 +1818,13 @@ propagate so the command handler reports a JSON error.
 |Symbol|Kind|Vis|Lines|Sig|
 |---|---|---|---|---|
 |`wrapCell`|fn||55-80|function wrapCell(text: string, width: number): string[]|
-|`renderAsciiTable`|fn||95-118|export function renderAsciiTable(headers: string[], rows:...|
-|`borderLine`|fn||100-111|const borderLine = (left: string, middle: string, right: ...|
-|`renderRow`|fn||102-111|const renderRow = (cells: string[]): string[] =>|
-|`buildCliRows`|fn||130-141|function buildCliRows(home?: string): string[][]|
-|`buildInstallRows`|fn||158-192|function buildInstallRows(|
-|`resolveExpectedLauncher`|fn||204-213|function resolveExpectedLauncher(options:|
-|`buildCliShowReport`|fn||228-245|export function buildCliShowReport(options:|
+|`renderAsciiTable`|fn||96-119|export function renderAsciiTable(headers: string[], rows:...|
+|`borderLine`|fn||101-112|const borderLine = (left: string, middle: string, right: ...|
+|`renderRow`|fn||103-112|const renderRow = (cells: string[]): string[] =>|
+|`buildCliRows`|fn||131-142|function buildCliRows(home?: string): string[][]|
+|`buildInstallRows`|fn||159-193|function buildInstallRows(|
+|`resolveExpectedLauncher`|fn||205-214|function resolveExpectedLauncher(options:|
+|`buildCliShowReport`|fn||229-246|export function buildCliShowReport(options:|
 
 
 ---
@@ -2424,7 +2425,7 @@ another command, otherwise executes the action, records the exit code on
 
 ---
 
-# configRenderer.ts | TypeScript | 283L | 14 symbols | 0 imports | 17 comments
+# configRenderer.ts | TypeScript | 285L | 14 symbols | 0 imports | 17 comments
 > Path: `src/utils/configRenderer.ts`
 - @brief Deterministic renderer for every hierarchical configuration layout.
 - @details One recursive tree renderer and one display-width table formatter
@@ -2499,27 +2500,29 @@ uniform cell padding so every border character aligns (REQ-217).
 - @note Complexity O(n). Pure.
 - @satisfies REQ-217
 
-### fn `export function renderConfigTable(table: ConfigTable): string[]` (L176-211)
+### fn `export function renderConfigTable(table: ConfigTable): string[]` (L178-213)
 - @brief Renders one box-drawing table as attached detail lines.
 - @details Column widths are the maximum display width of the header and all
-cells plus one space of padding on both sides; the top border uses
-`┌ ┬ ┐`, the header separator `├ ┼ ┤`, data rows `│`, and the bottom border
-`└ ┴ ┘`, so `┬`, `┼`, and `┴` align with every `│` (REQ-217). An empty row
+cells plus one space of padding on both sides; the top border uses the
+rounded corners `╭ ┬ ╮`, the header separator is the double line `╞ ═ ╪ ╡`,
+data rows use `│`, and the bottom border uses the rounded corners
+`╰ ┴ ╯`, so `┬`, `╪`, and `┴` align with every `│` (REQ-217, REQ-242,
+REQ-243). An empty row
 list returns no lines so empty collections omit the table entirely (REQ-218).
 Cells carrying newlines or control characters are escaped before measuring
 widths and are never truncated (REQ-210, REQ-218).
 - @param table {ConfigTable} Headers plus rows.
 - @return {string[]} Rendered lines without any tree prefix.
 - @note Complexity O(rows * columns). Pure.
-- @satisfies REQ-217, REQ-218
+- @satisfies REQ-217, REQ-218, REQ-242, REQ-243
 
-### fn `const segment = (index: number): string => "─".repeat(widths[index] + TABLE_PADDING * 2)` (L196-208)
+### fn `const segment = (index: number, fill: string): string => fill.repeat(widths[index] + TABLE_PADDING * 2)` (L198-210)
 
-### fn `const border = (left: string, middle: string, right: string): string =>` (L197-208)
+### fn `const border = (left: string, middle: string, right: string, fill: string = "─"): string =>` (L199-210)
 
-### fn `const line = (cells: readonly string[]): string =>` (L199-208)
+### fn `const line = (cells: readonly string[]): string =>` (L201-210)
 
-### fn `function emitConfigNode(` (L228-245)
+### fn `function emitConfigNode(` (L230-247)
 - @brief Emits one real node and its subtree into a line accumulator.
 - @details Prefix segments come exclusively from `ancestorHasNext`: one
 `│ ` per ancestor with a later sibling, otherwise four spaces (REQ-209).
@@ -2534,7 +2537,7 @@ continuation segment (REQ-210). Complexity O(nodes + details).
 - @note Complexity O(subtree size). Pure.
 - @satisfies REQ-209, REQ-210
 
-### fn `export function renderConfigTree(root: ConfigRenderNode): string[]` (L258-269)
+### fn `export function renderConfigTree(root: ConfigRenderNode): string[]` (L260-271)
 - @brief Renders one configuration tree with an unconnected display root.
 - @details The root heading is printed without any tree marker and its own
 details use a simple four-space indent, so a requested subtree never invents
@@ -2545,7 +2548,7 @@ are emitted through the REQ-209 sibling algorithm (REQ-209, REQ-210).
 - @note Complexity O(nodes + details). Pure.
 - @satisfies REQ-209, REQ-210, REQ-212
 
-### fn `export function asConfigTableDetail(table: ConfigTable): ConfigDetail[]` (L280-283)
+### fn `export function asConfigTableDetail(table: ConfigTable): ConfigDetail[]` (L282-285)
 - @brief Attaches one table to a node detail list when it carries rows.
 - @details Returns an empty detail list for zero rows so empty collections show
 only their no-data action hint (REQ-218).
@@ -2564,13 +2567,13 @@ only their no-data action hint (REQ-218).
 |`displayWidth`|fn||111-117|export function displayWidth(text: string): number|
 |`escapeDetailText`|fn||129-146|export function escapeDetailText(text: string): string|
 |`padCell`|fn||158-160|function padCell(text: string, width: number): string|
-|`renderConfigTable`|fn||176-211|export function renderConfigTable(table: ConfigTable): st...|
-|`segment`|fn||196-208|const segment = (index: number): string => "─".repeat(wid...|
-|`border`|fn||197-208|const border = (left: string, middle: string, right: stri...|
-|`line`|fn||199-208|const line = (cells: readonly string[]): string =>|
-|`emitConfigNode`|fn||228-245|function emitConfigNode(|
-|`renderConfigTree`|fn||258-269|export function renderConfigTree(root: ConfigRenderNode):...|
-|`asConfigTableDetail`|fn||280-283|export function asConfigTableDetail(table: ConfigTable): ...|
+|`renderConfigTable`|fn||178-213|export function renderConfigTable(table: ConfigTable): st...|
+|`segment`|fn||198-210|const segment = (index: number, fill: string): string => ...|
+|`border`|fn||199-210|const border = (left: string, middle: string, right: stri...|
+|`line`|fn||201-210|const line = (cells: readonly string[]): string =>|
+|`emitConfigNode`|fn||230-247|function emitConfigNode(|
+|`renderConfigTree`|fn||260-271|export function renderConfigTree(root: ConfigRenderNode):...|
+|`asConfigTableDetail`|fn||282-285|export function asConfigTableDetail(table: ConfigTable): ...|
 
 
 ---

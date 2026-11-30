@@ -315,7 +315,7 @@
       - `resolveInstalledLauncher(deps?)`: best-effort global launcher for the binding comparison; an unresolvable root degrades to presence-only status (REQ-237) [`src/utils/installedLauncher.ts`]
       - `buildCliShowReport({ home, resourcesRoot, launcher?, launcherResolutionDeps? })`: two titled tables joined by a blank line; the Installation Status table carries the `Launcher` column, and every home-rooted configuration, skills, and launcher path renders as `~/...` (REQ-118, REQ-237, REQ-240) [`src/utils/cliShow.ts`]
         - `resolveExpectedLauncher(options)`: injected launcher, otherwise `resolveInstalledLauncher`; undefined when unresolvable [`src/utils/cliShow.ts`]
-        - `renderAsciiTable(headers, rows)`: wrapped fixed-width box-drawing grid (`┌─┬┐` top border, `├─┼┤` header separator, `│`-delimited rows without inter-row borders, `└─┴┘` bottom border; REQ-185, REQ-186) [`src/utils/cliShow.ts`]
+        - `renderAsciiTable(headers, rows)`: wrapped fixed-width box-drawing grid (`╭─┬╮` rounded top border, `╞═╪═╡` double-line header separator, `│`-delimited rows without inter-row borders, `╰─┴╯` rounded bottom border; REQ-185, REQ-186, REQ-242, REQ-243) [`src/utils/cliShow.ts`]
           - `wrapCell(text, width)`: word-boundary cell wrapping
         - `buildCliRows(home)`: one row per supported CLI in alphabetical registry order (enabled yes/no, `~/`-rooted MCP config path, `~/`-rooted skills path through `toHomeReference`; REQ-117, REQ-240)
           - `loadCliSettings(home)` (as TRACE-K enable path) [`src/utils/cliSettings.ts`]
@@ -363,7 +363,7 @@
       - `buildConfigPrintView(settings, context, path)` / `buildConfigInfoView(context, path)`: resolve the canonical path via `parseConfigPath(...)`, then build real schema nodes with marker-free headings plus attached details and tables [`src/utils/configView.ts`]
         - `parseConfigPath(path)`: case-sensitive section/parameter/index/`append`/`insert` grammar resolution with English diagnostics [`src/utils/configSchema.ts`]
         - `buildInfoParameterNode(...)` / `enabledAllowedValuesTable(...)` / `enabledToolsAllowedValuesTable(...)`: schema documentation, default/reset/set command details, and allowed-value tables [`src/utils/configView.ts`]
-        - `renderConfigTable(table)` / `asConfigTableDetail(table)`: display-width-measured box-drawing table lines, empty for zero rows [`src/utils/configRenderer.ts`]
+        - `renderConfigTable(table)` / `asConfigTableDetail(table)`: display-width-measured box-drawing table lines with rounded corners (`╭ ╮ ╰ ╯`) and the double-line header separator (`╞ ═ ╪ ╡`), empty for zero rows (REQ-217, REQ-242, REQ-243) [`src/utils/configRenderer.ts`]
         - `escapeDetailText(text)`: control-character escaping before width measurement [`src/utils/configRenderer.ts`]
       - `renderConfigTree(root)`: single recursive emission of `├── `/`└── `/`│   `/four-space segments derived from real sibling positions, with every attached detail line reusing the owning node continuation prefix [`src/utils/configRenderer.ts`]
     - `--print-raw` -> `runConfigPrintRawCommand(options)`: bootstrap then `readFileSync(settingsPath)`; the raw bytes are written to stdout unchanged with no tree formatting or re-serialization [`src/utils/configCli.ts`]
