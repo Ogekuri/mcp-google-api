@@ -14,12 +14,15 @@
 #  *    first and named together in one aggregated diagnostic that also names the `npm ci`
 #  *    remediation command, so a single run reports each missing prerequisite and how to restore it
 #  *    (PKG-081).
-#  * 2. `npm run check:publish-version` - publish version guard (PKG-017, PKG-057).
-#  * 3. `npm run typecheck` - TypeScript type surface (`tsc --noEmit`).
-#  * 4. `npm test` - full unit suite (live e2e excluded, TST-010).
-#  * 5. Test build (PKG-061): `node_modules/.bin/tsup --out-dir <private temp build directory>` emits
+#  * 2. Static source-code check (PKG-147, PKG-148): `cli-usereq static-check --prj-base <PROJECT BASE>`
+#  *    with stdout discarded to `/dev/null`; `<PROJECT BASE>` is the repository base path; the stage
+#  *    aborts naming `cli-usereq` when the program is not on `PATH` (PKG-148).
+#  * 3. `npm run check:publish-version` - publish version guard (PKG-017, PKG-057).
+#  * 4. `npm run typecheck` - TypeScript type surface (`tsc --noEmit`).
+#  * 5. `npm test` - full unit suite (live e2e excluded, TST-010).
+#  * 6. Test build (PKG-061): `node_modules/.bin/tsup --out-dir <private temp build directory>` emits
 #  *    the production ESM runtime bundle outside the repository working tree.
-#  * 6. Temporary artifact verification (PKG-080): the emitted `cli.js` entry MUST
+#  * 7. Temporary artifact verification (PKG-080): the emitted `cli.js` entry MUST
 #  *    exist, be non-empty, and pass `node --check`.
 #  * Cleanup and integrity (EXIT trap, PKG-084..PKG-086): the final `git status --porcelain --ignored`
 #  * output is compared with the pre-run snapshot (PKG-082) and the private temporary work directory is
@@ -38,7 +41,7 @@
 #  *       Runnable from any working directory; the repository root is resolved from the script location.
 #  * @satisfies PKG-058, PKG-059, PKG-060, PKG-061, PKG-062, PKG-080, PKG-081, PKG-082, PKG-083,
 #  *            PKG-084, PKG-085, PKG-086, PKG-087, PKG-088, PKG-089, PKG-123, PKG-124, PKG-140,
-#  *            PKG-141, PKG-142, PKG-143, PKG-144, PKG-145
+#  *            PKG-141, PKG-142, PKG-143, PKG-144, PKG-145, PKG-147, PKG-148
 #  */
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -280,6 +283,31 @@ run_preflight() {
 }
 
 # /**
+#  * @brief Runs the pre-flight static source-code check through the external `cli-usereq` CLI.
+#  * @details First release-gating stage of the pipeline (PKG-059). Requires the `cli-usereq` program
+#  * on `PATH` and aborts with a diagnostic naming it when absent (PKG-148). Otherwise executes
+#  * `cli-usereq static-check --prj-base <PROJECT BASE>` with `<PROJECT BASE>` bound to the absolute
+#  * repository base path `$REPO_ROOT` and stdout discarded to `/dev/null`, so the verbose checker
+#  * report never floods the gate log while its stderr diagnostics stay visible on failure (PKG-147).
+#  * Failure handling is explicit because `run_stage` invokes this function as a conditional command,
+#  * where `set -e` does not abort. Complexity O(static-check runtime).
+#  * @return {void} Returns only when the static source-code check exits 0.
+#  * @throws {exit 1} Via `fail` when `cli-usereq` is not on `PATH` (PKG-148) or the static check
+#  *         exits non-zero (PKG-147).
+#  * @side_effect Spawns the external `cli-usereq` child process; the child stdout is discarded.
+#  * @satisfies PKG-147, PKG-148
+#  */
+run_static_source_check() {
+  if ! command -v cli-usereq >/dev/null 2>&1; then
+    fail "required command not found on PATH: cli-usereq"
+  fi
+  log "static-source check: running: cli-usereq static-check --prj-base $REPO_ROOT (stdout discarded)"
+  if ! cli-usereq static-check --prj-base "$REPO_ROOT" >/dev/null; then
+    fail "cli-usereq static-check exited non-zero for the project base $REPO_ROOT"
+  fi
+}
+
+# /**
 #  * @brief Emits the production ESM bundle into the private temporary build directory.
 #  * @details Runs the installed `tsup` binary with `--out-dir $BUILD_DIR`, so the emitted entry never
 #  * touches the repository working tree (PKG-061). A `{ "type": "module" }` marker is
@@ -320,21 +348,18 @@ build_into_temp_dir() {
 #  * @side_effect Writes verification lines to stdout.
 #  */
 verify_temp_build() {
-  local entry
   local entry_path
   if [ -z "$BUILD_DIR" ] || [ ! -d "$BUILD_DIR" ]; then
     fail "temporary build directory is missing: ${BUILD_DIR:-<unset>}"
   fi
-  for entry in cli.js; do
-    entry_path="$BUILD_DIR/$entry"
-    if [ ! -f "$entry_path" ] || [ ! -s "$entry_path" ]; then
-      fail "temporary build entry missing or empty: $entry_path"
-    fi
-    if ! node --check "$entry_path"; then
-      fail "temporary build entry failed node --check: $entry_path"
-    fi
-    log "artifact verification: $entry exists, is non-empty, and passes node --check"
-  done
+  entry_path="$BUILD_DIR/cli.js"
+  if [ ! -f "$entry_path" ] || [ ! -s "$entry_path" ]; then
+    fail "temporary build entry missing or empty: $entry_path"
+  fi
+  if ! node --check "$entry_path"; then
+    fail "temporary build entry failed node --check: $entry_path"
+  fi
+  log "artifact verification: cli.js exists, is non-empty, and passes node --check"
 }
 
 # /**
@@ -455,6 +480,7 @@ parse_arguments "$@"
 run_preflight
 
 # Release-gating stages in mandatory order (PKG-059, PKG-080).
+run_stage 'static-source check' run_static_source_check
 run_stage 'publish-version guard' npm run check:publish-version
 run_stage 'typecheck' npm run typecheck
 run_stage 'unit tests' npm test

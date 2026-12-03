@@ -581,7 +581,7 @@ import { runWithContext } from "../utils/requestContext.js";
 
 ### iface `export interface SessionContext` (L25-28)
 
-### class `export class BaseMcpServer` (L30-246)
+### class `export class BaseMcpServer` (L30-245)
 - fn `const handleSessionRequest = async (req: Request, res: Response) =>` (L162-182)
 
 ## Symbol Index
@@ -589,7 +589,7 @@ import { runWithContext } from "../utils/requestContext.js";
 |---|---|---|---|---|
 |`ToolConfig`|iface||17-23|export interface ToolConfig|
 |`SessionContext`|iface||25-28|export interface SessionContext|
-|`BaseMcpServer`|class||30-246|export class BaseMcpServer|
+|`BaseMcpServer`|class||30-245|export class BaseMcpServer|
 |`BaseMcpServer.handleSessionRequest`|fn||162-182|const handleSessionRequest = async (req: Request, res: Re...|
 
 
@@ -3396,14 +3396,19 @@ import { loadCliSettings } from "./cliSettings.js";
 
 ## Definitions
 
-- fn `const green = (text: string): string => `${ANSI_GREEN}${text}${ANSI_RESET}`;` (L61)
+### fn `const green = (text: string): string => `${ANSI_GREEN}${text}${ANSI_RESET}`` (L61-161)
 - @brief Wraps diagnostic text in bright-green SGR sequences.
+- @brief Wraps diagnostic text in bright-red SGR sequences.
+- @param text {string} Plain diagnostic text.
 - @param text {string} Plain diagnostic text.
 - @return {string} Green-colored text terminated by an SGR reset.
-- fn `const red = (text: string): string => `${ANSI_RED}${text}${ANSI_RESET}`;` (L68)
+- @return {string} Red-colored text terminated by an SGR reset.
+
+### fn `const red = (text: string): string => `${ANSI_RED}${text}${ANSI_RESET}`` (L68-161)
 - @brief Wraps diagnostic text in bright-red SGR sequences.
 - @param text {string} Plain diagnostic text.
 - @return {string} Red-colored text terminated by an SGR reset.
+
 ### fn `export function buildDevelopUpgradeCommand(` (L153-161)
 - @brief Builds the package-manager command installing one GitHub release asset (REQ-171).
 - @details Produces `npm install -g <download base>/<tag>/mcp-google-api-<version>.tgz`,
@@ -3886,8 +3891,8 @@ forwarded `--force` forced-reinstall option, REQ-187); `--uninstall` ->
 ## Symbol Index
 |Symbol|Kind|Vis|Lines|Sig|
 |---|---|---|---|---|
-|`green`|fn||61|const green = (text: string): string => `${ANSI_GREEN}${t...|
-|`red`|fn||68|const red = (text: string): string => `${ANSI_RED}${text}...|
+|`green`|fn||61-161|const green = (text: string): string => `${ANSI_GREEN}${t...|
+|`red`|fn||68-161|const red = (text: string): string => `${ANSI_RED}${text}...|
 |`buildDevelopUpgradeCommand`|fn||153-161|export function buildDevelopUpgradeCommand(|
 |`PostUpgradeCliOutcome`|iface||196-205|export interface PostUpgradeCliOutcome|
 |`PostUpgradeInstallOutcome`|iface||212-217|export interface PostUpgradeInstallOutcome|
