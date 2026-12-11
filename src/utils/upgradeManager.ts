@@ -1,7 +1,7 @@
 /**
  * @fileoverview Idle-gated online version check and package self-upgrade
  * management commands (`--upgrade`, `--uninstall`, `--ver`, `--version`).
- * @details Adapted from the reference `skills` Python CLI semantics: the
+ * @details Management-command design: the
  * automatic registry check is made non-invasive through a persistent idle
  * cache that suppresses registry requests while the previously computed idle
  * deadline is still in the future (REQ-121); `--ver`/`--version` probe npm
@@ -16,8 +16,8 @@
  * REQ-190); in the default npm channel it reinstalls
  * the latest package via npm in every invocation without any pre-upgrade
  * version comparison (REQ-125, REQ-146), re-runs the upgraded
- * package's `install` child command with captured stdout so packaged skills
- * and MCP registrations refresh from the upgraded package (REQ-125, REQ-126),
+ * package's `install` child command with captured stdout so MCP registrations
+ * refresh from the upgraded package (REQ-125, REQ-126),
  * and prints a human-readable stdout summary with starting/updated versions,
  * install outcome, and per-CLI results (REQ-132, REQ-133, REQ-134, REQ-135);
  * `--uninstall` removes the globally installed package (REQ-127). Package-update
@@ -70,7 +70,7 @@ const red = (text: string): string => `${ANSI_RED}${text}${ANSI_RESET}`;
 /** Program-owned cache directory segment (never a shared/generic name). */
 export const IDLE_CACHE_DIR_NAME = "mcp-google-api";
 
-/** Idle-cache file name mirroring the reference skills CLI layout. */
+/** Idle-cache file name of the automatic update check (REQ-121, REQ-122). */
 export const IDLE_CACHE_FILE_NAME = "check_version_idle-time.json";
 
 /** Idle window applied when the executed check found a newer version (3600 s). */
@@ -169,7 +169,7 @@ export const PACKAGE_UNINSTALL_COMMAND: readonly string[] = [
 ];
 
 /**
- * @brief Child command refreshing skills/registrations after `--upgrade` (REQ-126).
+ * @brief Child command refreshing MCP registrations after `--upgrade` (REQ-126).
  * @details Invokes the globally installed bin of the package JUST upgraded by
  * `PACKAGE_UPGRADE_COMMAND` (REQ-125): the executable already on `PATH` in the
  * exact scenario where `--upgrade` runs, guaranteed to match the upgraded
@@ -200,8 +200,6 @@ export interface PostUpgradeCliOutcome {
   ok: boolean;
   /** Registered-server count from the child `install` summary; undefined when unknown. */
   server?: number;
-  /** Installed-skill count from the child `install` summary; undefined when unknown. */
-  skills?: number;
 }
 
 /**
@@ -515,8 +513,8 @@ export interface PackageManagerDeps {
  * @brief Options consumed by the management command handlers.
  * @details `currentVersion` backs the `--ver`/`--version` output, the forced
  * online check, and the starting version of the `--upgrade` summary; `home`
- * scopes the enabled-CLI settings read performed by the post-upgrade skill
- * installation; `channel` selects the `--upgrade` install source (`npm`
+ * scopes the enabled-CLI settings read performed by the post-upgrade MCP
+ * registration refresh; `channel` selects the `--upgrade` install source (`npm`
  * default; `develop` = latest tagged GitHub release, REQ-170, REQ-177);
  * `force` selects the `--upgrade` forced package re-download and complete
  * reinstallation via the channel-specific package-manager force flag
@@ -926,13 +924,13 @@ function parsePostUpgradeCliOutcomes(
 }
 
 /**
- * @brief Refreshes installed skills through the upgraded package after `--upgrade`.
+ * @brief Refreshes MCP registrations through the upgraded package after `--upgrade`.
  * @details When at least one CLI is enabled in the persisted settings, spawns
  * `mcp-google-api install` — the globally installed bin of the just-upgraded
  * package (`POST_UPGRADE_INSTALL_COMMAND`) — with captured child stdout
  * (stderr stays inherited so child diagnostics remain visible), so the
  * freshly upgraded package (not the running process, and never a stale npx
- * cache copy) re-synchronizes its packaged skills and MCP registrations into
+ * cache copy) re-synchronizes its MCP registrations into
  * every enabled CLI without echoing the child activity report (REQ-126). The captured payload is parsed into per-CLI outcomes;
  * missing or unparseable output falls back to the persisted enabled-CLI list
  * carrying the aggregate exit-code outcome (REQ-135). Spawn failures report
@@ -945,7 +943,7 @@ function parsePostUpgradeCliOutcomes(
  * @see loadCliSettings
  * @see parsePostUpgradeCliOutcomes
  */
-export function runPostUpgradeSkillInstall(
+export function runPostUpgradeInstall(
   options: Pick<ManagementCommandOptions, "home">,
   deps: PackageManagerDeps = {}
 ): PostUpgradeInstallOutcome {
@@ -990,7 +988,7 @@ export function runPostUpgradeSkillInstall(
  * the second line states the post-upgrade install outcome (success, failure
  * with exit code, or skip when no CLI is enabled); with processed CLIs it
  * appends one indented entry per CLI with its OK/FAILED result and the
- * reported server/skill counts when known. Pure; deterministic text.
+ * reported server counts when known. Pure; deterministic text.
  * @param previousVersion {string} Starting (pre-upgrade) package version.
  * @param updatedVersion {string} Updated package version; `unknown` when the registry probe failed (REQ-134).
  * @param outcome {PostUpgradeInstallOutcome} Post-upgrade install outcome.
@@ -1019,10 +1017,7 @@ export function renderUpgradeSummary(
       : `Post-upgrade install: FAILED (exit code ${outcome.exitCode}) for the following CLI(s):`
   );
   for (const entry of outcome.clis) {
-    const counts =
-      entry.server !== undefined || entry.skills !== undefined
-        ? ` (server: ${entry.server ?? 0}, skills: ${entry.skills ?? 0})`
-        : "";
+    const counts = entry.server === undefined ? "" : ` (server: ${entry.server})`;
     lines.push(`  - ${entry.cli}: ${entry.ok ? "OK" : "FAILED"}${counts}`);
   }
   return `${lines.join("\n")}\n`;
@@ -1152,7 +1147,7 @@ export async function runVersionCommand(
 }
 
 /**
- * @brief Handles `--upgrade`: channel selection, package reinstall, then refresh skills with a stdout summary.
+ * @brief Handles `--upgrade`: channel selection, package reinstall, then refresh MCP registrations with a stdout summary.
  * @details Develop channel (`options.channel === "develop"`, selected by the
  * `--develop` option or its equivalent `--dev` alias, REQ-170): skips the
  * registry comparison and the already-latest skip path entirely, always
@@ -1191,7 +1186,7 @@ export async function runVersionCommand(
  * @see runPackageUpdateCommand
  * @see buildDevelopUpgradeCommand
  * @see resolveUpdatedVersion
- * @see runPostUpgradeSkillInstall
+ * @see runPostUpgradeInstall
  * @see renderUpgradeSummary
  */
 export async function runUpgradeCommand(
@@ -1211,7 +1206,7 @@ export async function runUpgradeCommand(
     if (upgraded !== 0) {
       return upgraded;
     }
-    const outcome = runPostUpgradeSkillInstall(options, deps);
+    const outcome = runPostUpgradeInstall(options, deps);
     const stdout = deps.stdout ?? process.stdout;
     stdout.write(renderUpgradeSummary(options.currentVersion, githubProbe.version, outcome));
     return outcome.exitCode;
@@ -1226,7 +1221,7 @@ export async function runUpgradeCommand(
     return upgraded;
   }
   const updatedVersion = await resolveUpdatedVersion(options, deps);
-  const outcome = runPostUpgradeSkillInstall(options, deps);
+  const outcome = runPostUpgradeInstall(options, deps);
   const stdout = deps.stdout ?? process.stdout;
   stdout.write(renderUpgradeSummary(options.currentVersion, updatedVersion, outcome));
   return outcome.exitCode;
@@ -1236,7 +1231,7 @@ export async function runUpgradeCommand(
  * @brief Handles `--uninstall`: remove the globally installed package.
  * @details Runs `npm uninstall -g mcp-google-api` with inherited stdio and
  * returns the child exit code (spawn failures map to 1 with the manual
- * command hint, REQ-127, REQ-128). Managed skill/MCP removal stays the
+ * command hint, REQ-127, REQ-128). Managed MCP removal stays the
  * responsibility of the existing `uninstall` subcommand.
  * @param deps {ManagementCommandDeps} Optional spawner/logger overrides.
  * @return {number} Child exit code, or 1 when spawning failed.

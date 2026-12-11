@@ -13,7 +13,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { spawnSync, SpawnSyncReturns } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -23,7 +23,7 @@ import {
   formatServerRegistration,
   resolveInstalledLauncher,
 } from "../src/utils/installedLauncher.js";
-import { installEnabledCliResources, loadSkillsManifest } from "../src/utils/cliInstaller.js";
+import { installEnabledCliResources } from "../src/utils/cliInstaller.js";
 import {
   CLI_TARGETS,
   applyServerRegistration,
@@ -68,37 +68,24 @@ function createPrefixSpawnStub(prefix: string | undefined): typeof spawnSync {
 }
 
 /**
- * @brief Build an isolated home plus packaged skills root.
- * @details Writes one manifest skill and enables the `pi` CLI, then returns the
- * fixture roots. The MCP configuration is written by each test through
- * `applyServerRegistration`, so legacy and absolute bindings stay explicit.
+ * @brief Build an isolated home with the given CLIs enabled.
+ * @details Persists the enabled CLI set, then returns the fixture roots. The
+ * MCP configuration is written by each test through `applyServerRegistration`,
+ * so legacy and absolute bindings stay explicit.
  * @param enabled {string[]} Enabled CLI names persisted in the temporary settings.
- * @return {{ root: string; resourcesRoot: string; home: string; mcpConfigPath: string }} Fixture paths.
+ * @return {{ root: string; home: string; mcpConfigPath: string }} Fixture paths.
  */
 function createFixture(enabled: string[] = ["pi"]): {
   root: string;
-  resourcesRoot: string;
   home: string;
   mcpConfigPath: string;
 } {
   const root = mkdtempSync(join(tmpdir(), "mcp-google-api-binding-"));
-  const resourcesRoot = join(root, "skills");
-  const skillDir = join(resourcesRoot, "demo-skill");
-  mkdirSync(skillDir, { recursive: true });
-  writeFileSync(join(skillDir, "SKILL.md"), "---\nname: demo-skill\ndescription: demo\n---\n");
-  writeFileSync(
-    join(resourcesRoot, "manifest.json"),
-    JSON.stringify(
-      { version: 1, skills: [{ id: "demo-skill", name: "demo-skill", version: "1.0.0", language: "en", path: "demo-skill/SKILL.md", description: "demo" }] },
-      null,
-      2
-    ) + "\n"
-  );
   const home = join(root, "home");
   saveCliSettings({ enabled, apiKey: "", autoUpdate: true }, home);
   const configPath = CLI_TARGETS.pi.mcpConfigPath(home);
   mkdirSync(dirname(configPath), { recursive: true });
-  return { root, resourcesRoot, home, mcpConfigPath: configPath };
+  return { root, home, mcpConfigPath: configPath };
 }
 
 /**
@@ -171,7 +158,7 @@ test("test_install_writes_absolute_launcher_and_replaces_legacy_npx_entry", (t) 
   applyServerRegistration(CLI_TARGETS.pi, "mcp-google-api", legacy, fixture.home);
 
   const launcher: McpServerRegistration = { command: NODE_EXECUTABLE, args: [GLOBAL_LAUNCHER, "start", "--stdio"] };
-  const result = installEnabledCliResources({ home: fixture.home, resourcesRoot: fixture.resourcesRoot, launcher });
+  const result = installEnabledCliResources({ home: fixture.home, launcher });
 
   assert.deepEqual(result.errors, []);
   assert.equal(result.summaries.length, 1);
@@ -180,7 +167,6 @@ test("test_install_writes_absolute_launcher_and_replaces_legacy_npx_entry", (t) 
   assert.equal(entry.command, NODE_EXECUTABLE);
   assert.deepEqual(entry.args, [GLOBAL_LAUNCHER, "start", "--stdio"]);
   assert.equal(JSON.stringify(entry).includes("npx"), false);
-  assert.equal(loadSkillsManifest(fixture.resourcesRoot).length, 1);
 });
 
 test("test_install_persists_no_registration_when_launcher_unresolved", (t) => {
@@ -191,7 +177,6 @@ test("test_install_persists_no_registration_when_launcher_unresolved", (t) => {
     () =>
       installEnabledCliResources({
         home: fixture.home,
-        resourcesRoot: fixture.resourcesRoot,
         launcherResolutionDeps: { spawn: createPrefixSpawnStub(undefined), existsSync: () => true },
       }),
     /npm install -g mcp-google-api@latest/
@@ -205,13 +190,13 @@ test("test_show_marks_legacy_binding_stale_and_reports_resolved_launcher", (t) =
   const launcher: McpServerRegistration = { command: NODE_EXECUTABLE, args: [GLOBAL_LAUNCHER, "start", "--stdio"] };
 
   applyServerRegistration(CLI_TARGETS.pi, "mcp-google-api", { command: "npx", args: ["-y", "mcp-google-api", "start", "--stdio"] }, fixture.home);
-  const staleReport = buildCliShowReport({ home: fixture.home, resourcesRoot: fixture.resourcesRoot, launcher });
+  const staleReport = buildCliShowReport({ home: fixture.home, launcher });
   assert.match(staleReport, /Launcher/);
   assert.match(staleReport, /STALE/);
   assert.match(staleReport, /npx -y mcp-google-api start --stdio/);
 
   applyServerRegistration(CLI_TARGETS.pi, "mcp-google-api", launcher, fixture.home);
-  const boundReport = buildCliShowReport({ home: fixture.home, resourcesRoot: fixture.resourcesRoot, launcher });
+  const boundReport = buildCliShowReport({ home: fixture.home, launcher });
   assert.match(boundReport, /OK/);
   assert.equal(boundReport.includes("STALE"), false);
   assert.match(boundReport, /bin\/mcp-google-api\.mjs/);

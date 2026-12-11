@@ -13,7 +13,7 @@
  * - `.gitignore` MUST NOT carry a plain `dist/` exclusion that would drop the committed tarball, and
  *   no other `dist/` output may be re-included (PKG-090, PKG-091).
  * - The CTN-009 `!tools/` and CTN-010 `!bin/` exceptions MUST stay at the tail of the
- *   included-paths section, after the `skills/` re-inclusion (PKG-092).
+ *   included-paths section, after the `dist/` re-inclusions (PKG-092).
  * - `tools/check-release-artifacts.mjs` rejects every packed `*.tgz` entry at any path, so no
  *   package archive is nested inside the packed payload (PKG-093).
  */
@@ -100,8 +100,8 @@ test("gitignore keeps the dist release directories out of the exclusion section"
 });
 
 test("gitignore keeps the tools and bin exceptions at the tail of the included-paths section", () => {
-  // PKG-092: the skills and dist re-inclusions precede the CTN-009 `!tools/` and CTN-010 `!bin/`
-  // exceptions, which remain the last include rules of the section.
+  // PKG-092: the dist re-inclusions precede the CTN-009 `!tools/` and CTN-010 `!bin/`
+  // exceptions, which remain the last include rules of the section; no `skills/` re-inclusion exists.
   // Arrange
   const lines = gitignoreLines(readFileSync(GITIGNORE_PATH, "utf-8"));
   // Act
@@ -111,14 +111,13 @@ test("gitignore keeps the tools and bin exceptions at the tail of the included-p
   const binIndex = lines.indexOf("!bin/");
   // Assert
   for (const [name, index] of [
-    ["!skills/", skillsIndex],
     [REQUIRED_TARBALL_INCLUSION, distIndex],
     ["!tools/", toolsIndex],
     ["!bin/", binIndex],
   ] as const) {
     assert.equal(index >= 0, true, `.gitignore must contain the rule "${name}" (PKG-092)`);
   }
-  assert.equal(skillsIndex < toolsIndex, true, `"!skills/" must precede "!tools/" (PKG-092)`);
+  assert.equal(skillsIndex, -1, `.gitignore must not re-include "skills/"`);
   assert.equal(distIndex < toolsIndex, true, `${REQUIRED_TARBALL_INCLUSION} must precede "!tools/" (PKG-092)`);
   assert.equal(toolsIndex < binIndex, true, `"!tools/" must precede "!bin/" (PKG-092)`);
 });

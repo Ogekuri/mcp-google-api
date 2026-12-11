@@ -11,10 +11,9 @@
  * library entry, because the only runtime entry is the `bin` launcher (PKG-035); `CHANGELOG.md`
  * shipped through the `files` allowlist (PKG-036); package-lock.json root `name`/`version`
  * identity with package.json (PKG-037) plus root `bin` launcher-map identity with package.json
- * (PRJ-020 regression guard); packed paths restricted to the `bin/`, `dist/`, and `skills/`
+ * (PRJ-020 regression guard); packed paths restricted to the `bin/` and `dist/`
  * runtime prefixes plus npm-invariant metadata files while excluding tests, local configuration,
- * secret files, and skills authoring documentation, with every `skills/` entry limited to
- * `manifest.json` or a `<skill-id>/` file (PKG-038, PKG-075); the `bin`/`dist`/`skills` `files`
+ * secret files, and every `skills/` entry (PKG-038, PKG-075); the `bin`/`dist` `files`
  * allowlist with the `!dist/*.tgz` exclusion that keeps the committed release tarball out of any
  * repack (PKG-102, PKG-116); a packed `dist/` tree holding at most the
  * single runtime bundle `dist/cli.js` (PKG-078); no `private: true` publication blocker
@@ -60,13 +59,10 @@ const PACK_ALLOWED_INVARIANTS: ReadonlySet<string> = new Set([
 ]);
 
 /** Pack allowlist: directory prefixes whose contents are runtime-shippable (PKG-038). */
-const PACK_ALLOWED_PREFIXES: readonly string[] = ["bin/", "dist/", "skills/"];
+const PACK_ALLOWED_PREFIXES: readonly string[] = ["bin/", "dist/"];
 
-/** Skills-root payload prefix: only the manifest and `<skill-id>/` files are runtime payload (PKG-024, PKG-075). */
-const SKILLS_ROOT_PREFIX = "skills/";
-
-/** Sole file permitted directly under the skills root; every other root entry is authoring documentation. */
-const SKILLS_ROOT_MANIFEST = `${SKILLS_ROOT_PREFIX}manifest.json`;
+/** Non-runtime prefix that MUST be absent from every packed tarball (PKG-038, PKG-075). */
+const FORBIDDEN_SKILLS_PREFIX = "skills/";
 
 /** The single JavaScript artifact the packed `dist/` tree may hold (PKG-078). */
 const RUNTIME_BUNDLE = "dist/cli.js";
@@ -167,22 +163,6 @@ function isAllowedPackPath(path: string): boolean {
   return PACK_ALLOWED_INVARIANTS.has(path) || PACK_ALLOWED_PREFIXES.some((prefix) => path.startsWith(prefix));
 }
 
-/**
- * @brief Classifies one packed skills-root path as runtime payload.
- * @details True for the skills manifest and for any file inside a `<skill-id>/` directory; root-level
- * authoring documents are not runtime payload and MUST NOT be published (PKG-038, PKG-075). Pure;
- * complexity O(n) in path length.
- * @param path {string} Packed tarball path.
- * @return {boolean} True when the entry is skills runtime payload.
- */
-function isSkillsRuntimePayload(path: string): boolean {
-  if (path === SKILLS_ROOT_MANIFEST) {
-    return true;
-  }
-  const segments = path.slice(SKILLS_ROOT_PREFIX.length).split("/");
-  return segments.length >= 2 && segments.every((segment) => segment.length > 0);
-}
-
 test("test_package_json_declares_current_spdx_license_id", () => {
   // PKG-033: the deprecated SPDX id GPL-3.0 is replaced by GPL-3.0-only.
   // Arrange
@@ -234,17 +214,18 @@ test("test_package_json_declares_no_library_entry", () => {
 });
 
 test("test_files_allowlist_ships_changelog_and_runtime_assets", () => {
-  // PKG-036/PKG-116: the files allowlist declares CHANGELOG.md plus the bin, dist, and skills
-  // runtime prefixes required by the published package, and negates the committed dist tarball so
-  // a repack never nests the release archive (PKG-093).
+  // PKG-036/PKG-116: the files allowlist declares CHANGELOG.md plus the bin and dist
+  // runtime prefixes required by the published package, negates the committed dist tarball so
+  // a repack never nests the release archive (PKG-093), and declares no `skills` entry.
   // Arrange
   const manifest = loadPackageManifest();
   // Act
   const files: string[] = Array.isArray(manifest.files) ? manifest.files.map(String) : [];
   // Assert
-  for (const required of ["CHANGELOG.md", "bin", "dist", "skills"]) {
+  for (const required of ["CHANGELOG.md", "bin", "dist"]) {
     assert.equal(files.includes(required), true, `files allowlist must include "${required}" (PKG-116)`);
   }
+  assert.equal(files.includes("skills"), false, 'files allowlist must not include "skills" (PKG-116)');
   assert.equal(files.includes("docs"), false, 'files allowlist must not include "docs" (PKG-038: non-runtime)');
   assert.equal(
     files.includes("!dist/*.tgz"),
@@ -364,8 +345,8 @@ test("test_prepare_lifecycle_script_provides_dist_for_git_source_packs", () => {
 });
 
 test("test_packed_tarball_contents_follow_allowlist_policy", () => {
-  // PKG-038/PKG-075: every packed path stays inside the allowlist (invariants plus the bin, dist,
-  // and skills runtime prefixes); invariant metadata is present; tests, local configuration,
+  // PKG-038/PKG-075: every packed path stays inside the allowlist (invariants plus the bin and
+  // dist runtime prefixes); invariant metadata is present; tests, local configuration,
   // lockfile, secret-looking files, repository sources, and every archive are excluded.
   // PKG-078: any packed dist/ entry is exactly the single runtime bundle.
   // Arrange
@@ -403,21 +384,13 @@ test("test_packed_tarball_contents_follow_allowlist_policy", () => {
     if (path.startsWith("dist/")) {
       assert.equal(path, RUNTIME_BUNDLE, `packed dist/ entry "${path}" must be the single runtime bundle (PKG-078)`);
     }
-    if (path.startsWith(SKILLS_ROOT_PREFIX)) {
-      assert.equal(
-        isSkillsRuntimePayload(path),
-        true,
-        `packed skills entry "${path}" must be manifest.json or a <skill-id>/ file (PKG-038, PKG-075)`
-      );
-    }
   }
   for (const invariant of PACK_ALLOWED_INVARIANTS) {
     assert.equal(paths.includes(invariant), true, `tarball must ship invariant file "${invariant}"`);
   }
-  assert.equal(paths.some((path) => path.startsWith(SKILLS_ROOT_PREFIX)), true, "tarball must ship skills");
   assert.equal(
-    paths.includes(`${SKILLS_ROOT_PREFIX}README.md`),
+    paths.some((path) => path.startsWith(FORBIDDEN_SKILLS_PREFIX)),
     false,
-    "skills authoring guide must not be packed (PKG-038, PKG-075)"
+    "tarball must not ship any skills/ entry (PKG-038, PKG-075)"
   );
 });

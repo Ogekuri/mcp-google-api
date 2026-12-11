@@ -3,23 +3,14 @@
  * @brief Render the CLI Configuration and Installation Status report tables.
  * @details Builds the human-readable `show` output: a CLI Configuration
  * table covering every supported CLI (enabled state, MCP configuration
- * path, skills destination path) and an Installation Status table listing
- * the managed MCP server and every manifest skill per enabled CLI with
- * OK / MISSING / STALE detection. Both tables render as box-drawing grids
- * (REQ-185, REQ-186).
+ * path) and an Installation Status table listing the managed MCP server per
+ * enabled CLI with OK / MISSING / STALE detection. Both tables render as
+ * box-drawing grids (REQ-185, REQ-186).
  * @satisfies REQ-117, REQ-118, REQ-119, REQ-185, REQ-186
  */
 
-import { join } from "node:path";
 import { loadCliSettings, MCP_SERVER_NAME } from "./cliSettings.js";
-import {
-  CLI_TARGETS,
-  compareSkillTree,
-  readServerRegistration,
-  type CliTargetId,
-  type McpServerRegistration,
-} from "./cliTargets.js";
-import { loadSkillsManifest } from "./cliInstaller.js";
+import { CLI_TARGETS, readServerRegistration, type CliTargetId, type McpServerRegistration } from "./cliTargets.js";
 import {
   compareServerRegistration,
   formatServerRegistration,
@@ -30,8 +21,8 @@ import {
 
 /**
  * @brief Maximum rendered width of one table cell in characters.
- * @details Long values wrap on word boundaries, mirroring the reference
- * `skills show` renderer.
+ * @details Long values wrap on word boundaries so wide paths never break the
+ * grid alignment (REQ-185).
  */
 const MAX_CELL_WIDTH = 48;
 
@@ -47,7 +38,8 @@ const STATUS_STALE = "STALE";
 /**
  * @brief Wrap one cell value into fixed-width lines on word boundaries.
  * @details Collapses whitespace, splits overlong tokens into `width`-sized
- * chunks, and greedily packs words without exceeding `width`.
+ * chunks, and greedily packs words without exceeding `width`. Complexity
+ * O(n) in the cell text length.
  * @param text {string} Cell value to wrap.
  * @param width {number} Maximum line width in characters; MUST be positive.
  * @return {string[]} Rendered lines; `[""]` for an empty value.
@@ -86,7 +78,8 @@ function wrapCell(text: string, width: number): string[] {
  * `╞═╪═╡` header separator,
  * data rows are emitted as `│`-delimited lines without inter-row borders,
  * the table closes with the rounded `╰─┴╯` bottom border, and multi-line cells are
- * padded to the row height (REQ-185, REQ-186, REQ-242, REQ-243).
+ * padded to the row height (REQ-185, REQ-186, REQ-242, REQ-243). Complexity
+ * O(R * C * W) over rows, columns, and cell width.
  * @param headers {string[]} Column header labels.
  * @param rows {string[][]} Row cell values.
  * @param maxWidth {number} Maximum column width in characters.
@@ -122,10 +115,10 @@ export function renderAsciiTable(headers: string[], rows: string[][], maxWidth =
  * @brief Build the CLI Configuration table rows.
  * @details One row per supported CLI in alphabetical registry order
  * (antigravity, claude, codex, copilot, openclaw, opencode, pi; REQ-117):
- * enabled yes/no, `~/`-rooted MCP configuration path, and `~/`-rooted skills
- * directory (REQ-240).
+ * enabled yes/no and `~/`-rooted MCP configuration path (REQ-240).
+ * Complexity O(1) per supported CLI.
  * @param home {string | undefined} Home-directory override.
- * @return {string[][]} `(CLI, Enabled, MCP Config Path, Skills Config Path)` rows.
+ * @return {string[][]} `(CLI, Enabled, MCP Config Path)` rows.
  * @satisfies REQ-117, REQ-240
  */
 function buildCliRows(home?: string): string[][] {
@@ -136,58 +129,39 @@ function buildCliRows(home?: string): string[][] {
       target.id,
       enabled.has(id) ? "yes" : "no",
       toHomeReference(target.mcpConfigPath(home), home),
-      toHomeReference(target.skillsDir(home), home),
     ];
   });
 }
 
 /**
  * @brief Build the Installation Status table rows.
- * @details Emits rows only for enabled CLIs: one `Server` row for the
- * managed `mcp-google-api` entry plus one `Skill` row per manifest skill,
- * each with OK / MISSING / STALE detection. The server row compares the
- * stored launcher with the resolved global launcher and renders the stored
- * command line in the `Launcher` column with `~/`-rooted home references
- * (REQ-118, REQ-237, REQ-240). Skill comparison accepts both the plain and the
- * debug-overlay-extended installed `SKILL.md` (REQ-158).
+ * @details Emits one `mcp-google-api` server row per enabled CLI with
+ * OK / MISSING / STALE detection: the stored launcher is compared with the
+ * resolved global launcher and the stored command line is rendered in the
+ * `Launcher` column with `~/`-rooted home references (REQ-118, REQ-237,
+ * REQ-240, REQ-241). Complexity O(C) over the enabled CLI set.
  * @param home {string | undefined} Home-directory override.
- * @param resourcesRoot {string} Packaged skills resources root.
  * @param expected {McpServerRegistration | undefined} Resolved global launcher; omitted when unresolvable.
- * @return {string[][]} `(Type, Name, CLI, Enabled, Installed, Launcher)` rows.
- * @satisfies REQ-118, REQ-158, REQ-237, REQ-240, REQ-241
+ * @return {string[][]} `(Name, CLI, Enabled, Installed, Launcher)` rows.
+ * @satisfies REQ-118, REQ-237, REQ-240, REQ-241
  */
 function buildInstallRows(
   home: string | undefined,
-  resourcesRoot: string,
   expected: McpServerRegistration | undefined
 ): string[][] {
   const enabled = loadCliSettings(home).enabled;
-  const manifest = loadSkillsManifest(resourcesRoot);
   const rows: string[][] = [];
   for (const cli of enabled) {
     const target = CLI_TARGETS[cli as CliTargetId];
     if (target === undefined) continue;
     const binding = readServerRegistration(target, MCP_SERVER_NAME, home);
     rows.push([
-      "Server",
       MCP_SERVER_NAME,
       target.id,
       "yes",
       compareServerRegistration(binding, expected, home),
       formatServerRegistration(binding, home),
     ]);
-    for (const skill of manifest) {
-      rows.push([
-        "Skill",
-        skill.id,
-        target.id,
-        "yes",
-        compareSkillTree(join(resourcesRoot, skill.id), join(target.skillsDir(home), skill.id), {
-          ...(skill.debugPath === undefined ? {} : { debugPath: skill.debugPath }),
-        }),
-        "",
-      ]);
-    }
   }
   return rows;
 }
@@ -219,28 +193,26 @@ function resolveExpectedLauncher(options: {
  * Installation Status table (empty when no CLI is enabled), in this order,
  * separated by a blank line. The Installation Status table carries the
  * `Launcher` column and marks a stored binding `STALE` when it differs from
- * the resolved global launcher (REQ-118, REQ-237). Manifest load failures
- * propagate so the command handler reports a JSON error.
- * @param options {object} `{ home?, resourcesRoot, launcher?, launcherResolutionDeps? }`.
+ * the resolved global launcher (REQ-118, REQ-237). Pure; no filesystem
+ * writes.
+ * @param options {object} `{ home?, launcher?, launcherResolutionDeps? }`.
  * @return {string} Report text with two titled tables.
- * @throws {Error} When the skills manifest cannot be loaded.
  * @satisfies REQ-117, REQ-118, REQ-119, REQ-237
  */
 export function buildCliShowReport(options: {
   home?: string;
-  resourcesRoot: string;
   launcher?: McpServerRegistration;
   launcherResolutionDeps?: InstalledLauncherDeps;
 }): string {
   const expected = resolveExpectedLauncher(options);
   return [
     "CLI Configuration",
-    renderAsciiTable(["CLI", "Enabled", "MCP Config Path", "Skills Config Path"], buildCliRows(options.home)),
+    renderAsciiTable(["CLI", "Enabled", "MCP Config Path"], buildCliRows(options.home)),
     "",
     "Installation Status",
     renderAsciiTable(
-      ["Type", "Name", "CLI", "Enabled", "Installed", "Launcher"],
-      buildInstallRows(options.home, options.resourcesRoot, expected)
+      ["Name", "CLI", "Enabled", "Installed", "Launcher"],
+      buildInstallRows(options.home, expected)
     ),
   ].join("\n");
 }

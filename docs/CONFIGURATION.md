@@ -74,7 +74,7 @@ with an English stderr diagnostic; successful mutations print one confirmation n
 full canonical path. Section or parameter resets restore declared schema defaults, so
 `--unset Settings:enabled` restores the empty list rather than "clearing" it. Array
 mutations update the settings file only; run `mcp-google-api install` to refresh MCP
-registrations and installed skills after changing `enabled` or `apiKey`.
+registrations after changing `enabled` or `apiKey`.
 
 ## Transports
 
@@ -88,7 +88,7 @@ mcp-google-api start            # Streamable HTTP at http://<host>:<port>/mcp
 
 ## Registering in MCP clients
 
-The standard registration path is the configuration flow documented in [README.md](../README.md#quick-start): `enable <cli>` + `install` writes the stdio entry `mcp-google-api` (Node.js executable plus the global launcher `bin/mcp-google-api.mjs`, no embedded key) into each enabled CLI and installs the bundled skills. Every registered path inside the user home is written as a `~/`-rooted home reference; a path outside the home stays absolute. The entry executes the global installation regardless of the client working directory and replaces any legacy `npx` entry (PKG-138, PKG-139).
+The standard registration path is the configuration flow documented in [README.md](../README.md#quick-start): `enable <cli>` + `install` writes the stdio entry `mcp-google-api` (Node.js executable plus the global launcher `bin/mcp-google-api.mjs`, no embedded key) into each enabled CLI. Every registered path inside the user home is written as a `~/`-rooted home reference; a path outside the home stays absolute. The entry executes the global installation regardless of the client working directory and replaces any legacy `npx` entry (PKG-138, PKG-139).
 
 - **pi**: `~/.pi/agent/mcp.json` (user) — run `/reload` in the session after external changes; `/mcp` inspects the connection.
 - **OpenClaw**: `~/.openclaw/openclaw.json` — reload the gateway or restart the agent session after installation.

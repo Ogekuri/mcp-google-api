@@ -8,20 +8,17 @@
  *          listing against the invariant plus runtime-prefix allowlist and the required entry set
  *          (PKG-075), the rejection of every packed `src/` entry so repository sources never become
  *          release artifacts (PKG-125, PKG-127), the rejection of every packed `*.tgz` entry so no
- *          package archive is nested inside the packed payload (PKG-093), and the rejection of
- *          every `skills/` entry that is not `manifest.json` or a file inside a `<skill-id>/`
- *          directory, so skills authoring documentation never ships (PKG-038, PKG-075);
+ *          package archive is nested inside the packed payload (PKG-093);
  *          (3) extraction into a private temp directory, then the packed `package/package.json`
  *          name and version against the repository `package.json`, the absence of a library entry
- *          (PKG-035) and every declared `bin` target (PKG-076); (4) every skill `path` and `debug`
- *          entry of the packed `skills/manifest.json` present (PKG-077); (5) the packed `dist/`
+ *          (PKG-035) and every declared `bin` target (PKG-076); (4) the packed `dist/`
  *          tree holding exactly the single runtime bundle `dist/cli.js` with no other JavaScript
- *          artifact (PKG-078); (6) `node --check` on the packed `dist/cli.js` (PKG-079);
- *          (7) execution of the repository `dist/cli.js --help` with exit 0 and `mcp-google-api`
+ *          artifact (PKG-078); (5) `node --check` on the packed `dist/cli.js` (PKG-079);
+ *          (6) execution of the repository `dist/cli.js --help` with exit 0 and `mcp-google-api`
  *          on stdout while that build artifact still exists (PKG-079). Every failed check is
  *          collected and reported; the process exits 1 when any check fails.
  *          Complexity: O(E + F) where E is the tarball entry count and F the packed file byte total.
- * @satisfies PKG-035, PKG-038, PKG-075, PKG-076, PKG-077, PKG-078, PKG-079, PKG-093, PKG-103, PKG-125, PKG-127, PKG-137
+ * @satisfies PKG-035, PKG-038, PKG-075, PKG-076, PKG-078, PKG-079, PKG-093, PKG-103, PKG-125, PKG-127, PKG-137
  * @note Writes only under the OS temp directory (extraction, removed in `finally`). No network
  *       access, no packing, no dependency installation, no publication. stdout carries per-check
  *       `ok:` lines; stderr carries `FAILED:` diagnostics.
@@ -31,7 +28,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, posix, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** Repository root resolved from this script location (cwd-independent). */
@@ -50,16 +47,10 @@ const CLI_SMOKE_TIMEOUT_MS = 60000;
 const INVARIANT_FILES = new Set(["package.json", "README.md", "CHANGELOG.md", "LICENSE", "LICENSE.md", "LICENSE.txt"]);
 
 /** Runtime directory prefixes permitted in the packed tarball (PKG-038); docs/ is non-runtime and excluded. */
-const ALLOWED_PREFIXES = ["bin/", "dist/", "skills/"];
-
-/** Skills-root payload prefix; only the manifest and `<skill-id>/` files may live here (PKG-038, PKG-075). */
-const SKILLS_ROOT_PREFIX = "skills/";
+const ALLOWED_PREFIXES = ["bin/", "dist/"];
 
 /** Repository source prefix whose entries are build inputs, never release artifacts (PKG-125, PKG-127). */
 const SOURCES_PREFIX = "src/";
-
-/** Sole file permitted directly under the skills root; every other skills-root entry is a skill directory (PKG-075). */
-const SKILLS_ROOT_MANIFEST = `${SKILLS_ROOT_PREFIX}manifest.json`;
 
 /** The single JavaScript artifact the packed `dist/` tree may hold (PKG-078). */
 const RUNTIME_BUNDLE = "dist/cli.js";
@@ -71,7 +62,6 @@ const REQUIRED_ENTRIES = [
   "CHANGELOG.md",
   "bin/mcp-google-api.mjs",
   RUNTIME_BUNDLE,
-  SKILLS_ROOT_MANIFEST,
 ];
 
 /** Packed entries whose syntax is verified with `node --check` (PKG-079). */
@@ -189,29 +179,11 @@ function listTarballFiles(tarballPath) {
 }
 
 /**
- * @brief Classifies one packed skills-root path as runtime payload.
- * @details True for `skills/manifest.json` and for any file located strictly inside a `<skill-id>/`
- * directory, i.e. at least one non-empty segment after the skill id. Root-level files such as
- * authoring guides are not runtime payload (PKG-038, PKG-075). Pure; complexity O(n) in path length.
- * @param file {string} Relative packed file path.
- * @return {boolean} True when the entry is skills runtime payload.
- */
-function isPackagedSkillPayload(file) {
-  if (file === SKILLS_ROOT_MANIFEST) {
-    return true;
-  }
-  const segments = file.slice(SKILLS_ROOT_PREFIX.length).split("/");
-  return segments.length >= 2 && segments.every((segment) => segment.length > 0);
-}
-
-/**
  * @brief Verifies the packed file set against the allowlist, required entries, source and archive exclusion.
  * @details Each packed path MUST equal an invariant file or start with an allowed prefix (PKG-075).
  * Each required entry MUST be present (PKG-075). Every packed `src/` entry MUST be rejected with a
  * diagnostic naming the entry, because the release artifact is the npm tarball built from the
- * compiled bundle and repository sources are inputs only (PKG-125, PKG-127). Every packed `skills/`
- * entry MUST be the manifest or a file inside a `<skill-id>/` directory, so skills authoring
- * documentation resident in the repository is never published (PKG-038, PKG-075). Every packed
+ * compiled bundle and repository sources are inputs only (PKG-125, PKG-127). Every packed
  * `*.tgz` entry MUST be rejected: no package archive may be nested inside the packed payload
  * (PKG-093). Complexity O(E * P) with P = allowlist size.
  * @param files {string[]} Relative packed file paths.
@@ -230,9 +202,6 @@ function checkStructure(files) {
     }
     if (file.endsWith(".tgz")) {
       recordFailure(`nested package archive must not be packed (PKG-093): ${file}`);
-    }
-    if (file.startsWith(SKILLS_ROOT_PREFIX) && !isPackagedSkillPayload(file)) {
-      recordFailure(`skills-root entry is not manifest.json or a <skill-id>/ file (PKG-038, PKG-075): ${file}`);
     }
   }
   for (const required of REQUIRED_ENTRIES) {
@@ -297,39 +266,6 @@ function checkIdentityAndTargets(repoPackage, packedPackageJsonPath, files) {
     }
   }
   recordOk(`${targets.length} declared bin targets present in tarball (PKG-076)`);
-}
-
-/**
- * @brief Verifies that every skill path declared in the packed manifest exists in the tarball.
- * @details Reads `skills/manifest.json` from the extraction. Skill `path` resolves relative to the
- * skills root; skill `debug` resolves relative to the skill directory, i.e. the directory of `path`
- * (REQ-152). Each resolved entry MUST exist in the tarball file set (PKG-077). Complexity O(S).
- * @param packageDir {string} Extracted `package/` directory.
- * @param files {string[]} Relative packed file paths.
- * @return {void}
- * @side_effect Calls `recordFailure` per missing skill file.
- * @satisfies PKG-077
- */
-function checkSkillManifest(packageDir, files) {
-  const manifest = JSON.parse(readFileSync(join(packageDir, SKILLS_ROOT_PREFIX, "manifest.json"), "utf8"));
-  const fileSet = new Set(files);
-  const skills = Array.isArray(manifest.skills) ? manifest.skills : [];
-  for (const skill of skills) {
-    if (typeof skill.path !== "string") {
-      recordFailure("skill manifest entry without a string path (PKG-077)");
-      continue;
-    }
-    const entries = [`${SKILLS_ROOT_PREFIX}${skill.path}`];
-    if (typeof skill.debug === "string") {
-      entries.push(`${SKILLS_ROOT_PREFIX}${posix.join(posix.dirname(skill.path), skill.debug)}`);
-    }
-    for (const entry of entries) {
-      if (!fileSet.has(entry)) {
-        recordFailure(`skill manifest entry missing from tarball (PKG-077): ${entry}`);
-      }
-    }
-  }
-  recordOk(`${skills.length} skill manifest entries resolve to packed files (PKG-077)`);
 }
 
 /**
@@ -413,7 +349,7 @@ function checkCliSmoke() {
  * @details Reads the repository `package.json`, resolves the tarball path from the first argument
  * or the committed default (PKG-103), verifies its basename and presence (PKG-137), lists and
  * structurally checks the tarball, extracts it into a private temp directory, and runs the
- * identity, target, manifest, dist-layout, syntax, and smoke checks. The temp directory is removed
+ * identity, target, dist-layout, syntax, and smoke checks. The temp directory is removed
  * in `finally`. Complexity O(E + F).
  * @return {void}
  * @throws {Error} When the listing is structurally invalid or extraction fails.
@@ -433,7 +369,6 @@ function main() {
     runTar(["-xzf", tarballPath, "-C", workRoot]);
     const packageDir = join(workRoot, PACKAGE_ROOT_DIR);
     checkIdentityAndTargets(repoPackage, join(packageDir, "package.json"), files);
-    checkSkillManifest(packageDir, files);
     checkDistLayout(files);
     checkSyntax(packageDir, SYNTAX_CHECKED_ENTRIES);
     checkCliSmoke();

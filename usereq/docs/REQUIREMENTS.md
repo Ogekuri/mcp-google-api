@@ -25,9 +25,8 @@ mcp-google-api/
 ├── .github/workflows/           # GitHub Actions: release-npm.yml (tag release: publish the committed dist tarball)
 ├── bin/                         # mcp-google-api.mjs installed-bin launcher
 ├── dist/                        # Committed release artifact: mcp-google-api-<version>.tgz
-├── docs/                        # Usage docs (CONFIGURATION.md, TOOLS.md, SKILLS_AUTHORING.md)
+├── docs/                        # Usage docs (CONFIGURATION.md, TOOLS.md)
 ├── scripts/                     # mcp-google-api.sh launcher + build.sh release-artifact generator and obsolete-build cleaner + pre-release-check.sh release gate
-├── skills/                      # Packaged LLM agent skills: manifest.json, <skill-id>/SKILL.md, <skill-id>/DEBUG.md
 ├── tools/                       # check-publish-version.mjs publish guard + check-release-artifacts.mjs artifact validator
 ├── src/
 │   ├── cli.ts                   # yargs entry: doctor, exec, batch-geocode, server start
@@ -76,12 +75,9 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 - **PRJ-006**: MUST allow restricting exposed tools via the persisted `enabledTools` settings field configured through the `tools` CLI command and resolved through the central typed configuration.
 - **PRJ-007**: MUST provide CLI batch geocoding of address files or stdin with bounded concurrency and JSON summary output.
 - **PRJ-008**: MUST report machine-readable JSON results on stdout and diagnostics on stderr in all CLI modes except the human-readable `show` report tables and the `enable`, `disable`, `api-key`, `auto-update`, `tools`, `host`, `port`, `install`, and `uninstall` operation reports.
-- **PRJ-015**: MUST provide CLI commands `enable <cli>`, `disable <cli>`, `install`, `uninstall`, and `show` managing MCP-server registration and packaged skill installation across supported CLI agents.
+- **PRJ-015**: MUST provide CLI commands `enable <cli>`, `disable <cli>`, `install`, `uninstall`, and `show` managing MCP-server registration across supported CLI agents.
 - **PRJ-009**: MUST provide machine-readable tool/API dependency profiles covering all 18 tools, including the tool dependencies of composite tools.
 - **PRJ-010**: MUST provide a `snippet` CLI command that prints valid MCP-client registration snippets without modifying any client configuration file.
-- **PRJ-012**: MUST ship LLM agent skills as self-contained English `SKILL.md` resources under `skills/<skill-id>/`, exactly one skill per directory, plus an optional `<skill-id>/DEBUG.md` debug overlay.
-- **PRJ-013**: MUST maintain `skills/manifest.json` indexing every skill (id, name, version, language, path, description, optional `debug` overlay path) plus `docs/SKILLS_AUTHORING.md` authoring conventions enabling new skills without source-code changes.
-- **PRJ-014**: MUST ship the `eatspot-discovery` skill dedicated to discovering bars, pastry shops, restaurants, cafes, and bakeries.
 - **PRJ-016**: MUST identify the distribution package, bin, CLI script name, and user-facing messages as `mcp-google-api` with no references to the superseded `mcp-google-map` name.
 - **PRJ-017**: MUST scope the server to Google APIs at large, with Google Maps as the currently implemented API family (PRJ-001).
 - **PRJ-018**: MUST ship `scripts/mcp-google-api.sh`, named after the installed `mcp-google-api` distribution bin, launching the local repository copy.
@@ -129,7 +125,6 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 - **PKG-019**: MUST provide a single `npm run verify` pipeline (typecheck, unit tests, build) and keep helper scripts other than the PRJ-018 development launcher free of implicit chained install/build steps.
 - **PKG-022**: MUST keep every documented example, including the registered stdio launcher entry, consistent with supported CLI flags, headers, and transports.
 - **PKG-023**: MUST document `enable`, `disable`, `install`, `uninstall`, and `show` commands with supported CLI targets and the home-referenced registered launcher in README.md.
-- **PKG-024**: MUST ship the packaged skills payload, `skills/manifest.json` plus every `<skill-id>/` content file and declared debug overlay, inside the published npm package so `install` and `show` resolve manifest skills from installed packages.
 - **PKG-025**: MUST document the `api-key` command as the only API-key configuration path and the stdio startup key guard in README.md.
 - **PKG-026**: MUST restrict GitHub Actions to packing and publishing the release artifacts committed in the tagged commit, triggered by a version tag passing the branch gate (PKG-008, PKG-009).
 - **PKG-027**: MUST run the release pipeline (branch gate, artifact packing, publish, changelog, GitHub Release) in exactly one workflow job with no parallel or separate release jobs.
@@ -143,7 +138,7 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 - **PKG-035**: MUST declare no `package.json` `main` or `exports` library entry; the only runtime entry is the `bin` launcher forwarding to `dist/cli.js` (PRJ-020).
 - **PKG-036**: MUST include `CHANGELOG.md` in the published tarball via the `package.json` `files` allowlist.
 - **PKG-037**: MUST keep the `package-lock.json` root `name` and `version` fields identical to the `package.json` values.
-- **PKG-038**: MUST restrict packed tarball contents to the runtime paths `bin/`, `dist/`, and `skills/` plus npm-invariant metadata files, excluding tests, local configuration, secret files, and skills authoring documentation.
+- **PKG-038**: MUST restrict packed tarball contents to the runtime paths `bin/` and `dist/` plus npm-invariant metadata files, excluding tests, local configuration, and secret files.
 - **PKG-039**: MUST NOT declare `"private": true` in `package.json`, keeping the package publishable under npm registry policy.
 - **PKG-040**: MUST declare one registry-valid package name (lowercase, URL-safe, max 214 characters) in `package.json` and `package-lock.json`.
 - **PKG-041**: MUST run GitHub Actions workflow steps on the Node.js 24 runner runtime using action versions built for Node.js 24.
@@ -180,9 +175,8 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 - **PKG-072**: `scripts/build.sh` MUST classify as generated every file in `dist/` matching `*.js`, `*.js.map`, `*.d.ts`, `*.d.ts.map`, `*.tgz`, `*.tsbuildinfo`, or `*.tmp`; every other entry is non-generated.
 - **PKG-073**: `scripts/build.sh` MUST exit non-zero naming the failing phase when any build phase fails.
 - **PKG-074**: `scripts/build.sh` MUST print the path and byte size of every generated artifact in `dist/` on success, and MUST exit 0 only after every generation and verification step passes.
-- **PKG-075**: `tools/check-release-artifacts.mjs` MUST validate the packed tarball contents: every entry MUST be an npm invariant file or lie under `bin/`, `dist/`, or `skills/` (PKG-038), and `skills/` entries MUST be `manifest.json` or files inside a `<skill-id>/` directory; required entries MUST exist.
+- **PKG-075**: `tools/check-release-artifacts.mjs` MUST validate the packed tarball contents: every entry MUST be an npm invariant file or lie under `bin/` or `dist/` (PKG-038), and required entries MUST exist.
 - **PKG-076**: `tools/check-release-artifacts.mjs` MUST verify that the tarball `package/package.json` `name` and `version` equal the repository `package.json` values and that every `bin` target exists in the tarball.
-- **PKG-077**: `tools/check-release-artifacts.mjs` MUST verify that every skill `path` and `debug` entry of the packed `skills/manifest.json` resolves to an existing packed file.
 - **PKG-078**: `tools/check-release-artifacts.mjs` MUST verify that the packed `dist/` tree holds exactly the single runtime bundle `dist/cli.js` and no other JavaScript artifact.
 - **PKG-079**: `tools/check-release-artifacts.mjs` MUST verify syntax of the packed `dist/cli.js` and MUST execute the repository `dist/cli.js --help` with exit code 0 and `mcp-google-api` on stdout while that build artifact still exists.
 - **PKG-080**: `scripts/pre-release-check.sh` MUST verify the temporary build artifacts after the build stage: each emitted entry exists, is non-empty, and passes `node --check`.
@@ -213,7 +207,7 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 - **PKG-113**: The release workflow MUST publish and release exactly the committed tarball and MUST NOT regenerate, repack, or revalidate it.
 - **PKG-114**: `README.md` MUST resolve every documentation link from the published package by referencing absolute repository URLs for documents excluded from the tarball (PKG-038).
 - **PKG-115**: Every Markdown document of the project (`README.md`, `CHANGELOG.md`, `docs/**`) MUST be written in English.
-- **PKG-116**: `package.json` `files` MUST allowlist `bin`, `dist`, and `skills` and MUST exclude the committed `dist/*.tgz` archive from any repacking.
+- **PKG-116**: `package.json` `files` MUST allowlist `bin` and `dist` and MUST exclude the committed `dist/*.tgz` archive from any repacking.
 - **PKG-125**: The release pipeline MUST execute the ordered chain local `scripts/build.sh`, committed `dist/<package name>-<version>.tgz` tarball, release-job artifact resolution, then published package.
 - **PKG-126**: The GitHub Release MUST attach exactly one asset, the committed `dist/<package name>-<version>.tgz` tarball.
 - **PKG-127**: `tools/check-release-artifacts.mjs` MUST report a release failure naming every packed entry outside the publication allowlist, because repository sources are not release artifacts.
@@ -258,11 +252,10 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 - **DES-014**: MUST implement doctor self-checks decoupled from server startup with injectable tool runner, Node version, and configuration dependencies for testing (`runDoctor`, `src/cli.ts`).
 - **DES-015**: MUST resolve runtime configuration (host, port, enabled tools) in one typed resolver consuming the persisted settings file plus per-invocation CLI flag overrides; the API key and update flag resolve from the persisted settings.
 - **DES-016**: MUST mask secret values via a single masking helper in every diagnostic and command report.
-- **DES-017**: MUST implement per-CLI target adapters for antigravity, claude, codex, copilot, openclaw, opencode, and pi resolving each MCP configuration file and skills destination directory from an injectable home root.
+- **DES-017**: MUST implement per-CLI target adapters for antigravity, claude, codex, copilot, openclaw, opencode, and pi resolving each MCP configuration file from an injectable home root.
 - **DES-018**: MUST persist `{ "enabled": [<cli>...], "apiKey": "", "autoUpdate": true, "enabledTools": "*", "host": "127.0.0.1", "port": 3000 }` JSON at `~/.config/mcp-google-api/config.json`, tolerating missing or malformed content and writing atomically; `apiKey` follows DES-023, `autoUpdate` follows DES-024, and `enabledTools`/`host`/`port` follow REQ-167/REQ-168/REQ-169 with default-normalizing loaders.
 - **DES-021**: MUST derive the enabled-CLI settings directory from the distribution program name `mcp-google-api`; shared or generic directories such as `~/.config/skills/` MUST NOT be used.
 - **DES-019**: MUST apply MCP-server registration through read-modify-write preserving every unrelated configuration entry, with atomic temporary-file replacement.
-- **DES-020**: MUST synchronize packaged skills into CLI skills destinations copying packaged content files with overwrite and pruning stale files inside managed skill directories only, excluding any declared debug overlay file.
 - **DES-022**: MUST implement the idle-gated version check and self-upgrade commands in a dedicated module with injectable clock, filesystem, fetch, logger, and child-process dependencies.
 - **DES-023**: MUST persist the user-configured Google Maps API key as the `apiKey` field of the DES-018 settings file, reusing atomic write and malformed-content tolerance; unset keys persist and load as the empty string.
 - **DES-024**: MUST persist the automatic-update enablement as the boolean `autoUpdate` field of the DES-018 settings file; missing or malformed content loads as enabled.
@@ -312,13 +305,13 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 - **REQ-024**: MUST search nearby places inside a circle restriction of radius (default 1000 m) with `maxResultCount` capped at 20 for `maps_search_nearby`.
 - **REQ-025**: MUST treat the `maps_search_nearby` `keyword` parameter as a single Places API (New) included type, not free text (`NewPlacesService.searchNearby` sets `includedTypes`).
 - **REQ-026**: MUST apply `openNow` and `minRating` filters for `maps_search_nearby` client-side after the API response, not server-side (`PlacesSearcher.searchNearby`).
-- **REQ-027**: MUST forward `openNow`, `minRating`, `includedType`, `strictTypeFiltering`, and `priceLevels` as server-side Places Text Search filters for `maps_search_places`, serving the `eatspot-discovery` skill (REQ-100-REQ-108).
+- **REQ-027**: MUST forward `openNow`, `minRating`, `includedType`, `strictTypeFiltering`, and `priceLevels` as server-side Places Text Search filters for `maps_search_places`.
 - **REQ-028**: MUST apply location bias for `maps_search_places` as a circle with radius defaulting to 5000 m when unspecified.
 - **REQ-029**: MUST translate `pageSize` or `maxResultCount` (default 10) into the single request field `maxResultCount` clamped into 1-20 for `maps_search_places`, because the SDK proto lacks `pageSize`.
-- **REQ-030**: MUST attach `raw_place` per result and the full `raw_response` when `maps_search_places` runs with `includeRaw: true`, backing the `eatspot-discovery` audit (REQ-107).
+- **REQ-030**: MUST attach `raw_place` per result and the full `raw_response` when `maps_search_places` runs with `includeRaw: true`.
 - **REQ-031**: MUST return place details with contact info, hours, price data, parking, accessibility, dining, serves, atmosphere, payment, review and generative summaries, reviews with attribution URIs, and photo metadata for `maps_place_details`.
 - **REQ-032**: MUST resolve at most `maxPhotos` photo URLs via Places photo media (maxWidthPx 800) for `maps_place_details`, silently skipping failed photos, and omit photos when `maxPhotos` is 0.
-- **REQ-033**: MUST include `raw_place` and the applied field mask when `maps_place_details` runs with `includeRaw: true`, backing `eatspot-discovery` re-verification (REQ-100).
+- **REQ-033**: MUST include `raw_place` and the applied field mask when `maps_place_details` runs with `includeRaw: true`.
 - **REQ-034**: MUST derive the legacy place ID from the `places/{id}` resource name, falling back to the `id` field (`extractLegacyPlaceId`).
 - **REQ-035**: MUST compute open-now status from `currentOpeningHours.openNow`, then `regularOpeningHours.openNow`, then period arithmetic using `utcOffsetMinutes` when available, else machine local time (`isCurrentlyOpen`).
 - **REQ-081**: MUST return `nextPageToken` in `maps_search_places` output when the Places API response includes one.
@@ -410,7 +403,7 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 - **REQ-123**: MUST set the idle window to 3600 seconds when a newer version is found and 86400 seconds otherwise.
 - **REQ-124**: MUST report each executed check on stderr only: `Available Version: <latest> | Installed Version: <current>` plus an upgrade command when newer and an error notice on failure; it MUST emit no output when no newer version exists.
 - **REQ-125**: In the default npm channel, `--upgrade` MUST run `npm install -g mcp-google-api@latest` as a child process, echoing its captured output on stderr and propagating its exit code.
-- **REQ-126**: MUST, after a successful `--upgrade` with at least one enabled CLI, run the upgraded package's `install` child command without `--debug-skills` with captured stdout, refreshing skills and MCP registrations without echoing the child activity report.
+- **REQ-126**: MUST, after a successful `--upgrade` with at least one enabled CLI, run the upgraded package's `install` child command with captured stdout, refreshing MCP registrations without echoing the child activity report.
 - **REQ-127**: MUST implement `--uninstall` to run `npm uninstall -g mcp-google-api` as a child process with inherited stdio, propagating its exit code.
 - **REQ-128**: MUST print the manual package-manager command and return exit code 1 when a management child process fails to spawn.
 - **REQ-132**: MUST print on stdout a human-readable summary after a successful `--upgrade` package update stating the starting version, the updated version, and the post-upgrade install outcome.
@@ -445,37 +438,11 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 - **REQ-150**: `auto-update` MUST print on stdout a human-readable confirmation naming the resulting automatic-update state and exit 0.
 - **REQ-151**: `auto-update` MUST reject a missing or non-accepted value with a human-readable stderr error listing the accepted values, exiting non-zero without persisting anything.
 
-#### Skill Resources
-- **REQ-097**: Each skill MUST provide a `SKILL.md` with YAML front matter `name` (1-64 lowercase ASCII letters, digits, hyphens, matching the directory name) and non-empty `description`.
-- **REQ-098**: Each `SKILL.md` MUST be written in English, be self-contained, and reference only mcp-google-api tool names defined by PRJ-001.
-- **REQ-099**: Adding a skill MUST require only a new `skills/<skill-id>/SKILL.md` directory plus one synchronized `manifest.json` entry.
-- **REQ-100**: The `eatspot-discovery` skill MUST mandate that every Google Maps data value originates from an executed mcp-google-api tool call and MUST forbid presenting fabricated, simulated, or reconstructed data as API-verified.
-- **REQ-101**: The `eatspot-discovery` skill MUST assign a defined workflow role to each of the 18 mcp-google-api tools across discovery, enrichment, routing, context, composite, and audit support.
-- **REQ-102**: The `eatspot-discovery` skill MUST define default meal budgets (breakfast EUR 10, lunch EUR 30, dinner EUR 40), user-amount precedence, cumulative `priceLevels` mapping, and numeric `price_range.endPrice` priority over `price_level`.
-- **REQ-103**: The `eatspot-discovery` skill MUST define five quality grades A-E from `rating` and `user_ratings_total` thresholds plus per-grade `minRating` mapping (4.5 for A-B, 4.0 for C-E).
-- **REQ-104**: The `eatspot-discovery` skill MUST classify venues by `primary_type`/`types` preserving raw values and MUST verify meal-window compatibility through `regular_opening_hours`/`current_opening_hours`.
-- **REQ-105**: The `eatspot-discovery` skill MUST define geographic modes (3 km, 10 km, 20 km) and progressive grade search A through E stopping at five fully validated venues.
-- **REQ-106**: The `eatspot-discovery` skill MUST define output sections: search summary, validated venues, and notes and limitations.
-- **REQ-107**: The `eatspot-discovery` skill MUST instruct `includeRaw: true` for auditable `raw_place`/`raw` payload capture and MUST document that `pageToken` is forwarded but has no server-side effect.
-- **REQ-108**: The `eatspot-discovery` skill MUST retain a binding anti-fabrication regression case where a high-rating over-budget venue is excluded.
-- **REQ-109**: The `eatspot-discovery` skill MUST obtain its economic and quality filtering via REQ-027 and its audit payloads via REQ-030 and REQ-033.
-- **REQ-152**: A `manifest.json` skill entry MAY declare an optional `debug` path, relative to the skill directory, naming that skill's debug instructions file.
-- **REQ-153**: The `eatspot-discovery` skill MUST keep all debug-generation instructions in a dedicated packaged debug file and MUST keep `SKILL.md` free of them.
-- **REQ-154**: `install` MUST accept a `--debug-skills` boolean option defaulting to disabled.
-- **REQ-155**: `install` without `--debug-skills` MUST synchronize skill content files only, excluding every declared debug file.
-- **REQ-156**: `install` with `--debug-skills` MUST append the declared debug file content to the installed `SKILL.md` of every skill declaring one.
-- **REQ-157**: `install` MUST rewrite each installed `SKILL.md` from the packaged content before any debug append so repeated runs never duplicate the overlay.
-- **REQ-158**: `show` MUST report `OK` for a skill whose installed `SKILL.md` equals the packaged content or that content plus the declared debug file content.
-- **REQ-159**: `api-key` MUST run its post-persist install operation without the debug overlay.
-- **REQ-160**: The `eatspot-discovery` debug file MUST define the debug output section, the per-call JSON register schema, bounded raw capture, and provenance rules for every executed tool call.
-
 #### CLI Configuration Management
 - **REQ-110**: MUST resolve CLI names antigravity, claude, codex, copilot, openclaw, opencode, pi case-insensitively; unsupported names MUST fail listing supported names in alphabetical order.
 - **REQ-111**: `enable <cli>` MUST add and `disable <cli>` MUST remove the resolved CLI name in the persisted enabled set; both MUST be idempotent.
 - **REQ-112**: MUST resolve MCP configuration files: pi `~/.pi/agent/mcp.json`, openclaw `~/.openclaw/openclaw.json`, codex `~/.codex/config.toml` (`mcp_servers` table), antigravity `~/.gemini/settings.json`, claude `~/.claude.json`, copilot `~/.copilot/mcp.json` (JSON `mcpServers` map), opencode `~/.config/opencode/opencode.json` (JSON `mcp` map).
-- **REQ-113**: MUST resolve skills directories: pi `~/.pi/agent/skills`, openclaw `~/.openclaw/workspace/skills`, codex `~/.codex/skills`, antigravity `~/.gemini/config/skills`, claude `~/.claude/skills`, copilot `~/.copilot/skills`, opencode `~/.config/opencode/skills`.
 - **REQ-114**: `install` MUST register per enabled CLI the stdio entry `mcp-google-api` launching the Node.js executable plus the global launcher path with `start --stdio`, embedding no key or environment payload.
-- **REQ-231**: `install` MUST install every manifest skill for each enabled CLI after registering the stdio entry.
 - **REQ-232**: `install`, `api-key`, and the post-`--upgrade` install refresh MUST overwrite any existing `npx`-based entry with the resolved home-referenced launcher.
 - **REQ-233**: The registered launcher MUST execute the global installation regardless of the client launch directory, including a same-name local project directory.
 - **REQ-234**: `install` MUST resolve the global launcher through `npm prefix -g` and MUST NOT persist a name-only spec resolved at client launch time.
@@ -484,19 +451,19 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 - **REQ-237**: `show` MUST report each registered launcher and MUST mark its server row `STALE` when it differs from the resolved global launcher.
 - **REQ-238**: `install` MUST express every registered launcher executable or script path located inside the user home directory as a `~/`-rooted home reference.
 - **REQ-239**: `install` MUST keep every registered launcher path outside the user home directory absolute.
-- **REQ-240**: `show` MUST render every home-rooted MCP configuration path, skills directory path, and launcher path as a `~/`-rooted home reference.
+- **REQ-240**: `show` MUST render every home-rooted MCP configuration path and launcher path as a `~/`-rooted home reference.
 - **REQ-241**: `show` MUST classify a stored launcher as `OK` when its home-referenced paths equal the resolved global launcher in either spelling.
-- **REQ-115**: `uninstall` MUST remove per enabled CLI the `mcp-google-api` MCP entry and managed skill directories; absent entries MUST count as removed without failure.
+- **REQ-115**: `uninstall` MUST remove per enabled CLI the `mcp-google-api` MCP entry; absent entries MUST count as removed without failure.
 - **REQ-116**: `install` and `uninstall` MUST process enabled CLIs only, report per-CLI counts, continue on per-CLI failures, and exit 1 when any failure occurs.
-- **REQ-117**: `show` MUST print a CLI Configuration table with columns CLI, Enabled, MCP Config Path, Skills Config Path covering all seven supported CLIs in alphabetical order.
-- **REQ-118**: `show` MUST print an Installation Status table with columns Type, Name, CLI, Enabled, Installed, Launcher listing the server and each manifest skill per enabled CLI with OK, MISSING, or STALE status.
+- **REQ-117**: `show` MUST print a CLI Configuration table with columns CLI, Enabled, MCP Config Path covering all seven supported CLIs in alphabetical order.
+- **REQ-118**: `show` MUST print an Installation Status table with columns Name, CLI, Enabled, Installed, Launcher listing the server per enabled CLI with OK, MISSING, or STALE status.
 - **REQ-119**: `install` and `uninstall` with zero enabled CLIs MUST print the enable hint and exit 0; `show` MUST always print the CLI Configuration table.
 - **REQ-136**: `api-key <key>` MUST persist the supplied Google Maps API key into the DES-018 user settings file before running any install operation.
 - **REQ-137**: `api-key` MUST reject empty, whitespace-only, or REQ-020-invalid keys with a human-readable stderr error and non-zero exit, persisting nothing.
 - **REQ-138**: after persisting, `api-key` MUST run the install operation for every enabled CLI, applying REQ-116 and REQ-119 semantics.
 - **REQ-139**: `api-key` MUST print on stdout a human-readable report stating the configured key masked per DES-016 and one line per processed CLI with its install result.
 - **REQ-165**: `start`/`run` startup diagnostics MUST identify the application as `MCP Google API server` (distribution name `mcp-google-api`).
-- **REQ-166**: `install` and `uninstall` MUST print on stdout a human-readable per-CLI activity report (server registration and skill counts) instead of a JSON payload, listing every collected error line.
+- **REQ-166**: `install` and `uninstall` MUST print on stdout a human-readable per-CLI activity report (server registration outcome) instead of a JSON payload, listing every collected error line.
 - **REQ-167**: `tools <list|*>` MUST persist the comma-separated enabled-tool allowlist (or `*`) into the settings `enabledTools` field, rejecting unknown tool names with a human-readable stderr error and non-zero exit while persisting nothing.
 - **REQ-168**: `host <host>` MUST persist a non-empty bind hostname into the settings `host` field with a human-readable confirmation, rejecting empty input while persisting nothing.
 - **REQ-169**: `port <port>` MUST persist an integer port 1-65535 into the settings `port` field with a human-readable confirmation, rejecting any other value while persisting nothing.
@@ -549,7 +516,7 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 - **LIM-006**: No explicit performance optimizations identified beyond bounded concurrency batching (grid scan concurrency 5 in `scanKeywordGrid`; CLI semaphore clamp 1-50).
 - **LIM-007**: `maps_search_places` `pageToken` is copied into the request but silently dropped by `@googlemaps/places` SDK protos (verified up to v3.1.0), so pagination requests have no server-side effect.
 - **LIM-008**: npm's nested `prepare` install for a global git-ref install reifies the destination tree twice, yielding `spawn sh ENOENT`; the develop channel installs the REQ-171 release tarball asset instead.
-- **LIM-009**: `--set Settings:enabled` and `--set Settings:apiKey` update the settings file only; MCP registrations and packaged skills refresh only when `install` or `api-key` runs.
+- **LIM-009**: `--set Settings:enabled` and `--set Settings:apiKey` update the settings file only; MCP registrations refresh only when `install` or `api-key` runs.
 - **LIM-010**: A `~/`-rooted registered launcher path spawns only in MCP clients that expand a leading `~/` in command or arguments; a client passing arguments literally cannot resolve it.
 
 ## 4. Test Requirements
@@ -567,13 +534,11 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 - **TST-012**: MUST verify REQ-089/DES-015/DES-016 by running `npm test` (`tests/configResolver.unit.test.ts`): typed resolution from persisted settings with per-field sources and masked secrets.
 - **TST-013**: MUST verify PRJ-009/REQ-090 by running `npm test` (`tests/toolProfiles.unit.test.ts`): all 18 tools mapped to Google APIs with composite tool dependencies included.
 - **TST-014**: MUST verify PRJ-010/REQ-092/REQ-093 by running `npm test` (`tests/snippet.unit.test.ts`): snippets parse as JSON, stdio entries carry command/args only with no key or env material, no file writes.
-- **TST-022**: MUST verify REQ-166/REQ-167/REQ-168/REQ-169 by running `npm test` (`tests/cliConfigCommands.unit.test.ts`, `tests/skillDebugInstall.unit.test.ts`): the `tools`, `host`, and `port` commands persist validated settings values with human-readable confirmations, and `install`/`uninstall` print human-readable per-CLI activity reports.
+- **TST-022**: MUST verify REQ-166/REQ-167/REQ-168/REQ-169 by running `npm test` (`tests/cliConfigCommands.unit.test.ts`): the `tools`, `host`, and `port` commands persist validated settings values with human-readable confirmations, and `install`/`uninstall` print human-readable per-CLI activity reports.
 - **TST-016**: MUST verify REQ-009/REQ-095/REQ-096 by running `npm test` (`tests/httpLifecycle.unit.test.ts`): invalid port marks startup failed, zero listening instances exit non-zero, signals close sessions and socket.
 - **TST-017**: MUST verify REQ-079/REQ-129/REQ-130/REQ-131/REQ-165/REQ-191/REQ-224 by running `npm test` (`tests/cliSpawn.unit.test.ts`): spawned CLI asserts `start` boots the HTTP server from flag-and-settings configuration with the `MCP Google API server` startup banner and orderly SIGTERM shutdown, and no command prints help with the version header, management commands, and the `--force` upgrade option on stdout with exit 0, and the help text contains no token split across a line break.
-- **TST-018**: MUST verify REQ-152/REQ-154/REQ-155/REQ-156/REQ-157/REQ-158 by running `npm test` (`tests/skillDebugInstall.unit.test.ts`): temp-directory installs assert plain mode excludes the debug file, debug mode appends it once across reruns, and `show` reports OK for both modes.
-- **TST-019**: MUST verify REQ-153/REQ-160 by running `npm test` (`tests/eatspotSkillContract.unit.test.ts`): the packaged `SKILL.md` carries no debug section while the packaged debug file carries the register, capture, and provenance rules.
 - **TST-020**: MUST verify PKG-008/PKG-009/PKG-010/PKG-012/PKG-026/PKG-027/PKG-028/PKG-029/PKG-030/PKG-031/PKG-032/PKG-042/PKG-043/PKG-110/PKG-111/PKG-112/PKG-113 by running `npm test` (`tests/ciContract.unit.test.ts`): `.github/workflows/ci.yml` is absent, the single release job resolves master and develop reachability before the pre-built artifact resolution, fails on neither-branch tags, runs no dependency install, build, pack, or verification script, verifies the committed `dist/mcp-google-api-<version>.tgz` through `git cat-file` before publish and release creation, gates `npm publish` of that tarball on master reachability while develop-only tags release without publishing, and publish authenticates via OIDC Trusted Publishing with `id-token: write`, no `NPM_TOKEN`/`NODE_AUTH_TOKEN`, and npm >= 11.5.1 on the pinned Node runtime.
-- **TST-021**: MUST verify PKG-033/PKG-034/PKG-035/PKG-036/PKG-037/PKG-038/PKG-039/PKG-040/PKG-075/PKG-116 by running `npm test` (`tests/npmPublishContract.unit.test.ts`): metadata, lockfile identity, and `npm pack --dry-run` tarball-list assertions pass, including the absence of `main`/`exports`, the `bin`/`dist`/`skills` `files` allowlist with the `!dist/*.tgz` archive exclusion, the single packed `dist/cli.js`, rejection of any skills-root file other than `manifest.json`, exclusion of every skills authoring document, and exclusion of every `.ts`, `*.tgz`, and source map entry; pass when all assertions hold.
+- **TST-021**: MUST verify PKG-033/PKG-034/PKG-035/PKG-036/PKG-037/PKG-038/PKG-039/PKG-040/PKG-075/PKG-116 by running `npm test` (`tests/npmPublishContract.unit.test.ts`): metadata, lockfile identity, and `npm pack --dry-run` tarball-list assertions pass, including the absence of `main`/`exports`, the `bin`/`dist` `files` allowlist with the `!dist/*.tgz` archive exclusion, the single packed `dist/cli.js`, absence of every `skills/` entry, and exclusion of every `.ts`, `*.tgz`, and source map entry; pass when all assertions hold.
 - **TST-023**: MUST verify REQ-170/REQ-171/REQ-172/REQ-173/REQ-177/REQ-178/REQ-187/REQ-188/REQ-189/REQ-190/REQ-225/REQ-228 by running `npm test` (`tests/upgradeManager.unit.test.ts`): injected fetch and spawn stubs assert the develop channel probes only the GitHub releases endpoint, spawns the release-asset tarball URL of the probed tag even when equal to the installed version, builds no git-ref spec, fails fast on probe error without spawning, reports the probed version in the summary, `--force` appends the npm force flag to both channel update commands while its absence runs the standard unforced command, and the management parser accepts `--force` only beside `--upgrade`.
 - **TST-034**: MUST verify REQ-182/REQ-183/REQ-226/REQ-227/REQ-229/REQ-230 by running `npm test` (`tests/upgradeManager.unit.test.ts`): injected spawn and filesystem stubs assert the ENOENT recovery resolves the npm global root, removes the package directory plus every retired directory, retries once, spawns at most one restore child on retry failure, and propagates the retry exit code.
 - **TST-024**: MUST verify PKG-058/PKG-059/PKG-060/PKG-061/PKG-062/PKG-123/PKG-124/PKG-147/PKG-148 by running `npm test` (`tests/preReleaseCheck.unit.test.ts`): stage order, fail-fast wiring, repository-root execution, publication-free pipeline, temporary-directory build output, and no executable `dist/` reference; sandbox runs assert fail-fast exit 1, a byte-identical pre-existing `dist/`, the pre-flight static source-code check invoking `cli-usereq static-check` with the repository base path and discarded stdout, and the abort naming `cli-usereq` when it is absent from `PATH`.
@@ -587,7 +552,7 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 - **TST-032**: MUST verify PKG-129/PKG-130 by running `npm test` (`tests/buildOutputContract.unit.test.ts`): a sandboxed `build` lifecycle MUST emit only `dist/cli.js` and MUST remove every stale generated output of an earlier build; pass when all assertions hold.
 - **TST-033**: MUST verify PKG-131 by running `npm test` (`tests/buildOutputContract.unit.test.ts`): a sandboxed lifecycle MUST exit non-zero when the compiler fails; pass when all assertions hold.
 - **TST-035**: MUST verify PRJ-019/PRJ-024/PRJ-026/PRJ-029 by running `npm test` (`tests/launcherBundleSource.unit.test.ts`): sandboxed launcher runs assert compiler-preferred build, committed-tarball fallback, dual-source abort, `dist/` byte identity, and temporary-directory cleanup.
-- **TST-036**: MUST verify REQ-114/REQ-231-REQ-234/REQ-236/REQ-237 by running `npm test` (`tests/registrationBinding.unit.test.ts`): the resolver returns absolute Node and global launcher paths, install rewrites a legacy `npx` entry, unresolved roots persist nothing, and `show` marks a legacy entry STALE.
+- **TST-036**: MUST verify REQ-114/REQ-232-REQ-234/REQ-236/REQ-237 by running `npm test` (`tests/registrationBinding.unit.test.ts`): the resolver returns absolute Node and global launcher paths, install rewrites a legacy `npx` entry, unresolved roots persist nothing, and `show` marks a legacy entry STALE.
 - **TST-037**: MUST verify REQ-235 by running `npm test` (`tests/registrationBinding.unit.test.ts`): a source-checkout or `_npx` entrypoint yields a refusal naming `npm install -g mcp-google-api@latest` and no registration write.
 - **TST-038**: MUST verify PKG-140/PKG-141/PKG-142/PKG-143/PKG-144/PKG-145 by running `npm test` (`tests/preReleaseCheck.unit.test.ts`): stubbed-`npm` sandbox runs assert no install in default mode, `npm ci` provisioning under `--install`, provisioning failure aborting in the `provisioning` phase, an unchanged integrity baseline after provisioning, and rejection of unsupported arguments.
 - **TST-039**: MUST verify REQ-242/REQ-243 by running `npm test` (`tests/configTableRenderer.unit.test.ts`, `tests/configRenderer.unit.test.ts`, `tests/configCommands.unit.test.ts`): structural validators accept only rounded-corner borders with the `╞═╪═╡` header separator and golden comparisons assert the new table border style; pass when all assertions hold.

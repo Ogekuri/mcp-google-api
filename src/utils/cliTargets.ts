@@ -1,37 +1,26 @@
 /**
  * @file cliTargets.ts
- * @brief Provide per-CLI MCP-configuration and skills-destination adapters.
+ * @brief Provide per-CLI MCP-configuration adapters.
  * @details Defines one adapter for each supported CLI agent
  * (`antigravity`, `claude`, `codex`, `copilot`, `openclaw`, `opencode`,
- * `pi`) resolving the MCP configuration file and the skills destination
- * directory from an injectable home root. Registry iteration order is
- * alphabetical, driving every printed CLI list (REQ-110, REQ-117). MCP
- * registration applies read-modify-write: JSON targets merge the managed
- * entry inside the target's MCP map (`mcpServers`, or `mcp` for opencode,
- * REQ-112) preserving every unrelated key;
- * the TOML target (codex) appends or removes the `[mcp_servers.<name>]`
- * table without touching other tables. Skill synchronization copies packaged
- * skill content with overwrite and prunes stale files inside managed
- * skill directories only, preserving unmanaged destination entries; a skill's
- * declared debug overlay is excluded as a standalone file and is appended to
- * the installed `SKILL.md` only when debug skills are requested. Paths
- * adopted from the reference `skills` installer targets.
- * @satisfies DES-017, DES-019, DES-020, REQ-110, REQ-112, REQ-113, REQ-155, REQ-156, REQ-157, REQ-158
+ * `pi`) resolving the MCP configuration file from an injectable home root.
+ * Registry iteration order is alphabetical, driving every printed CLI list
+ * (REQ-110, REQ-117). MCP registration applies read-modify-write: JSON
+ * targets merge the managed entry inside the target's MCP map (`mcpServers`,
+ * or `mcp` for opencode, REQ-112) preserving every unrelated key; the TOML
+ * target (codex) appends or removes the `[mcp_servers.<name>]` table without
+ * touching other tables.
+ * @satisfies DES-017, DES-019, REQ-110, REQ-112
  */
 
 import {
-  appendFileSync,
-  cpSync,
   existsSync,
   mkdirSync,
   readFileSync,
-  readdirSync,
   renameSync,
-  rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { join } from "node:path";
 
 /**
  * @brief Canonical identifiers of the supported CLI agents.
@@ -74,7 +63,6 @@ export interface CliTarget {
   id: CliTargetId;
   configFormat: CliConfigFormat;
   mcpConfigPath(home?: string): string;
-  skillsDir(home?: string): string;
   /**
    * @brief JSON root key holding the MCP-server map of a `json` target.
    * @details Defaults to `mcpServers`; opencode uses `mcp` (REQ-112).
@@ -88,65 +76,57 @@ function homeRoot(home?: string): string {
   return home ?? (process.env.HOME ?? process.cwd());
 }
 
-/** @brief pi adapter: `~/.pi/agent/mcp.json` + `~/.pi/agent/skills`. */
+/** @brief pi adapter: `~/.pi/agent/mcp.json`. */
 const PI_TARGET: CliTarget = {
   id: "pi",
   configFormat: "json",
   mcpConfigPath: (home) => join(homeRoot(home), ".pi", "agent", "mcp.json"),
-  skillsDir: (home) => join(homeRoot(home), ".pi", "agent", "skills"),
 };
 
-/** @brief openclaw adapter: `~/.openclaw/openclaw.json` + workspace skills. */
+/** @brief openclaw adapter: `~/.openclaw/openclaw.json`. */
 const OPENCLAW_TARGET: CliTarget = {
   id: "openclaw",
   configFormat: "json",
   mcpConfigPath: (home) => join(homeRoot(home), ".openclaw", "openclaw.json"),
-  skillsDir: (home) => join(homeRoot(home), ".openclaw", "workspace", "skills"),
 };
 
-/** @brief codex adapter: `~/.codex/config.toml` + `~/.codex/skills`. */
+/** @brief codex adapter: `~/.codex/config.toml`. */
 const CODEX_TARGET: CliTarget = {
   id: "codex",
   configFormat: "toml",
   mcpConfigPath: (home) => join(homeRoot(home), ".codex", "config.toml"),
-  skillsDir: (home) => join(homeRoot(home), ".codex", "skills"),
 };
 
-/** @brief antigravity adapter: `~/.gemini/settings.json` + config skills. */
+/** @brief antigravity adapter: `~/.gemini/settings.json`. */
 const ANTIGRAVITY_TARGET: CliTarget = {
   id: "antigravity",
   configFormat: "json",
   mcpConfigPath: (home) => join(homeRoot(home), ".gemini", "settings.json"),
-  skillsDir: (home) => join(homeRoot(home), ".gemini", "config", "skills"),
 };
 
-/** @brief claude adapter: `~/.claude.json` + `~/.claude/skills`. */
+/** @brief claude adapter: `~/.claude.json`. */
 const CLAUDE_TARGET: CliTarget = {
   id: "claude",
   configFormat: "json",
   mcpConfigPath: (home) => join(homeRoot(home), ".claude.json"),
-  skillsDir: (home) => join(homeRoot(home), ".claude", "skills"),
 };
 
-/** @brief copilot adapter: `~/.copilot/mcp.json` + `~/.copilot/skills`. */
+/** @brief copilot adapter: `~/.copilot/mcp.json`. */
 const COPILOT_TARGET: CliTarget = {
   id: "copilot",
   configFormat: "json",
   mcpConfigPath: (home) => join(homeRoot(home), ".copilot", "mcp.json"),
-  skillsDir: (home) => join(homeRoot(home), ".copilot", "skills"),
 };
 
 /**
- * @brief opencode adapter: `~/.config/opencode/opencode.json` + skills.
- * @details MCP registration targets the JSON `mcp` map (REQ-112); skills
- * synchronize into `~/.config/opencode/skills` (REQ-113).
+ * @brief opencode adapter: `~/.config/opencode/opencode.json`.
+ * @details MCP registration targets the JSON `mcp` map (REQ-112).
  */
 const OPENCODE_TARGET: CliTarget = {
   id: "opencode",
   configFormat: "json",
   jsonMcpMapKey: "mcp",
   mcpConfigPath: (home) => join(homeRoot(home), ".config", "opencode", "opencode.json"),
-  skillsDir: (home) => join(homeRoot(home), ".config", "opencode", "skills"),
 };
 
 /**
@@ -544,141 +524,6 @@ export function readServerRegistration(
     }
   }
   return readJsonMcpServerEntry(configPath, serverName, target.jsonMcpMapKey);
-}
-
-/**
- * @brief Recursively list relative file paths under a directory.
- * @param root {string} Directory to scan.
- * @return {string[]} POSIX-style relative file paths; empty when the directory is absent.
- */
-function listFilesRecursive(root: string): string[] {
-  if (!existsSync(root)) return [];
-  const files: string[] = [];
-  const walk = (dir: string): void => {
-    for (const entry of readdirSync(dir)) {
-      const full = join(dir, entry);
-      if (statSync(full).isDirectory()) {
-        walk(full);
-      } else {
-        files.push(relative(root, full).split("\\").join("/"));
-      }
-    }
-  };
-  walk(root);
-  return files;
-}
-
-/**
- * @brief Relative POSIX name of the skill document that receives the debug overlay.
- * @details Install appends the overlay after this file so the skill hosts a
- * single operative document.
- */
-const SKILL_DOCUMENT_FILE = "SKILL.md";
-
-/**
- * @brief Skill content layout consumed by install synchronization and status comparison.
- * @details `debugPath` names the packaged debug overlay file relative to the
- * skill directory and is excluded from the synchronized tree in every mode
- * (REQ-155). `includeDebug` appends the overlay content to the installed
- * `SKILL.md` (REQ-156); the packaged document is always rewritten first, so
- * repeated runs never duplicate the overlay (REQ-157). Status comparison
- * accepts both the plain and the overlay-extended document (REQ-158).
- * @satisfies REQ-155, REQ-156, REQ-157, REQ-158
- */
-export interface SkillContentLayout {
-  debugPath?: string;
-  includeDebug?: boolean;
-}
-
-/**
- * @brief Synchronize one packaged skill directory into a destination.
- * @details Creates the destination, recursively copies every packaged content
- * file with overwrite while excluding any declared debug overlay, then deletes
- * destination files and directories absent from the package — strictly inside
- * the managed skill directory, so sibling unmanaged skills are never touched.
- * Pruning runs deepest-first. When `layout.includeDebug` is true the overlay
- * content is appended to the installed `SKILL.md` after the fresh copy.
- * @param source {string} Packaged skill directory containing `SKILL.md`.
- * @param destination {string} Target `<skillsDir>/<skill-id>` path.
- * @param layout {SkillContentLayout} Debug overlay declaration; defaults to no overlay.
- * @return {void}
- * @throws {Error} When copying, appending, or pruning fails.
- * @pre `source` MUST exist.
- * @post `destination` mirrors exactly the packaged content tree plus the optional debug overlay.
- * @satisfies DES-020, REQ-155, REQ-156, REQ-157
- */
-export function syncSkillTree(source: string, destination: string, layout: SkillContentLayout = {}): void {
-  mkdirSync(destination, { recursive: true });
-  cpSync(source, destination, {
-    recursive: true,
-    force: true,
-    filter: (entry) =>
-      layout.debugPath === undefined || relative(source, entry).split("\\").join("/") !== layout.debugPath,
-  });
-  const expected = new Set(listFilesRecursive(source).filter((rel) => rel !== layout.debugPath));
-  const existing = listFilesRecursive(destination);
-  existing.sort((a, b) => b.length - a.length);
-  for (const rel of existing) {
-    if (expected.has(rel)) continue;
-    rmSync(join(destination, rel), { recursive: true, force: true });
-  }
-  if (layout.includeDebug === true && layout.debugPath !== undefined) {
-    appendFileSync(
-      join(destination, ...SKILL_DOCUMENT_FILE.split("/")),
-      readFileSync(join(source, ...layout.debugPath.split("/")))
-    );
-  }
-}
-
-/**
- * @brief Remove one managed skill directory from a skills destination.
- * @details Missing directories are successful no-ops; nothing outside the
- * named directory is touched and no directory is created.
- * @param skillDir {string} Managed `<skillsDir>/<skill-id>` path.
- * @return {void}
- * @throws {Error} When recursive deletion fails.
- * @satisfies DES-020, REQ-115
- */
-export function removeSkillDir(skillDir: string): void {
-  rmSync(skillDir, { recursive: true, force: true });
-}
-
-/**
- * @brief Compare one packaged skill directory with its installed copy.
- * @details Every packaged content file must exist in the destination with
- * identical bytes; the declared debug overlay is ignored as a standalone file
- * and the installed `SKILL.md` counts as matching when it equals either the
- * packaged document or the packaged document plus the overlay content
- * (REQ-158). Extra destination files are ignored (staleness is judged only on
- * packaged content).
- * @param source {string} Packaged skill directory.
- * @param destination {string} Installed skill directory.
- * @param layout {SkillContentLayout} Debug overlay declaration; defaults to no overlay.
- * @return {string} `OK` when all packaged content matches, `MISSING` when the
- * package or destination is absent, `STALE` on byte mismatch.
- * @satisfies REQ-118, REQ-158
- */
-export function compareSkillTree(
-  source: string,
-  destination: string,
-  layout: SkillContentLayout = {}
-): "OK" | "MISSING" | "STALE" {
-  const packaged = listFilesRecursive(source).filter((rel) => rel !== layout.debugPath);
-  if (packaged.length === 0) return "MISSING";
-  if (!existsSync(destination)) return "MISSING";
-  for (const rel of packaged) {
-    const target = join(destination, ...rel.split("/"));
-    if (!existsSync(target)) return "MISSING";
-    const packagedText = readFileSync(join(source, ...rel.split("/"))).toString("utf-8");
-    const installedText = readFileSync(target).toString("utf-8");
-    if (installedText === packagedText) continue;
-    if (rel === SKILL_DOCUMENT_FILE && layout.debugPath !== undefined) {
-      const overlayText = readFileSync(join(source, ...layout.debugPath.split("/"))).toString("utf-8");
-      if (installedText === packagedText + overlayText) continue;
-    }
-    return "STALE";
-  }
-  return "OK";
 }
 
 /**

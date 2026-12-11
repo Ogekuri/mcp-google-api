@@ -89,7 +89,7 @@ export const CONFIG_SECTION: ConfigSection = {
       token: "enabled",
       type: "StringArray",
       constraints: "CLI names",
-      description: "CLI agents receiving MCP registration and packaged skills",
+      description: "CLI agents receiving MCP server registration",
       example: ["pi"],
     },
     {

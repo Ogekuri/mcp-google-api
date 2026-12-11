@@ -28,7 +28,6 @@ import { loadCliSettings, loadConfiguredApiKey, saveCliSettings } from "./utils/
 import { resolveCliTarget, supportedCliNames, type McpServerRegistration } from "./utils/cliTargets.js";
 import {
   installEnabledCliResources,
-  resolveSkillsResourcesRoot,
   uninstallEnabledCliResources,
   type CliOperationResult,
 } from "./utils/cliInstaller.js";
@@ -702,22 +701,22 @@ export function runEnableDisableCliCommand(
  * stderr error and non-zero exit before any write (REQ-137); persists the key
  * as the settings `apiKey` field atomically (REQ-136, DES-023); then runs the
  * install operation for every enabled CLI with REQ-116 and REQ-119 semantics
- * (REQ-138) and without the debug overlay (REQ-159). Prints a human-readable
+ * (REQ-138). Prints a human-readable
  * operation report on stdout (REQ-139,
  * human-readable exception to PRJ-008): the configured-key confirmation with
  * the DES-016 masked key, then one line per processed CLI with its install
  * result, or the enable hint when zero CLIs are enabled.
  * @param key {string | undefined} Raw key argument from the command line.
- * @param options {object} `{ home?, resourcesRoot, streams? }`; streams default to process streams.
+ * @param options {object} `{ home?, streams? }`; streams default to process streams.
  * @return {number} Exit code: 0 on success or zero enabled CLIs, 1 on validation, persistence, or install failure.
  * @see loadCliSettings
  * @see saveCliSettings
  * @see installEnabledCliResources
- * @satisfies REQ-136, REQ-137, REQ-138, REQ-139, REQ-159
+ * @satisfies REQ-136, REQ-137, REQ-138, REQ-139
  */
 export function runApiKeyCommand(
   key: string | undefined,
-  options: { home?: string; resourcesRoot: string; streams?: ExecStreams; launcher?: McpServerRegistration }
+  options: { home?: string; streams?: ExecStreams; launcher?: McpServerRegistration }
 ): number {
   const streams = options.streams ?? { stdout: process.stdout, stderr: process.stderr };
   const trimmed = (key ?? "").trim();
@@ -742,7 +741,6 @@ export function runApiKeyCommand(
   try {
     install = installEnabledCliResources({
       home: options.home,
-      resourcesRoot: options.resourcesRoot,
       ...(options.launcher === undefined ? {} : { launcher: options.launcher }),
     });
   } catch (error: unknown) {
@@ -756,7 +754,7 @@ export function runApiKeyCommand(
   }
   for (const summary of install.summaries) {
     streams.stdout.write(
-      `${summary.cli}: MCP connector installed (server entries: ${summary.server}, skills: ${summary.skills}).\n`
+      `${summary.cli}: MCP connector installed (server entries: ${summary.server}).\n`
     );
   }
   for (const error of install.errors) {
@@ -987,25 +985,21 @@ function reportLauncherRefusal(error: string): number {
  * @details Runs the requested operation over every enabled CLI and prints a
  * human-readable per-CLI activity report on stdout (REQ-166): one header
  * line `mcp-google-api <operation> report:`, one indented line per processed
- * CLI stating the server registration and installed/removed skill count, and
- * an `Errors:` block listing every collected diagnostic; exits 1 when any
- * per-CLI failure was collected (REQ-116). With zero enabled CLIs prints the
- * enable hint and exits 0 (REQ-119). `install` forwards `includeDebugSkills`
- * so each skill's declared debug overlay is appended to the installed
- * `SKILL.md` only when REQ-154 `--debug-skills` is requested.
+ * CLI stating the server registration outcome, and an `Errors:` block
+ * listing every collected diagnostic; exits 1 when any per-CLI failure was
+ * collected (REQ-116). With zero enabled CLIs prints the enable hint and
+ * exits 0 (REQ-119).
  * @param operation {"install" | "uninstall"} Requested reciprocal operation.
- * @param options {object} `{ home?, resourcesRoot, includeDebugSkills?, streams? }`.
+ * @param options {object} `{ home?, streams? }`.
  * @return {number} Exit code: 0 on success or zero enabled CLIs, 1 on failures.
  * @see installEnabledCliResources
  * @see uninstallEnabledCliResources
- * @satisfies REQ-114, REQ-115, REQ-116, REQ-119, REQ-154, REQ-155, REQ-156, REQ-166
+ * @satisfies REQ-114, REQ-115, REQ-116, REQ-119, REQ-166
  */
 export function runInstallUninstallCommand(
   operation: "install" | "uninstall",
   options: {
     home?: string;
-    resourcesRoot: string;
-    includeDebugSkills?: boolean;
     streams?: ExecStreams;
     launcher?: McpServerRegistration;
   }
@@ -1021,11 +1015,9 @@ export function runInstallUninstallCommand(
       operation === "install"
         ? installEnabledCliResources({
             home: options.home,
-            resourcesRoot: options.resourcesRoot,
-            includeDebugSkills: options.includeDebugSkills === true,
             ...(options.launcher === undefined ? {} : { launcher: options.launcher }),
           })
-        : uninstallEnabledCliResources({ home: options.home, resourcesRoot: options.resourcesRoot });
+        : uninstallEnabledCliResources({ home: options.home });
   } catch (error: unknown) {
     streams.stderr.write(
       `${operation} failed: ${error instanceof Error ? error.message : String(error)}\n`
@@ -1035,7 +1027,7 @@ export function runInstallUninstallCommand(
   streams.stdout.write(`mcp-google-api ${operation} report:\n`);
   for (const summary of result.summaries) {
     streams.stdout.write(
-      `  ${summary.cli}: MCP server ${operation === "install" ? "registered" : "removed"}, ${summary.skills} skill(s) ${operation === "install" ? "installed" : "removed"}\n`
+      `  ${summary.cli}: MCP server ${operation === "install" ? "registered" : "removed"}\n`
     );
   }
   if (result.errors.length > 0) {
@@ -1050,15 +1042,15 @@ export function runInstallUninstallCommand(
 /**
  * @brief Prints the CLI Configuration and Installation Status tables.
  * @details Delegates rendering to `buildCliShowReport` and writes the report
- * text to stdout (human-readable exception to PRJ-008). Manifest or render
- * failures surface as a JSON stderr error with exit code 1.
- * @param options {object} `{ home?, resourcesRoot, streams? }`.
+ * text to stdout (human-readable exception to PRJ-008). Render failures
+ * surface as a JSON stderr error with exit code 1.
+ * @param options {object} `{ home?, streams? }`.
  * @return {number} Exit code: 0 on success, 1 on a report failure.
  * @see buildCliShowReport
  * @satisfies REQ-117, REQ-118, REQ-119
  */
 export function runShowCommand(
-  options: { home?: string; resourcesRoot: string; streams?: ExecStreams; launcher?: McpServerRegistration }
+  options: { home?: string; streams?: ExecStreams; launcher?: McpServerRegistration }
 ): number {
   const streams = options.streams ?? { stdout: process.stdout, stderr: process.stderr };
   try {
@@ -1268,7 +1260,7 @@ const HELP_EPILOG: string = [
   ...formatHelpEntry("  --version", "Alias of --ver"),
   ...formatHelpEntry(
     "  --upgrade",
-    "Upgrade the global package to the latest version and refresh installed skills"
+    "Upgrade the global package to the latest version and refresh MCP registrations"
   ),
   ...formatHelpEntry("", "--develop | --dev: install the latest tagged GitHub release (any branch)"),
   ...formatHelpEntry("", "--force: force package re-download and complete reinstallation (npm install --force)"),
@@ -1558,7 +1550,7 @@ if (isMainModule) {
       )
       .command(
         "enable <cli>",
-        "Enable MCP-server and skill installation for a supported CLI",
+        "Enable MCP-server registration for a supported CLI",
         (yargs) =>
           yargs
             .positional("cli", {
@@ -1578,7 +1570,7 @@ if (isMainModule) {
       )
       .command(
         "disable <cli>",
-        "Disable MCP-server and skill installation for a supported CLI",
+        "Disable MCP-server registration for a supported CLI",
         (yargs) =>
           yargs
             .positional("cli", {
@@ -1704,29 +1696,20 @@ if (isMainModule) {
           }
           process.exitCode = runApiKeyCommand(argv.key as string | undefined, {
             home: argv.home as string | undefined,
-            resourcesRoot: resolveSkillsResourcesRoot(resolve(__dirname, "..")),
             ...(resolution.launcher === undefined ? {} : { launcher: resolution.launcher }),
           });
         }
       )
       .command(
         "install",
-        "Register the mcp-google-api stdio server and install packaged skills for every enabled CLI",
+        "Register the mcp-google-api stdio server for every enabled CLI",
         (yargs) =>
           yargs
             .option("home", {
               type: "string",
               description: "Home-directory override (default: user home)",
             })
-            .option("debug-skills", {
-              type: "boolean",
-              description: "Append each skill's packaged debug overlay to the installed SKILL.md",
-              default: false,
-            })
-            .example([
-              ["$0 install", "Register the server and skills in every enabled CLI"],
-              ["$0 install --debug-skills", "Also append the packaged debug overlay to every installed skill"],
-            ]),
+            .example([["$0 install", "Register the server in every enabled CLI"]]),
         (argv) => {
           // REQ-114/REQ-234: the entry binds the absolute global launcher and
           // carries no key or environment setup; the registered server reads
@@ -1739,15 +1722,13 @@ if (isMainModule) {
           }
           process.exitCode = runInstallUninstallCommand("install", {
             home: argv.home as string | undefined,
-            resourcesRoot: resolveSkillsResourcesRoot(resolve(__dirname, "..")),
-            includeDebugSkills: argv.debugSkills === true,
             ...(resolution.launcher === undefined ? {} : { launcher: resolution.launcher }),
           });
         }
       )
       .command(
         "uninstall",
-        "Remove the mcp-google-api server entry and managed skills from every enabled CLI",
+        "Remove the mcp-google-api server entry from every enabled CLI",
         (yargs) =>
           yargs
             .option("home", {
@@ -1758,7 +1739,6 @@ if (isMainModule) {
         (argv) => {
           process.exitCode = runInstallUninstallCommand("uninstall", {
             home: argv.home as string | undefined,
-            resourcesRoot: resolveSkillsResourcesRoot(resolve(__dirname, "..")),
           });
         }
       )
@@ -1776,7 +1756,6 @@ if (isMainModule) {
           const resolution = resolveInstalledLauncher();
           process.exitCode = runShowCommand({
             home: argv.home as string | undefined,
-            resourcesRoot: resolveSkillsResourcesRoot(resolve(__dirname, "..")),
             ...(resolution.ok ? { launcher: resolution.launcher } : {}),
           });
         }

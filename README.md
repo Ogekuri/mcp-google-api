@@ -22,7 +22,7 @@
 <p align="center">
   <strong>MCP Google API server — Google APIs for AI agents over the <a href="https://modelcontextprotocol.io">Model Context Protocol</a></strong>
   <br>
-  The server exposes Google API families to AI agents over stdio or Streamable HTTP. The currently implemented family is <strong>Google Maps</strong>, providing 18 read-only tools: geocoding and reverse geocoding, Places API (New) text search with server-side filters (<code>priceLevels</code>, <code>minRating</code>, <code>strictTypeFiltering</code>), nearby search with client-side <code>openNow</code> and <code>minRating</code> post-filters, place details, directions, distance matrix, timezone, elevation, weather, air quality, static maps, batch geocode, and the composite tools explore-area, plan-route, compare-places, search-along-route, and local-rank-tracker. Tools are declared read-only, non-destructive, idempotent, and open-world via MCP annotations. The server ships the <strong>eatspot-discovery</strong> agent skill for budget-, quality-, category-, and schedule-validated venue search, and installs itself plus its skills into supported CLI agents (antigravity, claude, codex, copilot, openclaw, opencode, pi) with one command.
+  The server exposes Google API families to AI agents over stdio or Streamable HTTP. The currently implemented family is <strong>Google Maps</strong>, providing 18 read-only tools: geocoding and reverse geocoding, Places API (New) text search with server-side filters (<code>priceLevels</code>, <code>minRating</code>, <code>strictTypeFiltering</code>), nearby search with client-side <code>openNow</code> and <code>minRating</code> post-filters, place details, directions, distance matrix, timezone, elevation, weather, air quality, static maps, batch geocode, and the composite tools explore-area, plan-route, compare-places, search-along-route, and local-rank-tracker. Tools are declared read-only, non-destructive, idempotent, and open-world via MCP annotations. The server installs itself into supported CLI agents (antigravity, claude, codex, copilot, openclaw, opencode, pi) with one command.
 </p>
 
 <p align="center">
@@ -41,11 +41,11 @@
 
 # Feature Highlights
 
-`install` registers the server and its agent skills in every enabled CLI agent; one configuration file holds every setting.
+`install` registers the server in every enabled CLI agent; one configuration file holds every setting.
 
 - **18 Google Maps tools** — geocoding, Places API (New) search and details, directions, distance matrix, weather, air quality, timezone, elevation, static maps, batch geocode, plus composite tools that chain geocoding, search, details, and routing (full catalog: [docs/TOOLS.md](https://github.com/Ogekuri/mcp-google-api/blob/main/docs/TOOLS.md)).
 - **Two transports** — stdio for locally registered MCP clients and Streamable HTTP at `/mcp` with per-session isolation.
-- **CLI agent integration** — `enable` selects agents (`antigravity`, `claude`, `codex`, `copilot`, `openclaw`, `opencode`, `pi`); `install` registers the server and synchronizes the bundled skills with a per-CLI activity report; `show` reports OK, MISSING, or STALE status.
+- **CLI agent integration** — `enable` selects agents (`antigravity`, `claude`, `codex`, `copilot`, `openclaw`, `opencode`, `pi`); `install` registers the server with a per-CLI activity report; `show` reports OK, MISSING, or STALE status.
 - **Single-file configuration** — the Google Maps API key, enabled agents, exposed tools, HTTP host and port, and the update check live in `~/.config/mcp-google-api/config.json`, managed through dedicated commands or the configuration interface; no environment variables.
 - **Per-request credentials** — HTTP requests may override the configured key with the `X-Google-Maps-API-Key` or `Authorization: Bearer` header; each session keeps its own key.
 - **Standalone CLI** — `doctor` self-checks, `exec` one-shot tool calls, `batch-geocode` with bounded concurrency, `snippet` registration JSON.
@@ -72,7 +72,7 @@ mcp-google-api doctor          # local self-check: Node, package, key, settings 
 
 ```bash
 mcp-google-api enable pi
-mcp-google-api install         # registers the server + skills in every enabled CLI
+mcp-google-api install         # registers the server in every enabled CLI
 mcp-google-api start --stdio   # stdio transport (used by the registered CLI entries)
 mcp-google-api start           # Streamable HTTP at http://127.0.0.1:3000/mcp
 ```
@@ -87,7 +87,7 @@ Reload the enabled CLI agent after `install` so it loads the registered `mcp-goo
 
 | API to enable | Needed for |
 | --- | --- |
-| **Places API (New)** | Place search and details tools, composite tools that use them, and the `eatspot-discovery` skill |
+| **Places API (New)** | Place search and details tools, and the composite tools that use them |
 | **Geocoding API** | `maps_geocode`, `maps_reverse_geocode`, `maps_batch_geocode`, and address resolution |
 | **Routes API** | `maps_directions`, `maps_distance_matrix`, `maps_plan_route`, `maps_search_along_route` |
 | **Time Zone API** | `maps_timezone` |
@@ -161,26 +161,25 @@ mcp-google-api --unset Settings:host
 - `--set` and `--unset` validate the whole document. Malformed JSON, wrong types, violated constraints, or invalid existing content exit 1 with a stderr diagnostic and leave the file unchanged.
 - Successful `--set` and `--unset` print one confirmation naming the full canonical path.
 - `enabled` accepts only supported CLI names (stored in lowercase) and rejects duplicates.
-- `--set Settings:enabled` and `--set Settings:apiKey` update the settings file only; run `install` or `api-key` to refresh registrations and skills.
+- `--set Settings:enabled` and `--set Settings:apiKey` update the settings file only; run `install` or `api-key` to refresh registrations.
 
 ## CLI agents: registration and removal
 
-`mcp-google-api install` registers, for every enabled CLI, the stdio entry `mcp-google-api` launching the Node.js executable plus the launcher of the globally installed package (`<npm global prefix>/…/bin/mcp-google-api.mjs`) with `start --stdio`, with no API key or environment payload embedded (the registered server reads its key from the settings file at startup), and synchronizes every bundled skill. Every registered path inside the user home is written as a `~/`-rooted home reference instead of an absolute home-prefixed path; a path outside the home (for example a system `/usr/bin/node`) stays absolute. The entry always executes the global installation regardless of the MCP client launch directory and rewrites any legacy `npx -y mcp-google-api start --stdio` entry on the next run. `mcp-google-api show` reports the same paths home-rooted in both tables. `install` exits non-zero without writing any configuration when the running entrypoint is a source checkout or an npm `_npx` cache copy, naming `npm install -g mcp-google-api@latest`. It prints a per-CLI activity report and exits 1 on any per-CLI failure. `mcp-google-api uninstall` is the exact reciprocal; absent entries count as removed. Unrelated configuration entries are always preserved. With no enabled CLI both commands print an enable hint and exit 0. After changing a registration, reconnect the MCP client (pi: `/reload`) so the new entry is spawned; a client that does not expand a leading `~/` in `command` and `args` cannot resolve the home-referenced launcher.
+`mcp-google-api install` registers, for every enabled CLI, the stdio entry `mcp-google-api` launching the Node.js executable plus the launcher of the globally installed package (`<npm global prefix>/…/bin/mcp-google-api.mjs`) with `start --stdio`, with no API key or environment payload embedded (the registered server reads its key from the settings file at startup). Every registered path inside the user home is written as a `~/`-rooted home reference instead of an absolute home-prefixed path; a path outside the home (for example a system `/usr/bin/node`) stays absolute. The entry always executes the global installation regardless of the MCP client launch directory and rewrites any legacy `npx -y mcp-google-api start --stdio` entry on the next run. `mcp-google-api show` reports the same paths home-rooted in both tables. `install` exits non-zero without writing any configuration when the running entrypoint is a source checkout or an npm `_npx` cache copy, naming `npm install -g mcp-google-api@latest`. It prints a per-CLI activity report and exits 1 on any per-CLI failure. `mcp-google-api uninstall` is the exact reciprocal; absent entries count as removed. Unrelated configuration entries are always preserved. With no enabled CLI both commands print an enable hint and exit 0. After changing a registration, reconnect the MCP client (pi: `/reload`) so the new entry is spawned; a client that does not expand a leading `~/` in `command` and `args` cannot resolve the home-referenced launcher.
 
-| CLI | MCP configuration | Skills directory |
-| --- | --- | --- |
-| antigravity | `~/.gemini/settings.json` | `~/.gemini/config/skills` |
-| claude | `~/.claude.json` | `~/.claude/skills` |
-| codex | `~/.codex/config.toml` (`mcp_servers` table) | `~/.codex/skills` |
-| copilot | `~/.copilot/mcp.json` (`mcpServers` map) | `~/.copilot/skills` |
-| openclaw | `~/.openclaw/openclaw.json` | `~/.openclaw/workspace/skills` |
-| opencode | `~/.config/opencode/opencode.json` (`mcp` map) | `~/.config/opencode/skills` |
-| pi | `~/.pi/agent/mcp.json` | `~/.pi/agent/skills` |
+| CLI | MCP configuration |
+| --- | --- |
+| antigravity | `~/.gemini/settings.json` |
+| claude | `~/.claude.json` |
+| codex | `~/.codex/config.toml` (`mcp_servers` table) |
+| copilot | `~/.copilot/mcp.json` (`mcpServers` map) |
+| openclaw | `~/.openclaw/openclaw.json` |
+| opencode | `~/.config/opencode/opencode.json` (`mcp` map) |
+| pi | `~/.pi/agent/mcp.json` |
 
 - **pi**: reload the pi session after `install` or `uninstall` so the changed MCP configuration is loaded.
 - **OpenClaw**: reload the gateway or restart the agent session so the new server is connected.
-- `mcp-google-api show` prints the CLI Configuration table (all seven agents) and the Installation Status table (server plus each skill per enabled CLI, with OK, MISSING, or STALE status).
-- `mcp-google-api install --debug-skills` additionally appends each skill's packaged debug overlay to the installed `SKILL.md`. Plain installs, `api-key`, and `--upgrade` refreshes never append it; `show` reports OK in both modes.
+- `mcp-google-api show` prints the CLI Configuration table (all seven agents) and the Installation Status table (server per enabled CLI, with OK, MISSING, or STALE status).
 
 ## Running the server
 
@@ -250,11 +249,11 @@ mcp-google-api snippet --client pi --launcher node --command /abs/path/dist/cli.
 
 ```bash
 mcp-google-api --ver                        # installed, npm latest, and GitHub latest versions (three lines)
-mcp-google-api --upgrade                    # npm install -g mcp-google-api@latest, then refresh skills and registrations
+mcp-google-api --upgrade                    # npm install -g mcp-google-api@latest, then refresh MCP registrations
 mcp-google-api --upgrade --develop          # install the latest tagged GitHub release (alias --dev)
 mcp-google-api --upgrade --force            # force package re-download and complete reinstallation
 mcp-google-api --upgrade --develop --force  # forced reinstall of the latest tagged GitHub release
-mcp-google-api uninstall                    # remove MCP registrations and skills from every enabled CLI
+mcp-google-api uninstall                    # remove MCP registrations from every enabled CLI
 mcp-google-api --uninstall                  # npm uninstall -g mcp-google-api
 ```
 
@@ -268,14 +267,12 @@ mcp-google-api --uninstall                  # npm uninstall -g mcp-google-api
 
 - [docs/TOOLS.md](https://github.com/Ogekuri/mcp-google-api/blob/main/docs/TOOLS.md) — catalog and parameters of the 18 exposed tools.
 - [docs/CONFIGURATION.md](https://github.com/Ogekuri/mcp-google-api/blob/main/docs/CONFIGURATION.md) — configuration reference: settings file, commands, transports, per-request keys, registration.
-- [docs/SKILLS_AUTHORING.md](https://github.com/Ogekuri/mcp-google-api/blob/main/docs/SKILLS_AUTHORING.md) — conventions for adding a packaged skill with a `manifest.json` entry and no source change.
-- [skills/](https://github.com/Ogekuri/mcp-google-api/tree/master/skills) — bundled agent skills; `eatspot-discovery` implements budget (breakfast EUR 10 / lunch EUR 30 / dinner EUR 40 defaults), quality grades A-E, category and opening-hours validation, geographic search modes (3/10/20 km), and a binding anti-fabrication rule: every published Google Maps value must originate from an executed tool call.
 
 ## Data locations
 
 - `~/.config/mcp-google-api/config.json` — settings file, created with mode `0600` because it holds the API key.
 - `~/.cache/mcp-google-api/check_version_idle-time.json` — idle cache of the automatic update check.
-- The server keeps tool results and session state in memory only. `install`, `uninstall`, `api-key`, and `--upgrade` write the registrations and skill directories of the enabled CLI agents (see [CLI agents: registration and removal](#cli-agents-registration-and-removal)).
+- The server keeps tool results and session state in memory only. `install`, `uninstall`, `api-key`, and `--upgrade` write the MCP registrations of the enabled CLI agents (see [CLI agents: registration and removal](#cli-agents-registration-and-removal)).
 
 ## Known limitations
 

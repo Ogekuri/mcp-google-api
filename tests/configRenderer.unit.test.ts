@@ -312,7 +312,7 @@ test("test_config_info_view_renders_the_schema_tree_with_a_complete_command_set"
   const parameter = buildConfigInfoView(CONTEXT, "Settings:enabled");
   assert.ok(parameter.ok);
   const parameterLines = renderConfigTree(parameter.root);
-  assert.equal(parameterLines[0], "enabled - [StringArray: CLI names] CLI agents receiving MCP registration and packaged skills");
+  assert.equal(parameterLines[0], "enabled - [StringArray: CLI names] CLI agents receiving MCP server registration");
   assert.equal(parameterLines[1], '    Default : [] (restored via: --unset Settings:enabled)');
   validateTreeStructure(parameterLines, "info parameter");
 

@@ -51,8 +51,6 @@
 # Release tarball is version-controlled; every other dist/ output is not (PKG-090, PKG-091)
 !/dist/
 !/dist/*.tgz
-!skills/
-!skills/**/*
 !tools/
 !tools/**/*
 !bin/

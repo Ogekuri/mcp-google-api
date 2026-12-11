@@ -149,7 +149,7 @@ function createFakeHome(enabled: readonly string[]): string {
  * @return {string} Serialized child stdout payload.
  */
 function buildInstallChildStdout(cli: string): string {
-  return `mcp-google-api install report:\n  ${cli}: MCP server registered, 1 skill(s) installed\n`;
+  return `mcp-google-api install report:\n  ${cli}: MCP server registered\n`;
 }
 
 /**

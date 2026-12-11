@@ -51,7 +51,7 @@
         └── upgradeManager.ts
 ```
 
-# cli.ts | TypeScript | 1977L | 42 symbols | 22 imports | 74 comments
+# cli.ts | TypeScript | 1956L | 42 symbols | 22 imports | 74 comments
 > Path: `src/cli.ts`
 
 ## Imports
@@ -82,13 +82,13 @@ import { CONFIG_CLI_USAGE, runConfigCommandIfMatched } from "./utils/configCli.j
 
 ## Definitions
 
-### iface `export interface ServerStartupOutcome` (L53-57)
+### iface `export interface ServerStartupOutcome` (L52-56)
 - @brief Aggregated HTTP startup result across all configured server instances.
 - @details `started`/`failed` count per instance; `servers` holds only the
 instances that are listening, so a zero-length array with `started === 0`
 is the reliable-failure signal consumed by the default command (REQ-095).
 
-### fn `export async function startServer(` (L77-134)
+### fn `export async function startServer(` (L76-133)
 - @brief Starts every configured HTTP MCP server instance and reports the outcome.
 - @details Validates the requested listen port (integer 1-65535), skips the
 invalid instance with remediation guidance while marking it failed
@@ -106,9 +106,9 @@ diagnostics identify the application as `MCP Google API server`
 - @see installShutdownHandlers
 - @satisfies REQ-008, REQ-009, REQ-096, REQ-165
 
-- type `export type ShutdownExitHook = (code: number) => void;` (L137)
+- type `export type ShutdownExitHook = (code: number) => void;` (L136)
 - @brief Exit hook signature used by the shutdown handler. */
-### fn `export function createShutdownHandler(` (L151-165)
+### fn `export function createShutdownHandler(` (L150-164)
 - @brief Builds a one-shot orderly shutdown handler for HTTP server instances.
 - @details On first invocation it stops every given server via
 `stopHttpServer()` (transport close + socket close, errors tolerated) and
@@ -120,7 +120,7 @@ signals never double-stop. Complexity O(servers).
 - @see stopHttpServer
 - @satisfies REQ-096
 
-### fn `export function installShutdownHandlers(servers: readonly BaseMcpServer[]): void` (L177-181)
+### fn `export function installShutdownHandlers(servers: readonly BaseMcpServer[]): void` (L176-180)
 - @brief Registers SIGINT/SIGTERM handlers that orderly-stop the given servers.
 - @details Wraps `createShutdownHandler` and attaches it to both signals so
 Ctrl-C and terminate requests close all HTTP sessions and the listening
@@ -130,32 +130,32 @@ socket before process exit (REQ-096). Complexity O(1).
 - @see createShutdownHandler
 - @satisfies REQ-096
 
-- type `type ExecFailureResponse = {` (L206)
-### iface `interface ExecOutput` (L211-213)
+- type `type ExecFailureResponse = {` (L205)
+### iface `interface ExecOutput` (L210-212)
 
-### iface `interface ExecStreams` (L215-218)
+### iface `interface ExecStreams` (L214-217)
 
-- type `type ExecToolRunner = (toolName: string, params: any, apiKey: string) => Promise<unknown>;` (L220)
-- type `export type DoctorCheck = {` (L222)
-- type `export type DoctorReport = {` (L228)
-- type `type DoctorToolRunner = (toolName: string, params: any, apiKey: string) => Promise<unknown>;` (L235)
-### fn `function isExecFailureResponse(result: unknown): result is ExecFailureResponse` (L237-244)
+- type `type ExecToolRunner = (toolName: string, params: any, apiKey: string) => Promise<unknown>;` (L219)
+- type `export type DoctorCheck = {` (L221)
+- type `export type DoctorReport = {` (L227)
+- type `type DoctorToolRunner = (toolName: string, params: any, apiKey: string) => Promise<unknown>;` (L234)
+### fn `function isExecFailureResponse(result: unknown): result is ExecFailureResponse` (L236-243)
 
-### fn `function getExecFailureMessage(toolName: string, result: ExecFailureResponse): string` (L246-254)
+### fn `function getExecFailureMessage(toolName: string, result: ExecFailureResponse): string` (L245-253)
 
-### fn `export async function execTool(toolName: string, params: any, apiKey: string): Promise<any>` (L256-370)
+### fn `export async function execTool(toolName: string, params: any, apiKey: string): Promise<any>` (L255-369)
 
-### fn `export async function runExecCommand(` (L380-385)
+### fn `export async function runExecCommand(` (L379-384)
 
-- type `export type DoctorProbeId = "geocoding" | "places-new" | "routes";` (L405)
+- type `export type DoctorProbeId = "geocoding" | "places-new" | "routes";` (L404)
 - @brief Selectable live-probe identifier used by `doctor --live --probes`. */
-### iface `export interface DoctorLiveProbe` (L408-413)
+### iface `export interface DoctorLiveProbe` (L407-412)
 - @brief Static definition of one billable live probe executed by doctor. */
 
-### iface `export interface DoctorProbesParseResult` (L445-448)
+### iface `export interface DoctorProbesParseResult` (L444-447)
 - @brief Parsed `--probes` CLI value: either valid probe ids or an error. */
 
-### fn `export function parseDoctorProbes(raw: string | undefined): DoctorProbesParseResult` (L460-482)
+### fn `export function parseDoctorProbes(raw: string | undefined): DoctorProbesParseResult` (L459-481)
 - @brief Parses the raw `--probes` CLI string into validated probe ids.
 - @details `undefined` input -> `{ probes: undefined }` (probe all three,
 legacy `--live` behavior). Splits on commas, trims, lowercases, maps through
@@ -165,13 +165,13 @@ with a remediation error. Complexity O(n) in items; pure.
 - @return {DoctorProbesParseResult} Validated ids, or `error` describing the invalid input.
 - @satisfies REQ-091
 
-### iface `export interface DoctorOptions` (L490-495)
+### iface `export interface DoctorOptions` (L489-494)
 - @brief Injectable doctor dependencies for deterministic testing.
 - @details `nodeVersion` overrides `process.versions.node`; `config` overrides
 environment-derived runtime configuration; `allToolNames` overrides the
 registered tool-name registry used by the profile check.
 
-### fn `export async function runDoctor(` (L519-524)
+### fn `export async function runDoctor(` (L518-523)
 - @brief Runs the readiness self-check decoupled from server startup.
 - @details Local checks (zero network calls): Node major >=
 `NODE_ENGINE_FLOOR` (24, aligned with `package.json` `engines`, REQ-070),
@@ -193,7 +193,7 @@ to the exit code.
 - @see describeToolsProfile
 - @satisfies REQ-070, REQ-071, REQ-072, REQ-089, REQ-090, REQ-091
 
-### fn `export function runSnippetCommand(` (L634-636)
+### fn `export function runSnippetCommand(` (L633-635)
 - @brief Renders a client registration snippet and routes output per PRJ-008.
 - @details Delegates JSON construction to `renderClientSnippet`, writes the
 snippet JSON to `stdout` and each guidance note to `stderr` so stdout stays
@@ -205,7 +205,7 @@ JSON stderr error with exit code 1. Complexity O(1).
 - @see renderClientSnippet
 - @satisfies PRJ-010, REQ-092, REQ-093
 
-### fn `export function runEnableDisableCliCommand(` (L671-674)
+### fn `export function runEnableDisableCliCommand(` (L670-673)
 - @brief Enables or disables one supported CLI in the persisted settings.
 - @details Resolves the CLI adapter case-insensitively; unsupported names
 exit 2 with a JSON stderr error listing supported names (REQ-110).
@@ -221,27 +221,27 @@ resulting enabled state (REQ-184, human-readable exception to PRJ-008).
 - @see saveCliSettings
 - @satisfies REQ-110, REQ-111, REQ-184
 
-### fn `export function runApiKeyCommand(` (L718-720)
+### fn `export function runApiKeyCommand(` (L717-719)
 - @brief Saves the Google Maps API key in the persisted settings and refreshes enabled-CLI registrations.
 - @details Validates the key first (REQ-020 format via `ApiKeyManager`),
 rejecting empty, whitespace-only, or malformed input with a human-readable
 stderr error and non-zero exit before any write (REQ-137); persists the key
 as the settings `apiKey` field atomically (REQ-136, DES-023); then runs the
 install operation for every enabled CLI with REQ-116 and REQ-119 semantics
-(REQ-138) and without the debug overlay (REQ-159). Prints a human-readable
+(REQ-138). Prints a human-readable
 operation report on stdout (REQ-139,
 human-readable exception to PRJ-008): the configured-key confirmation with
 the DES-016 masked key, then one line per processed CLI with its install
 result, or the enable hint when zero CLIs are enabled.
 - @param key {string | undefined} Raw key argument from the command line.
-- @param options {object} `{ home?, resourcesRoot, streams? }`; streams default to process streams.
+- @param options {object} `{ home?, streams? }`; streams default to process streams.
 - @return {number} Exit code: 0 on success or zero enabled CLIs, 1 on validation, persistence, or install failure.
 - @see loadCliSettings
 - @see saveCliSettings
 - @see installEnabledCliResources
-- @satisfies REQ-136, REQ-137, REQ-138, REQ-139, REQ-159
+- @satisfies REQ-136, REQ-137, REQ-138, REQ-139
 
-### fn `export function runAutoUpdateCommand(` (L783-785)
+### fn `export function runAutoUpdateCommand(` (L781-783)
 - @brief Enables or disables the automatic update check in the persisted settings.
 - @details Accepts `enable`, `disable`, `1`, `0` case-insensitively (REQ-148)
 and persists the resolved boolean into the settings `autoUpdate` field
@@ -256,7 +256,7 @@ error listing the accepted values and persists nothing (REQ-151).
 - @see saveCliSettings
 - @satisfies REQ-148, REQ-149, REQ-150, REQ-151
 
-### fn `export function runToolsCommand(` (L828-830)
+### fn `export function runToolsCommand(` (L826-828)
 - @brief Persists the enabled-tool allowlist via the `tools` command.
 - @details Accepts a comma-separated tool-name list or the literal `*`
 (full set). Unknown names, empty items only, or a missing value print a
@@ -271,7 +271,7 @@ confirmation is printed. Complexity O(n + m).
 - @see saveCliSettings
 - @satisfies REQ-167
 
-### fn `export function runHostCommand(` (L885-887)
+### fn `export function runHostCommand(` (L883-885)
 - @brief Persists the HTTP bind host via the `host` command.
 - @details Rejects missing or whitespace-only values with a human-readable
 stderr error, persisting nothing (REQ-168); a valid non-empty hostname is
@@ -284,7 +284,7 @@ human-readable stdout confirmation is printed. Complexity O(1).
 - @see saveCliSettings
 - @satisfies REQ-168
 
-### fn `export function runPortCommand(` (L921-923)
+### fn `export function runPortCommand(` (L919-921)
 - @brief Persists the HTTP listen port via the `port` command.
 - @details Rejects missing or non-integer values outside 1..65535 with a
 human-readable stderr error, persisting nothing (REQ-169); a valid port is
@@ -297,7 +297,7 @@ human-readable stdout confirmation is printed. Complexity O(1).
 - @see saveCliSettings
 - @satisfies REQ-169
 
-### fn `function resolveGlobalInstallLauncher(): { launcher?: McpServerRegistration; error?: string }` (L958-968)
+### fn `function resolveGlobalInstallLauncher(): { launcher?: McpServerRegistration; error?: string }` (L956-966)
 - @brief Resolve the absolute global launcher required by install-kind commands.
 - @details Runs `resolveInstalledLauncher` and then classifies the running
 package root (`<module dir>/..`) through `describeEntrypointBinding`: a
@@ -310,7 +310,7 @@ source checkout or an npm `_npx` cache copy refuses registration
 - @see describeEntrypointBinding
 - @satisfies REQ-235, REQ-236
 
-### fn `function reportLauncherRefusal(error: string): number` (L980-983)
+### fn `function reportLauncherRefusal(error: string): number` (L978-981)
 - @brief Report an install-kind launcher refusal on stderr.
 - @details Writes exactly one JSON object carrying the diagnostic and the
 global-refresh remediation command, reserving stdout for the normal report,
@@ -320,35 +320,33 @@ and returns exit code 1 (REQ-235, REQ-236).
 - @note Complexity O(n) in message length.
 - @satisfies REQ-235, REQ-236
 
-### fn `export function runInstallUninstallCommand(` (L1003-1011)
+### fn `export function runInstallUninstallCommand(` (L999-1005)
 - @brief Shared handler for the `install` and `uninstall` commands.
 - @details Runs the requested operation over every enabled CLI and prints a
 human-readable per-CLI activity report on stdout (REQ-166): one header
 line `mcp-google-api <operation> report:`, one indented line per processed
-CLI stating the server registration and installed/removed skill count, and
-an `Errors:` block listing every collected diagnostic; exits 1 when any
-per-CLI failure was collected (REQ-116). With zero enabled CLIs prints the
-enable hint and exits 0 (REQ-119). `install` forwards `includeDebugSkills`
-so each skill's declared debug overlay is appended to the installed
-`SKILL.md` only when REQ-154 `--debug-skills` is requested.
+CLI stating the server registration outcome, and an `Errors:` block
+listing every collected diagnostic; exits 1 when any per-CLI failure was
+collected (REQ-116). With zero enabled CLIs prints the enable hint and
+exits 0 (REQ-119).
 - @param operation {"install" | "uninstall"} Requested reciprocal operation.
-- @param options {object} `{ home?, resourcesRoot, includeDebugSkills?, streams? }`.
+- @param options {object} `{ home?, streams? }`.
 - @return {number} Exit code: 0 on success or zero enabled CLIs, 1 on failures.
 - @see installEnabledCliResources
 - @see uninstallEnabledCliResources
-- @satisfies REQ-114, REQ-115, REQ-116, REQ-119, REQ-154, REQ-155, REQ-156, REQ-166
+- @satisfies REQ-114, REQ-115, REQ-116, REQ-119, REQ-166
 
-### fn `export function runShowCommand(` (L1060-1061)
+### fn `export function runShowCommand(` (L1052-1053)
 - @brief Prints the CLI Configuration and Installation Status tables.
 - @details Delegates rendering to `buildCliShowReport` and writes the report
-text to stdout (human-readable exception to PRJ-008). Manifest or render
-failures surface as a JSON stderr error with exit code 1.
-- @param options {object} `{ home?, resourcesRoot, streams? }`.
+text to stdout (human-readable exception to PRJ-008). Render failures
+surface as a JSON stderr error with exit code 1.
+- @param options {object} `{ home?, streams? }`.
 - @return {number} Exit code: 0 on success, 1 on a report failure.
 - @see buildCliShowReport
 - @satisfies REQ-117, REQ-118, REQ-119
 
-### fn `function isEntryMainModule(): boolean` (L1097-1107)
+### fn `function isEntryMainModule(): boolean` (L1089-1099)
 - @brief Detects whether this module is the process main module.
 - @details Compares the REAL paths of both sides after symlink resolution:
 `realpathSync(process.argv[1])` versus the real path of this module
@@ -367,7 +365,7 @@ metadata lookups; no side effects.
 - @return {boolean} True when this module was launched as the main module.
 - @satisfies PRJ-003
 
-### fn `export function describeUndispatchedServerStart(args: readonly string[]): string | undefined` (L1125-1136)
+### fn `export function describeUndispatchedServerStart(args: readonly string[]): string | undefined` (L1117-1128)
 - @brief Detects a stdio server-start argv shape that the entry gate skipped.
 - @details Matches the registered MCP-client stdio launch shape (REQ-114
 launcher `npx -y mcp-google-api start --stdio`): the post-entry argument
@@ -383,7 +381,7 @@ naming the local rebuild and the global-refresh commands; undefined for
 any other argv shape (plain module imports, unrelated commands).
 - @satisfies REQ-094
 
-### fn `export function handleUndispatchedEntry(` (L1153-1155)
+### fn `export function handleUndispatchedEntry(` (L1145-1147)
 - @brief Reports an undispatched server-start launch on stderr and exits non-zero.
 - @details Detects the server-start argv shape via
 `describeUndispatchedServerStart`; when present, writes exactly one JSON
@@ -398,7 +396,7 @@ code is returned, never exited inline.
 - @return {number} 1 when the remediation diagnostic was emitted; 0 otherwise.
 - @satisfies REQ-094, REQ-015, CTN-003
 
-### fn `function wrapHelpText(text: string, width: number): string` (L1202-1229)
+### fn `function wrapHelpText(text: string, width: number): string` (L1194-1221)
 - @brief Wraps one logical help-text block at word boundaries, preserving indentation.
 - @details Extracts each line's leading whitespace as its indentation, then greedily packs
 whitespace-separated tokens so every emitted line stays within `width` characters;
@@ -410,7 +408,7 @@ as hard breaks. Pure; complexity O(n) in token count.
 - @return {string} Wrapped block joined with `\n`.
 - @satisfies REQ-224
 
-### fn `function formatHelpEntry(label: string, description: string): string[]` (L1242-1262)
+### fn `function formatHelpEntry(label: string, description: string): string[]` (L1234-1254)
 - @brief Renders one epilog entry with a hanging indent at word boundaries.
 - @details Emits the padded label plus the first wrapped description line, then pads every
 continuation line to `HELP_EPILOG_LABEL_WIDTH`, so the description column stays aligned while
@@ -421,7 +419,7 @@ complexity O(n) in description length.
 - @return {string[]} Rendered lines in output order.
 - @satisfies REQ-224
 
-### fn `const buildServerCommandOptions = (yargs: Argv) =>` (L1327-1352)
+### fn `const buildServerCommandOptions = (yargs: Argv) =>` (L1319-1344)
 - @brief Applies the shared server-start options to a yargs builder.
 - @details Declares `--port`, `--host`, and `--stdio` with defaults taken
 from the persisted settings (DES-015) plus the server-mode examples.
@@ -431,8 +429,8 @@ identical option surface (PRJ-003). Complexity O(1).
 - @return {Argv} The same builder instance with the typed server options attached.
 - @satisfies REQ-079, REQ-008
 
-- type `type ServerCommandArgs = BuilderArguments<typeof buildServerCommandOptions>;` (L1355)
-### fn `const runServerCommand = async (argv: ServerCommandArgs): Promise<void> =>` (L1374-1433)
+- type `type ServerCommandArgs = BuilderArguments<typeof buildServerCommandOptions>;` (L1347)
+### fn `const runServerCommand = async (argv: ServerCommandArgs): Promise<void> =>` (L1366-1425)
 - @brief Server-start handler shared by the `start` and `run` commands.
 - @details Resolves the effective API key exclusively from the persisted
 settings key (REQ-142) and injects it into `ApiKeyManager` (DES-006);
@@ -449,53 +447,53 @@ HTTP mode without an API key logs a warning and still starts (REQ-080).
 - @return {Promise<void>} Resolves when stdio mode stops; HTTP mode persists.
 - @satisfies REQ-079, REQ-080, REQ-082, REQ-095, REQ-142, REQ-143, REQ-165
 
-### fn `const semaphore = async (tasks: (() => Promise<void>)[], limit: number) =>` (L1900-1912)
+### fn `const semaphore = async (tasks: (() => Promise<void>)[], limit: number) =>` (L1879-1891)
 
 ## Symbol Index
 |Symbol|Kind|Vis|Lines|Sig|
 |---|---|---|---|---|
-|`ServerStartupOutcome`|iface||53-57|export interface ServerStartupOutcome|
-|`startServer`|fn||77-134|export async function startServer(|
-|`ShutdownExitHook`|type||137||
-|`createShutdownHandler`|fn||151-165|export function createShutdownHandler(|
-|`installShutdownHandlers`|fn||177-181|export function installShutdownHandlers(servers: readonly...|
-|`ExecFailureResponse`|type||206||
-|`ExecOutput`|iface||211-213|interface ExecOutput|
-|`ExecStreams`|iface||215-218|interface ExecStreams|
-|`ExecToolRunner`|type||220||
-|`DoctorCheck`|type||222||
-|`DoctorReport`|type||228||
-|`DoctorToolRunner`|type||235||
-|`isExecFailureResponse`|fn||237-244|function isExecFailureResponse(result: unknown): result i...|
-|`getExecFailureMessage`|fn||246-254|function getExecFailureMessage(toolName: string, result: ...|
-|`execTool`|fn||256-370|export async function execTool(toolName: string, params: ...|
-|`runExecCommand`|fn||380-385|export async function runExecCommand(|
-|`DoctorProbeId`|type||405||
-|`DoctorLiveProbe`|iface||408-413|export interface DoctorLiveProbe|
-|`DoctorProbesParseResult`|iface||445-448|export interface DoctorProbesParseResult|
-|`parseDoctorProbes`|fn||460-482|export function parseDoctorProbes(raw: string | undefined...|
-|`DoctorOptions`|iface||490-495|export interface DoctorOptions|
-|`runDoctor`|fn||519-524|export async function runDoctor(|
-|`runSnippetCommand`|fn||634-636|export function runSnippetCommand(|
-|`runEnableDisableCliCommand`|fn||671-674|export function runEnableDisableCliCommand(|
-|`runApiKeyCommand`|fn||718-720|export function runApiKeyCommand(|
-|`runAutoUpdateCommand`|fn||783-785|export function runAutoUpdateCommand(|
-|`runToolsCommand`|fn||828-830|export function runToolsCommand(|
-|`runHostCommand`|fn||885-887|export function runHostCommand(|
-|`runPortCommand`|fn||921-923|export function runPortCommand(|
-|`resolveGlobalInstallLauncher`|fn||958-968|function resolveGlobalInstallLauncher(): { launcher?: Mcp...|
-|`reportLauncherRefusal`|fn||980-983|function reportLauncherRefusal(error: string): number|
-|`runInstallUninstallCommand`|fn||1003-1011|export function runInstallUninstallCommand(|
-|`runShowCommand`|fn||1060-1061|export function runShowCommand(|
-|`isEntryMainModule`|fn||1097-1107|function isEntryMainModule(): boolean|
-|`describeUndispatchedServerStart`|fn||1125-1136|export function describeUndispatchedServerStart(args: rea...|
-|`handleUndispatchedEntry`|fn||1153-1155|export function handleUndispatchedEntry(|
-|`wrapHelpText`|fn||1202-1229|function wrapHelpText(text: string, width: number): string|
-|`formatHelpEntry`|fn||1242-1262|function formatHelpEntry(label: string, description: stri...|
-|`buildServerCommandOptions`|fn||1327-1352|const buildServerCommandOptions = (yargs: Argv) =>|
-|`ServerCommandArgs`|type||1355||
-|`runServerCommand`|fn||1374-1433|const runServerCommand = async (argv: ServerCommandArgs):...|
-|`semaphore`|fn||1900-1912|const semaphore = async (tasks: (() => Promise<void>)[], ...|
+|`ServerStartupOutcome`|iface||52-56|export interface ServerStartupOutcome|
+|`startServer`|fn||76-133|export async function startServer(|
+|`ShutdownExitHook`|type||136||
+|`createShutdownHandler`|fn||150-164|export function createShutdownHandler(|
+|`installShutdownHandlers`|fn||176-180|export function installShutdownHandlers(servers: readonly...|
+|`ExecFailureResponse`|type||205||
+|`ExecOutput`|iface||210-212|interface ExecOutput|
+|`ExecStreams`|iface||214-217|interface ExecStreams|
+|`ExecToolRunner`|type||219||
+|`DoctorCheck`|type||221||
+|`DoctorReport`|type||227||
+|`DoctorToolRunner`|type||234||
+|`isExecFailureResponse`|fn||236-243|function isExecFailureResponse(result: unknown): result i...|
+|`getExecFailureMessage`|fn||245-253|function getExecFailureMessage(toolName: string, result: ...|
+|`execTool`|fn||255-369|export async function execTool(toolName: string, params: ...|
+|`runExecCommand`|fn||379-384|export async function runExecCommand(|
+|`DoctorProbeId`|type||404||
+|`DoctorLiveProbe`|iface||407-412|export interface DoctorLiveProbe|
+|`DoctorProbesParseResult`|iface||444-447|export interface DoctorProbesParseResult|
+|`parseDoctorProbes`|fn||459-481|export function parseDoctorProbes(raw: string | undefined...|
+|`DoctorOptions`|iface||489-494|export interface DoctorOptions|
+|`runDoctor`|fn||518-523|export async function runDoctor(|
+|`runSnippetCommand`|fn||633-635|export function runSnippetCommand(|
+|`runEnableDisableCliCommand`|fn||670-673|export function runEnableDisableCliCommand(|
+|`runApiKeyCommand`|fn||717-719|export function runApiKeyCommand(|
+|`runAutoUpdateCommand`|fn||781-783|export function runAutoUpdateCommand(|
+|`runToolsCommand`|fn||826-828|export function runToolsCommand(|
+|`runHostCommand`|fn||883-885|export function runHostCommand(|
+|`runPortCommand`|fn||919-921|export function runPortCommand(|
+|`resolveGlobalInstallLauncher`|fn||956-966|function resolveGlobalInstallLauncher(): { launcher?: Mcp...|
+|`reportLauncherRefusal`|fn||978-981|function reportLauncherRefusal(error: string): number|
+|`runInstallUninstallCommand`|fn||999-1005|export function runInstallUninstallCommand(|
+|`runShowCommand`|fn||1052-1053|export function runShowCommand(|
+|`isEntryMainModule`|fn||1089-1099|function isEntryMainModule(): boolean|
+|`describeUndispatchedServerStart`|fn||1117-1128|export function describeUndispatchedServerStart(args: rea...|
+|`handleUndispatchedEntry`|fn||1145-1147|export function handleUndispatchedEntry(|
+|`wrapHelpText`|fn||1194-1221|function wrapHelpText(text: string, width: number): string|
+|`formatHelpEntry`|fn||1234-1254|function formatHelpEntry(label: string, description: stri...|
+|`buildServerCommandOptions`|fn||1319-1344|const buildServerCommandOptions = (yargs: Argv) =>|
+|`ServerCommandArgs`|type||1347||
+|`runServerCommand`|fn||1366-1425|const runServerCommand = async (argv: ServerCommandArgs):...|
+|`semaphore`|fn||1879-1891|const semaphore = async (tasks: (() => Promise<void>)[], ...|
 
 
 ---
@@ -1422,22 +1420,17 @@ never throws.
 
 ---
 
-# cliInstaller.ts | TypeScript | 272L | 9 symbols | 5 imports | 10 comments
+# cliInstaller.ts | TypeScript | 140L | 5 symbols | 3 imports | 6 comments
 > Path: `src/utils/cliInstaller.ts`
-- @brief Orchestrate MCP-server registration and skill installation for enabled CLIs.
-- @details Loads the enabled-CLI settings, reads the packaged skills
-manifest, and for each enabled CLI registers the stdio `mcp-google-api`
-entry in that CLI's MCP configuration plus synchronizes every manifest
-skill into that CLI's skills directory. Uninstallation is the exact
-reciprocal operation. Per-CLI failures are collected without stopping the
-remaining CLIs. Each manifest skill MAY declare a debug overlay file that
-is installed only when debug skills are requested.
-- @satisfies PRJ-015, DES-020, REQ-114, REQ-115, REQ-116, REQ-152, REQ-155, REQ-156
+- @brief Orchestrate MCP-server registration for enabled CLIs.
+- @details Loads the enabled-CLI settings and, for each enabled CLI, registers
+the stdio `mcp-google-api` entry in that CLI's MCP configuration.
+Uninstallation is the exact reciprocal operation. Per-CLI failures are
+collected without stopping the remaining CLIs.
+- @satisfies PRJ-015, REQ-114, REQ-115, REQ-116
 
 ## Imports
 ```
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
 import { loadCliSettings, MCP_SERVER_NAME } from "./cliSettings.js";
 import {
 import {
@@ -1445,23 +1438,17 @@ import {
 
 ## Definitions
 
-### iface `export interface ManifestSkill` (L38-45)
-- @brief One manifest skill entry from `skills/manifest.json`.
-- @details `id` names the packaged `<id>/` directory holding `SKILL.md`;
-`debugPath` is the optional debug overlay path relative to that directory
-(REQ-152).
-- @satisfies REQ-152
-
-### iface `export interface CliOperationSummary` (L52-56)
+### iface `export interface CliOperationSummary` (L29-32)
 - @brief Per-CLI outcome of one install or uninstall run.
-- @details `server` counts the MCP registration (0 or 1); `skills` counts
-processed manifest skills for that CLI.
+- @details `server` counts the MCP registration written (1) or removed (0)
+for that CLI.
+- @satisfies REQ-116, REQ-166
 
-### iface `export interface CliOperationResult` (L62-65)
+### iface `export interface CliOperationResult` (L38-41)
 - @brief Aggregate outcome of one install or uninstall run.
 - @details Both lists are empty when no CLI is enabled (REQ-116, REQ-119).
 
-### fn `export function buildServerRegistration(` (L83-85)
+### fn `export function buildServerRegistration(` (L60-62)
 - @brief Build the stdio MCP-server registration entry.
 - @details Returns the injected absolute launcher when supplied, otherwise
 resolves the global installation through `resolveInstalledLauncher`
@@ -1469,84 +1456,50 @@ resolves the global installation through `resolveInstalledLauncher`
 its API key from its own configuration file at startup (REQ-142), so CLI
 registrations never embed keys or environment setup (REQ-114). Resolution
 failures propagate the remediation diagnostic so no name-only spec is ever
-persisted (REQ-234, REQ-236).
+persisted (REQ-234, REQ-236). Complexity O(1) plus one `npm prefix -g`
+child round-trip when the launcher is not injected.
 - @param launcher {McpServerRegistration | undefined} Pre-resolved absolute launcher; resolution runs when omitted.
 - @param deps {InstalledLauncherDeps} Optional resolver dependency overrides.
 - @return {McpServerRegistration} Absolute stdio registration entry.
 - @throws {Error} When the global launcher cannot be resolved (REQ-236).
 - @see resolveInstalledLauncher
-- @satisfies REQ-114, REQ-231, REQ-234, REQ-236
+- @satisfies REQ-114, REQ-232, REQ-234, REQ-236
 
-### fn `export function resolveSkillsResourcesRoot(packageRoot: string): string` (L107-113)
-- @brief Resolve the packaged skills root for the running installation.
-- @details Checks `<packageRoot>/skills` — the layout used
-both by from-source runs and by the published npm package, which ships the
-same subtree at the package root (PKG-024).
-- @param packageRoot {string} Package installation root.
-- @return {string} Absolute skills resources root.
-- @throws {Error} When the skills root directory is missing.
-- @satisfies PKG-024
-
-### fn `export function loadSkillsManifest(resourcesRoot: string): ManifestSkill[]` (L126-166)
-- @brief Load and validate the packaged skills manifest.
-- @details Validates each entry's `id`, `path`, and optional `debug` overlay;
-the overlay path is resolved relative to the skill directory. Malformed
-overlay declarations and missing referenced files fail the whole manifest.
-- @param resourcesRoot {string} Skills resources root directory.
-- @return {ManifestSkill[]} Manifest entries in file order.
-- @throws {Error} When the manifest is missing, malformed, or lists a missing
-`SKILL.md` or debug overlay path.
-- @satisfies REQ-152
-
-### fn `export function resolveSkillContentLayout(skill: ManifestSkill, includeDebug: boolean): SkillContentLayout` (L178-183)
-- @brief Build the install layout of one manifest skill.
-- @details Resolves the declared debug overlay and whether its content must be
-appended to the installed `SKILL.md` (REQ-155, REQ-156). Skills without a
-declared overlay always resolve to the empty layout.
-- @param skill {ManifestSkill} Manifest skill entry.
-- @param includeDebug {boolean} True when `--debug-skills` was requested.
-- @return {SkillContentLayout} Layout consumed by `syncSkillTree`.
-- @satisfies REQ-155, REQ-156, REQ-157
-
-### fn `export function installEnabledCliResources(options:` (L201-234)
-- @brief Install the MCP server entry and every manifest skill per enabled CLI.
+### fn `export function installEnabledCliResources(options:` (L89-110)
+- @brief Install the MCP server entry per enabled CLI.
 - @details For each enabled CLI in settings order: registers the stdio entry
 via `applyServerRegistration` (no key or environment payload; the server
-reads its configuration file at startup, REQ-142), then synchronizes each
-manifest skill directory `<resourcesRoot>/<skill-id>` into
-`<skillsDir>/<skill-id>` with the resolved content layout: the declared
-debug overlay is excluded as a standalone file and appended to the installed
-`SKILL.md` only when `includeDebugSkills` is true.
-Failures are collected per CLI and remaining CLIs still run.
-- @param options {object} `{ home?, resourcesRoot, includeDebugSkills?, launcher?, launcherResolutionDeps? }`.
+reads its configuration file at startup, REQ-142), rewriting any legacy
+entry with the resolved absolute launcher (REQ-232). Failures are collected
+per CLI and remaining CLIs still run. Complexity O(C) over the enabled CLI
+set with one configuration read-modify-write per CLI.
+- @param options {object} `{ home?, launcher?, launcherResolutionDeps? }`.
 - @return {CliOperationResult} Per-CLI summaries and failure diagnostics.
-- @throws {Error} When the skills manifest cannot be loaded (all CLIs fail) or
-when the absolute launcher cannot be resolved (REQ-236).
-- @satisfies REQ-114, REQ-116, REQ-155, REQ-156, REQ-157, REQ-231, REQ-234, REQ-236
+- @throws {Error} When the absolute launcher cannot be resolved (REQ-236).
+- @see buildServerRegistration
+- @see applyServerRegistration
+- @satisfies REQ-114, REQ-116, REQ-232, REQ-234, REQ-236
 
-### fn `export function uninstallEnabledCliResources(options:` (L247-272)
-- @brief Remove the MCP server entry and managed skills per enabled CLI.
+### fn `export function uninstallEnabledCliResources(options: { home?: string }): CliOperationResult` (L124-140)
+- @brief Remove the MCP server entry per enabled CLI.
 - @details Reciprocal of `installEnabledCliResources`: removes the managed
-server entry and deletes each manifest skill directory. Missing entries
-count as removed without failure; per-CLI failures are collected and
-remaining CLIs still run.
-- @param options {object} `{ home?, resourcesRoot }`.
+server entry from every enabled CLI. Missing entries count as removed
+without failure; per-CLI failures are collected and remaining CLIs still
+run. Complexity O(C) over the enabled CLI set with one configuration
+read-modify-write per CLI.
+- @param options {object} `{ home? }`.
 - @return {CliOperationResult} Per-CLI summaries and failure diagnostics.
-- @throws {Error} When the skills manifest cannot be loaded (all CLIs fail).
+- @see applyServerRegistration
 - @satisfies REQ-115, REQ-116
 
 ## Symbol Index
 |Symbol|Kind|Vis|Lines|Sig|
 |---|---|---|---|---|
-|`ManifestSkill`|iface||38-45|export interface ManifestSkill|
-|`CliOperationSummary`|iface||52-56|export interface CliOperationSummary|
-|`CliOperationResult`|iface||62-65|export interface CliOperationResult|
-|`buildServerRegistration`|fn||83-85|export function buildServerRegistration(|
-|`resolveSkillsResourcesRoot`|fn||107-113|export function resolveSkillsResourcesRoot(packageRoot: s...|
-|`loadSkillsManifest`|fn||126-166|export function loadSkillsManifest(resourcesRoot: string)...|
-|`resolveSkillContentLayout`|fn||178-183|export function resolveSkillContentLayout(skill: Manifest...|
-|`installEnabledCliResources`|fn||201-234|export function installEnabledCliResources(options:|
-|`uninstallEnabledCliResources`|fn||247-272|export function uninstallEnabledCliResources(options:|
+|`CliOperationSummary`|iface||29-32|export interface CliOperationSummary|
+|`CliOperationResult`|iface||38-41|export interface CliOperationResult|
+|`buildServerRegistration`|fn||60-62|export function buildServerRegistration(|
+|`installEnabledCliResources`|fn||89-110|export function installEnabledCliResources(options:|
+|`uninstallEnabledCliResources`|fn||124-140|export function uninstallEnabledCliResources(options: { h...|
 
 
 ---
@@ -1718,80 +1671,76 @@ flushing, or replacement fails; the temporary file is best-effort removed.
 
 ---
 
-# cliShow.ts | TypeScript | 248L | 8 symbols | 5 imports | 11 comments
+# cliShow.ts | TypeScript | 220L | 8 symbols | 3 imports | 11 comments
 > Path: `src/utils/cliShow.ts`
 - @brief Render the CLI Configuration and Installation Status report tables.
 - @details Builds the human-readable `show` output: a CLI Configuration
 table covering every supported CLI (enabled state, MCP configuration
-path, skills destination path) and an Installation Status table listing
-the managed MCP server and every manifest skill per enabled CLI with
-OK / MISSING / STALE detection. Both tables render as box-drawing grids
-(REQ-185, REQ-186).
+path) and an Installation Status table listing the managed MCP server per
+enabled CLI with OK / MISSING / STALE detection. Both tables render as
+box-drawing grids (REQ-185, REQ-186).
 - @satisfies REQ-117, REQ-118, REQ-119, REQ-185, REQ-186
 
 ## Imports
 ```
-import { join } from "node:path";
 import { loadCliSettings, MCP_SERVER_NAME } from "./cliSettings.js";
-import {
-import { loadSkillsManifest } from "./cliInstaller.js";
+import { CLI_TARGETS, readServerRegistration, type CliTargetId, type McpServerRegistration } from "./cliTargets.js";
 import {
 ```
 
 ## Definitions
 
-### fn `function wrapCell(text: string, width: number): string[]` (L55-80)
+### fn `function wrapCell(text: string, width: number): string[]` (L47-72)
 - @brief Wrap one cell value into fixed-width lines on word boundaries.
 - @details Collapses whitespace, splits overlong tokens into `width`-sized
-chunks, and greedily packs words without exceeding `width`.
+chunks, and greedily packs words without exceeding `width`. Complexity
+O(n) in the cell text length.
 - @param text {string} Cell value to wrap.
 - @param width {number} Maximum line width in characters; MUST be positive.
 - @return {string[]} Rendered lines; `[""]` for an empty value.
 
-### fn `export function renderAsciiTable(headers: string[], rows: string[][], maxWidth = MAX_CELL_WIDTH): string` (L96-119)
+### fn `export function renderAsciiTable(headers: string[], rows: string[][], maxWidth = MAX_CELL_WIDTH): string` (L89-112)
 - @brief Render a box-drawing grid table with aligned and wrapped cells.
 - @details Column widths are the longest cell capped by `maxWidth`; the
 header row is framed by the rounded `╭─┬╮` top border and the double-line
 `╞═╪═╡` header separator,
 data rows are emitted as `│`-delimited lines without inter-row borders,
 the table closes with the rounded `╰─┴╯` bottom border, and multi-line cells are
-padded to the row height (REQ-185, REQ-186, REQ-242, REQ-243).
+padded to the row height (REQ-185, REQ-186, REQ-242, REQ-243). Complexity
+O(R * C * W) over rows, columns, and cell width.
 - @param headers {string[]} Column header labels.
 - @param rows {string[][]} Row cell values.
 - @param maxWidth {number} Maximum column width in characters.
 - @return {string} Rendered table text without trailing newline.
 - @satisfies REQ-185, REQ-186, REQ-242, REQ-243
 
-### fn `const borderLine = (left: string, middle: string, right: string, fill: string = "─"): string =>` (L101-112)
+### fn `const borderLine = (left: string, middle: string, right: string, fill: string = "─"): string =>` (L94-105)
 
-### fn `const renderRow = (cells: string[]): string[] =>` (L103-112)
+### fn `const renderRow = (cells: string[]): string[] =>` (L96-105)
 
-### fn `function buildCliRows(home?: string): string[][]` (L131-142)
+### fn `function buildCliRows(home?: string): string[][]` (L124-134)
 - @brief Build the CLI Configuration table rows.
 - @details One row per supported CLI in alphabetical registry order
 (antigravity, claude, codex, copilot, openclaw, opencode, pi; REQ-117):
-enabled yes/no, `~/`-rooted MCP configuration path, and `~/`-rooted skills
-directory (REQ-240).
+enabled yes/no and `~/`-rooted MCP configuration path (REQ-240).
+Complexity O(1) per supported CLI.
 - @param home {string | undefined} Home-directory override.
-- @return {string[][]} `(CLI, Enabled, MCP Config Path, Skills Config Path)` rows.
+- @return {string[][]} `(CLI, Enabled, MCP Config Path)` rows.
 - @satisfies REQ-117, REQ-240
 
-### fn `function buildInstallRows(` (L159-193)
+### fn `function buildInstallRows(` (L148-167)
 - @brief Build the Installation Status table rows.
-- @details Emits rows only for enabled CLIs: one `Server` row for the
-managed `mcp-google-api` entry plus one `Skill` row per manifest skill,
-each with OK / MISSING / STALE detection. The server row compares the
-stored launcher with the resolved global launcher and renders the stored
-command line in the `Launcher` column with `~/`-rooted home references
-(REQ-118, REQ-237, REQ-240). Skill comparison accepts both the plain and the
-debug-overlay-extended installed `SKILL.md` (REQ-158).
+- @details Emits one `mcp-google-api` server row per enabled CLI with
+OK / MISSING / STALE detection: the stored launcher is compared with the
+resolved global launcher and the stored command line is rendered in the
+`Launcher` column with `~/`-rooted home references (REQ-118, REQ-237,
+REQ-240, REQ-241). Complexity O(C) over the enabled CLI set.
 - @param home {string | undefined} Home-directory override.
-- @param resourcesRoot {string} Packaged skills resources root.
 - @param expected {McpServerRegistration | undefined} Resolved global launcher; omitted when unresolvable.
-- @return {string[][]} `(Type, Name, CLI, Enabled, Installed, Launcher)` rows.
-- @satisfies REQ-118, REQ-158, REQ-237, REQ-240, REQ-241
+- @return {string[][]} `(Name, CLI, Enabled, Installed, Launcher)` rows.
+- @satisfies REQ-118, REQ-237, REQ-240, REQ-241
 
-### fn `function resolveExpectedLauncher(options:` (L205-214)
+### fn `function resolveExpectedLauncher(options:` (L179-188)
 - @brief Resolve the launcher `show` compares stored bindings against.
 - @details Returns the injected launcher unchanged, otherwise resolves the
 global installation tolerantly: an unresolvable root yields undefined so
@@ -1801,84 +1750,77 @@ the table degrades to presence-only status instead of failing (REQ-237).
 - @note Complexity O(1) plus one child round-trip on the resolution path.
 - @satisfies REQ-237
 
-### fn `export function buildCliShowReport(options:` (L229-246)
+### fn `export function buildCliShowReport(options:` (L202-218)
 - @brief Build the complete `show` report text.
 - @details Renders the CLI Configuration table (always, REQ-119) and the
 Installation Status table (empty when no CLI is enabled), in this order,
 separated by a blank line. The Installation Status table carries the
 `Launcher` column and marks a stored binding `STALE` when it differs from
-the resolved global launcher (REQ-118, REQ-237). Manifest load failures
-propagate so the command handler reports a JSON error.
-- @param options {object} `{ home?, resourcesRoot, launcher?, launcherResolutionDeps? }`.
+the resolved global launcher (REQ-118, REQ-237). Pure; no filesystem
+writes.
+- @param options {object} `{ home?, launcher?, launcherResolutionDeps? }`.
 - @return {string} Report text with two titled tables.
-- @throws {Error} When the skills manifest cannot be loaded.
 - @satisfies REQ-117, REQ-118, REQ-119, REQ-237
 
 ## Symbol Index
 |Symbol|Kind|Vis|Lines|Sig|
 |---|---|---|---|---|
-|`wrapCell`|fn||55-80|function wrapCell(text: string, width: number): string[]|
-|`renderAsciiTable`|fn||96-119|export function renderAsciiTable(headers: string[], rows:...|
-|`borderLine`|fn||101-112|const borderLine = (left: string, middle: string, right: ...|
-|`renderRow`|fn||103-112|const renderRow = (cells: string[]): string[] =>|
-|`buildCliRows`|fn||131-142|function buildCliRows(home?: string): string[][]|
-|`buildInstallRows`|fn||159-193|function buildInstallRows(|
-|`resolveExpectedLauncher`|fn||205-214|function resolveExpectedLauncher(options:|
-|`buildCliShowReport`|fn||229-246|export function buildCliShowReport(options:|
+|`wrapCell`|fn||47-72|function wrapCell(text: string, width: number): string[]|
+|`renderAsciiTable`|fn||89-112|export function renderAsciiTable(headers: string[], rows:...|
+|`borderLine`|fn||94-105|const borderLine = (left: string, middle: string, right: ...|
+|`renderRow`|fn||96-105|const renderRow = (cells: string[]): string[] =>|
+|`buildCliRows`|fn||124-134|function buildCliRows(home?: string): string[][]|
+|`buildInstallRows`|fn||148-167|function buildInstallRows(|
+|`resolveExpectedLauncher`|fn||179-188|function resolveExpectedLauncher(options:|
+|`buildCliShowReport`|fn||202-218|export function buildCliShowReport(options:|
 
 
 ---
 
-# cliTargets.ts | TypeScript | 730L | 32 symbols | 2 imports | 42 comments
+# cliTargets.ts | TypeScript | 575L | 26 symbols | 2 imports | 36 comments
 > Path: `src/utils/cliTargets.ts`
-- @brief Provide per-CLI MCP-configuration and skills-destination adapters.
+- @brief Provide per-CLI MCP-configuration adapters.
 - @details Defines one adapter for each supported CLI agent
 (`antigravity`, `claude`, `codex`, `copilot`, `openclaw`, `opencode`,
-`pi`) resolving the MCP configuration file and the skills destination
-directory from an injectable home root. Registry iteration order is
-alphabetical, driving every printed CLI list (REQ-110, REQ-117). MCP
-registration applies read-modify-write: JSON targets merge the managed
-entry inside the target's MCP map (`mcpServers`, or `mcp` for opencode,
-REQ-112) preserving every unrelated key;
-the TOML target (codex) appends or removes the `[mcp_servers.<name>]`
-table without touching other tables. Skill synchronization copies packaged
-skill content with overwrite and prunes stale files inside managed
-skill directories only, preserving unmanaged destination entries; a skill's
-declared debug overlay is excluded as a standalone file and is appended to
-the installed `SKILL.md` only when debug skills are requested. Paths
-adopted from the reference `skills` installer targets.
-- @satisfies DES-017, DES-019, DES-020, REQ-110, REQ-112, REQ-113, REQ-155, REQ-156, REQ-157, REQ-158
+`pi`) resolving the MCP configuration file from an injectable home root.
+Registry iteration order is alphabetical, driving every printed CLI list
+(REQ-110, REQ-117). MCP registration applies read-modify-write: JSON
+targets merge the managed entry inside the target's MCP map (`mcpServers`,
+or `mcp` for opencode, REQ-112) preserving every unrelated key; the TOML
+target (codex) appends or removes the `[mcp_servers.<name>]` table without
+touching other tables.
+- @satisfies DES-017, DES-019, REQ-110, REQ-112
 
 ## Imports
 ```
 import {
-import { join, relative, resolve } from "node:path";
+import { join } from "node:path";
 ```
 
 ## Definitions
 
-- type `export type CliTargetId =` (L41)
+- type `export type CliTargetId =` (L30)
 - @brief Canonical identifiers of the supported CLI agents.
 - @details Registry order is alphabetical: antigravity, claude, codex,
 copilot, openclaw, opencode, pi (REQ-110, REQ-117).
-### iface `export interface McpServerRegistration` (L54-58)
+### iface `export interface McpServerRegistration` (L43-47)
 - @brief MCP-server registration entry written into CLI configurations.
 - @details stdio launcher shape consumed by every supported CLI agent.
 
-- type `export type CliConfigFormat = "json" | "toml";` (L66)
+- type `export type CliConfigFormat = "json" | "toml";` (L55)
 - @brief Configuration format of one CLI's MCP configuration file.
 - @details `json` targets expose an MCP object map keyed per CLI
 (`mcpServers` by default; `mcp` for opencode, REQ-112); `toml` targets
 expose `mcp_servers` tables (codex `config.toml`).
-### iface `export interface CliTarget` (L73-84)
+### iface `export interface CliTarget` (L62-72)
 - @brief Adapter describing one supported CLI installation target.
 - @details Pure path/format descriptor; all operations are module functions
 parameterized by the adapter so each CLI stays data-driven.
 
-### fn `function homeRoot(home?: string): string` (L87-89)
+### fn `function homeRoot(home?: string): string` (L75-77)
 - @brief Resolve the effective home root. */
 
-### fn `export function resolveCliTarget(name: string): CliTarget | undefined` (L178-180)
+### fn `export function resolveCliTarget(name: string): CliTarget | undefined` (L158-160)
 - @brief Resolve a CLI adapter by user-supplied name.
 - @details Trims surrounding whitespace and lowercases before the registry
 lookup, matching `antigravity`, `claude`, `codex`, `copilot`, `openclaw`,
@@ -1887,12 +1829,12 @@ lookup, matching `antigravity`, `claude`, `codex`, `copilot`, `openclaw`,
 - @return {CliTarget | undefined} Matching adapter; undefined when unsupported.
 - @satisfies REQ-110
 
-### fn `export function supportedCliNames(): string` (L187-189)
+### fn `export function supportedCliNames(): string` (L167-169)
 - @brief Comma-separated list of supported CLI names for diagnostics.
 - @return {string} Alphabetically ordered `antigravity, claude, codex, copilot, openclaw, opencode, pi` (REQ-110).
 - @satisfies REQ-110
 
-### fn `function readJsonConfig(configPath: string): Record<string, unknown>` (L199-206)
+### fn `function readJsonConfig(configPath: string): Record<string, unknown>` (L179-186)
 - @brief Read and parse a JSON MCP configuration file.
 - @details Missing files yield `{}`; malformed JSON throws so the caller can
 fail that CLI without ever overwriting the user's file.
@@ -1900,7 +1842,7 @@ fail that CLI without ever overwriting the user's file.
 - @return {Record<string, unknown>} Parsed JSON object.
 - @throws {Error} When the file exists but is not valid JSON.
 
-### fn `function writeJsonConfig(configPath: string, value: Record<string, unknown>): void` (L218-223)
+### fn `function writeJsonConfig(configPath: string, value: Record<string, unknown>): void` (L198-203)
 - @brief Serialize and atomically write a JSON object to a file.
 - @details Two-space indentation, trailing newline, sibling `.tmp` write
 followed by rename; parent directories are created on demand.
@@ -1910,7 +1852,7 @@ followed by rename; parent directories are created on demand.
 - @throws {Error} When serialization, writing, or renaming fails.
 - @satisfies DES-019
 
-### fn `export function writeJsonMcpServerEntry(` (L239-253)
+### fn `export function writeJsonMcpServerEntry(` (L219-233)
 - @brief Register an MCP-server entry in a JSON MCP-map configuration.
 - @details Read-modify-write: parses the file (missing files start as `{}`),
 upserts `<mapKey>.<serverName>` (default `mcpServers`; `mcp` for opencode,
@@ -1924,7 +1866,7 @@ atomically.
 - @throws {Error} When the existing file is malformed or the write fails.
 - @satisfies DES-019, REQ-112
 
-### fn `export function removeJsonMcpServerEntry(` (L268-286)
+### fn `export function removeJsonMcpServerEntry(` (L248-266)
 - @brief Remove an MCP-server entry from a JSON MCP-map configuration.
 - @details Deletes `<mapKey>.<serverName>` (default `mcpServers`; `mcp` for
 opencode, REQ-112) when present and rewrites the file atomically; an
@@ -1937,25 +1879,25 @@ successful no-op.
 - @throws {Error} When the existing file is malformed or the write fails.
 - @satisfies DES-019, REQ-115
 
-### fn `export function readJsonMcpServerEntry(` (L295-310)
+### fn `export function readJsonMcpServerEntry(` (L275-290)
 - @brief Read one MCP-server entry from a JSON MCP-map configuration.
 - @param configPath {string} JSON configuration file path.
 - @param serverName {string} Server key inside the MCP map.
 - @param mapKey {string} JSON root key holding the MCP map; defaults to `mcpServers`.
 - @return {McpServerRegistration | undefined} Entry when registered; undefined otherwise.
 
-### fn `function tomlString(value: string): string` (L318-320)
+### fn `function tomlString(value: string): string` (L298-300)
 - @brief Escape a value as a TOML basic string.
 - @details Escapes backslash and double-quote characters.
 - @param value {string} Raw string value.
 - @return {string} Quoted TOML basic string.
 
-### fn `function tomlSectionHeader(serverName: string): string` (L327-329)
+### fn `function tomlSectionHeader(serverName: string): string` (L307-309)
 - @brief Header line of one managed server's TOML table.
 - @param serverName {string} Server key inside `mcp_servers`.
 - @return {string} Exact `[mcp_servers.<serverName>]` header line.
 
-### fn `function removeTomlSection(content: string, serverName: string): string` (L340-365)
+### fn `function removeTomlSection(content: string, serverName: string): string` (L320-345)
 - @brief Remove one managed server's TOML table from raw content.
 - @details Deletes the `[mcp_servers.<name>]` header line plus its body up to
 the next top-level `[` table header or EOF, collapsing the resulting
@@ -1964,18 +1906,18 @@ duplicate blank separators. Other tables are preserved byte-for-byte.
 - @param serverName {string} Server key inside `mcp_servers`.
 - @return {string} Content with the managed table removed.
 
-### fn `function hasTomlSection(content: string, serverName: string): boolean` (L373-375)
+### fn `function hasTomlSection(content: string, serverName: string): boolean` (L353-355)
 - @brief Detect one managed server's TOML table in raw content.
 - @param content {string} Raw TOML document content.
 - @param serverName {string} Server key inside `mcp_servers`.
 - @return {boolean} True when the `[mcp_servers.<name>]` header line exists.
 
-### fn `function registrationToTomlLines(entry: McpServerRegistration): string[]` (L382-392)
+### fn `function registrationToTomlLines(entry: McpServerRegistration): string[]` (L362-372)
 - @brief Serialize a registration entry as TOML table lines.
 - @param entry {McpServerRegistration} Registration entry.
 - @return {string[]} `command`, optional `args`, and optional `env` lines.
 
-### fn `export function writeTomlMcpServerSection(` (L406-419)
+### fn `export function writeTomlMcpServerSection(` (L386-399)
 - @brief Register an MCP-server table in a TOML configuration file.
 - @details Reads the file (missing files start empty), removes any existing
 managed table, then appends the fresh `[mcp_servers.<name>]` table. Other
@@ -1987,7 +1929,7 @@ tables are preserved; the write is atomic via sibling `.tmp` + rename.
 - @throws {Error} When reading or writing fails.
 - @satisfies DES-019, REQ-112
 
-### fn `export function removeTomlMcpServerSection(configPath: string, serverName: string): boolean` (L431-440)
+### fn `export function removeTomlMcpServerSection(configPath: string, serverName: string): boolean` (L411-420)
 - @brief Remove an MCP-server table from a TOML configuration file.
 - @details Missing files and absent tables are successful no-ops; otherwise
 the managed table is removed and the file is rewritten atomically.
@@ -1997,20 +1939,20 @@ the managed table is removed and the file is rewritten atomically.
 - @throws {Error} When reading or writing fails.
 - @satisfies DES-019, REQ-115
 
-### fn `export function hasTomlMcpServerSection(configPath: string, serverName: string): boolean` (L448-451)
+### fn `export function hasTomlMcpServerSection(configPath: string, serverName: string): boolean` (L428-431)
 - @brief Detect one managed server's TOML table in a configuration file.
 - @param configPath {string} TOML configuration file path.
 - @param serverName {string} Server key inside `mcp_servers`.
 - @return {boolean} True when the managed table header exists.
 
-### fn `function unescapeTomlString(value: string): string` (L460-462)
+### fn `function unescapeTomlString(value: string): string` (L440-442)
 - @brief Decode one TOML basic-string token produced by `tomlString`.
 - @details Reverses the `\\` and `\"` escapes emitted by the writer only.
 - @param value {string} Escaped token body without surrounding quotes.
 - @return {string} Decoded text.
 - @note Complexity O(n). Pure; no side effects.
 
-### fn `function parseTomlStringArray(raw: string): string[]` (L472-481)
+### fn `function parseTomlStringArray(raw: string): string[]` (L452-461)
 - @brief Parse the body of one TOML string-array literal.
 - @details Extracts every quoted item in order; malformed items are skipped so
 a hand-edited table degrades to fewer arguments instead of throwing.
@@ -2018,7 +1960,7 @@ a hand-edited table degrades to fewer arguments instead of throwing.
 - @return {string[]} Decoded array items in file order.
 - @note Complexity O(n). Pure; no side effects.
 
-### fn `function readTomlSection(content: string, serverName: string): McpServerRegistration | undefined` (L494-518)
+### fn `function readTomlSection(content: string, serverName: string): McpServerRegistration | undefined` (L474-498)
 - @brief Read one managed server table from raw TOML content.
 - @details Locates the `[mcp_servers.<name>]` header, then reads only the
 `command` and `args` lines emitted by `registrationToTomlLines` up to the
@@ -2029,7 +1971,7 @@ carry one (REQ-114).
 - @return {McpServerRegistration | undefined} Parsed entry; undefined when absent or commandless.
 - @note Complexity O(n). Pure; no side effects.
 
-### fn `export function readServerRegistration(` (L532-547)
+### fn `export function readServerRegistration(` (L512-527)
 - @brief Read the managed server entry of one CLI target in either config format.
 - @details JSON targets delegate to `readJsonMcpServerEntry`; TOML targets
 parse the managed table through `readTomlSection`. Missing files and
@@ -2041,72 +1983,14 @@ unparseable content yield undefined so `show` reports MISSING instead of failing
 - @note Complexity O(file size). Read-only.
 - @satisfies REQ-237
 
-### fn `function listFilesRecursive(root: string): string[]` (L554-569)
-- @brief Recursively list relative file paths under a directory.
-- @param root {string} Directory to scan.
-- @return {string[]} POSIX-style relative file paths; empty when the directory is absent.
-
-### fn `const walk = (dir: string): void =>` (L557-566)
-
-### iface `export interface SkillContentLayout` (L588-591)
-- @brief Skill content layout consumed by install synchronization and status comparison.
-- @details `debugPath` names the packaged debug overlay file relative to the
-skill directory and is excluded from the synchronized tree in every mode
-(REQ-155). `includeDebug` appends the overlay content to the installed
-`SKILL.md` (REQ-156); the packaged document is always rewritten first, so
-repeated runs never duplicate the overlay (REQ-157). Status comparison
-accepts both the plain and the overlay-extended document (REQ-158).
-- @satisfies REQ-155, REQ-156, REQ-157, REQ-158
-
-### fn `export function syncSkillTree(source: string, destination: string, layout: SkillContentLayout = {}): void` (L610-631)
-- @brief Synchronize one packaged skill directory into a destination.
-- @details Creates the destination, recursively copies every packaged content
-file with overwrite while excluding any declared debug overlay, then deletes
-destination files and directories absent from the package — strictly inside
-the managed skill directory, so sibling unmanaged skills are never touched.
-Pruning runs deepest-first. When `layout.includeDebug` is true the overlay
-content is appended to the installed `SKILL.md` after the fresh copy.
-- @param source {string} Packaged skill directory containing `SKILL.md`.
-- @param destination {string} Target `<skillsDir>/<skill-id>` path.
-- @param layout {SkillContentLayout} Debug overlay declaration; defaults to no overlay.
-- @return {void}
-- @throws {Error} When copying, appending, or pruning fails.
-- @satisfies DES-020, REQ-155, REQ-156, REQ-157
-- @pre `source` MUST exist.
-- @post `destination` mirrors exactly the packaged content tree plus the optional debug overlay.
-
-### fn `export function removeSkillDir(skillDir: string): void` (L642-644)
-- @brief Remove one managed skill directory from a skills destination.
-- @details Missing directories are successful no-ops; nothing outside the
-named directory is touched and no directory is created.
-- @param skillDir {string} Managed `<skillsDir>/<skill-id>` path.
-- @return {void}
-- @throws {Error} When recursive deletion fails.
-- @satisfies DES-020, REQ-115
-
-### fn `export function compareSkillTree(` (L661-664)
-- @brief Compare one packaged skill directory with its installed copy.
-- @details Every packaged content file must exist in the destination with
-identical bytes; the declared debug overlay is ignored as a standalone file
-and the installed `SKILL.md` counts as matching when it equals either the
-packaged document or the packaged document plus the overlay content
-(REQ-158). Extra destination files are ignored (staleness is judged only on
-packaged content).
-- @param source {string} Packaged skill directory.
-- @param destination {string} Installed skill directory.
-- @param layout {SkillContentLayout} Debug overlay declaration; defaults to no overlay.
-- @return {string} `OK` when all packaged content matches, `MISSING` when the
-package or destination is absent, `STALE` on byte mismatch.
-- @satisfies REQ-118, REQ-158
-
-### fn `export function isServerRegistered(target: CliTarget, serverName: string, home?: string): boolean` (L691-697)
+### fn `export function isServerRegistered(target: CliTarget, serverName: string, home?: string): boolean` (L536-542)
 - @brief Detect whether a CLI has the managed server entry registered.
 - @param target {CliTarget} CLI adapter.
 - @param serverName {string} Managed server key.
 - @param home {string | undefined} Home-directory override.
 - @return {boolean} True when the entry/table is present and parseable.
 
-### fn `export function applyServerRegistration(` (L710-730)
+### fn `export function applyServerRegistration(` (L555-575)
 - @brief Write or remove the managed server entry for one CLI target.
 - @param target {CliTarget} CLI adapter.
 - @param serverName {string} Managed server key.
@@ -2120,38 +2004,32 @@ undefined removes the entry.
 ## Symbol Index
 |Symbol|Kind|Vis|Lines|Sig|
 |---|---|---|---|---|
-|`CliTargetId`|type||41||
-|`McpServerRegistration`|iface||54-58|export interface McpServerRegistration|
-|`CliConfigFormat`|type||66||
-|`CliTarget`|iface||73-84|export interface CliTarget|
-|`homeRoot`|fn||87-89|function homeRoot(home?: string): string|
-|`resolveCliTarget`|fn||178-180|export function resolveCliTarget(name: string): CliTarget...|
-|`supportedCliNames`|fn||187-189|export function supportedCliNames(): string|
-|`readJsonConfig`|fn||199-206|function readJsonConfig(configPath: string): Record<strin...|
-|`writeJsonConfig`|fn||218-223|function writeJsonConfig(configPath: string, value: Recor...|
-|`writeJsonMcpServerEntry`|fn||239-253|export function writeJsonMcpServerEntry(|
-|`removeJsonMcpServerEntry`|fn||268-286|export function removeJsonMcpServerEntry(|
-|`readJsonMcpServerEntry`|fn||295-310|export function readJsonMcpServerEntry(|
-|`tomlString`|fn||318-320|function tomlString(value: string): string|
-|`tomlSectionHeader`|fn||327-329|function tomlSectionHeader(serverName: string): string|
-|`removeTomlSection`|fn||340-365|function removeTomlSection(content: string, serverName: s...|
-|`hasTomlSection`|fn||373-375|function hasTomlSection(content: string, serverName: stri...|
-|`registrationToTomlLines`|fn||382-392|function registrationToTomlLines(entry: McpServerRegistra...|
-|`writeTomlMcpServerSection`|fn||406-419|export function writeTomlMcpServerSection(|
-|`removeTomlMcpServerSection`|fn||431-440|export function removeTomlMcpServerSection(configPath: st...|
-|`hasTomlMcpServerSection`|fn||448-451|export function hasTomlMcpServerSection(configPath: strin...|
-|`unescapeTomlString`|fn||460-462|function unescapeTomlString(value: string): string|
-|`parseTomlStringArray`|fn||472-481|function parseTomlStringArray(raw: string): string[]|
-|`readTomlSection`|fn||494-518|function readTomlSection(content: string, serverName: str...|
-|`readServerRegistration`|fn||532-547|export function readServerRegistration(|
-|`listFilesRecursive`|fn||554-569|function listFilesRecursive(root: string): string[]|
-|`walk`|fn||557-566|const walk = (dir: string): void =>|
-|`SkillContentLayout`|iface||588-591|export interface SkillContentLayout|
-|`syncSkillTree`|fn||610-631|export function syncSkillTree(source: string, destination...|
-|`removeSkillDir`|fn||642-644|export function removeSkillDir(skillDir: string): void|
-|`compareSkillTree`|fn||661-664|export function compareSkillTree(|
-|`isServerRegistered`|fn||691-697|export function isServerRegistered(target: CliTarget, ser...|
-|`applyServerRegistration`|fn||710-730|export function applyServerRegistration(|
+|`CliTargetId`|type||30||
+|`McpServerRegistration`|iface||43-47|export interface McpServerRegistration|
+|`CliConfigFormat`|type||55||
+|`CliTarget`|iface||62-72|export interface CliTarget|
+|`homeRoot`|fn||75-77|function homeRoot(home?: string): string|
+|`resolveCliTarget`|fn||158-160|export function resolveCliTarget(name: string): CliTarget...|
+|`supportedCliNames`|fn||167-169|export function supportedCliNames(): string|
+|`readJsonConfig`|fn||179-186|function readJsonConfig(configPath: string): Record<strin...|
+|`writeJsonConfig`|fn||198-203|function writeJsonConfig(configPath: string, value: Recor...|
+|`writeJsonMcpServerEntry`|fn||219-233|export function writeJsonMcpServerEntry(|
+|`removeJsonMcpServerEntry`|fn||248-266|export function removeJsonMcpServerEntry(|
+|`readJsonMcpServerEntry`|fn||275-290|export function readJsonMcpServerEntry(|
+|`tomlString`|fn||298-300|function tomlString(value: string): string|
+|`tomlSectionHeader`|fn||307-309|function tomlSectionHeader(serverName: string): string|
+|`removeTomlSection`|fn||320-345|function removeTomlSection(content: string, serverName: s...|
+|`hasTomlSection`|fn||353-355|function hasTomlSection(content: string, serverName: stri...|
+|`registrationToTomlLines`|fn||362-372|function registrationToTomlLines(entry: McpServerRegistra...|
+|`writeTomlMcpServerSection`|fn||386-399|export function writeTomlMcpServerSection(|
+|`removeTomlMcpServerSection`|fn||411-420|export function removeTomlMcpServerSection(configPath: st...|
+|`hasTomlMcpServerSection`|fn||428-431|export function hasTomlMcpServerSection(configPath: strin...|
+|`unescapeTomlString`|fn||440-442|function unescapeTomlString(value: string): string|
+|`parseTomlStringArray`|fn||452-461|function parseTomlStringArray(raw: string): string[]|
+|`readTomlSection`|fn||474-498|function readTomlSection(content: string, serverName: str...|
+|`readServerRegistration`|fn||512-527|export function readServerRegistration(|
+|`isServerRegistered`|fn||536-542|export function isServerRegistered(target: CliTarget, ser...|
+|`applyServerRegistration`|fn||555-575|export function applyServerRegistration(|
 
 
 ---
@@ -3380,7 +3258,7 @@ Complexity O(n) in tool names plus O(n*a) API union work.
 
 ---
 
-# upgradeManager.ts | TypeScript | 1280L | 44 symbols | 7 imports | 100 comments
+# upgradeManager.ts | TypeScript | 1275L | 44 symbols | 7 imports | 99 comments
 > Path: `src/utils/upgradeManager.ts`
 
 ## Imports
@@ -3431,39 +3309,39 @@ identical to `PACKAGE_UPGRADE_COMMAND` (REQ-125, REQ-128, REQ-228).
 - @see probeLatestGitHubVersion
 - @satisfies REQ-170, REQ-171, REQ-172, REQ-177, REQ-189, REQ-190, REQ-225
 
-### iface `export interface PostUpgradeCliOutcome` (L196-205)
+### iface `export interface PostUpgradeCliOutcome` (L196-203)
 - @brief Per-CLI result entry of the post-upgrade install consumed by the `--upgrade` summary.
 - @details One entry per CLI processed by the child `install` command (REQ-133);
 counts are present only when the child activity report was parseable.
 
-### iface `export interface PostUpgradeInstallOutcome` (L212-217)
+### iface `export interface PostUpgradeInstallOutcome` (L210-215)
 - @brief Aggregate outcome of the post-upgrade `install` child command (REQ-126, REQ-132).
 - @details `clis` is empty only when no CLI is enabled (successful no-op);
 `exitCode` is the child exit code, 0 for the no-op and success cases.
 
-### iface `export interface VersionIdleCache` (L224-233)
+### iface `export interface VersionIdleCache` (L222-231)
 - @brief Persisted idle-cache shape (snake_case keys, reference-CLI layout).
 - @details `*_epoch` fields are POSIX milliseconds since the Unix epoch;
 `*_human` fields are their ISO-8601 UTC renderings (REQ-122).
 
-### iface `export interface IdleFsDeps` (L240-247)
+### iface `export interface IdleFsDeps` (L238-245)
 - @brief Injectable filesystem surface consumed by the idle check.
 - @details Tests substitute in-memory readers/writers so no real cache file
 is touched; production defaults map to `node:fs` primitives.
 
-### iface `export interface IdleCheckDeps extends AutoUpdateCheckerDeps` : AutoUpdateCheckerDeps (L254-263)
+### iface `export interface IdleCheckDeps extends AutoUpdateCheckerDeps` : AutoUpdateCheckerDeps (L252-261)
 - @brief Dependency surface of the idle-gated version check.
 - @details Extends the registry-probe injection surface with the idle-gate
 inputs: forced mode, cache path override, injectable clock, and fs stubs.
 
-- type `export type IdleCheckStatus =` (L266)
-### iface `export interface IdleCheckResult` (L280-293)
+- type `export type IdleCheckStatus =` (L264)
+### iface `export interface IdleCheckResult` (L278-291)
 - @brief Result of one idle-gated version-check attempt.
 - @details `checked` is false only when no registry probe ran (idle gate hit
 or disabled flag); the remaining fields echo the probe outcome and the
 freshly persisted idle deadline for callers and tests.
 
-### fn `export function resolveIdleCachePath(home?: string): string` (L304-306)
+### fn `export function resolveIdleCachePath(home?: string): string` (L302-304)
 - @brief Resolves the program-owned idle-cache file path.
 - @details Joins `<home>/.cache/mcp-google-api/check_version_idle-time.json`
 (program-owned directory segment per the DES-021 naming rule; never a
@@ -3472,7 +3350,7 @@ shared or generic directory).
 - @return {string} Absolute idle-cache file path.
 - @satisfies REQ-121, REQ-122
 
-### fn `export function loadIdleCache(cachePath: string, fs: IdleFsDeps = {}): VersionIdleCache` (L317-341)
+### fn `export function loadIdleCache(cachePath: string, fs: IdleFsDeps = {}): VersionIdleCache` (L315-339)
 - @brief Loads the idle cache tolerating any missing or malformed content.
 - @details Missing files, I/O errors, non-object JSON, and wrong-typed fields
 all normalize to `{}`; numeric fields are accepted only when finite numbers.
@@ -3481,9 +3359,9 @@ all normalize to `{}`; numeric fields are accepted only when finite numbers.
 - @return {VersionIdleCache} Parsed cache subset; empty object on any failure.
 - @satisfies REQ-122
 
-### fn `const isFiniteNumber = (value: unknown): value is number =>` (L326-337)
+### fn `const isFiniteNumber = (value: unknown): value is number =>` (L324-335)
 
-### fn `export function persistIdleCache(` (L358-362)
+### fn `export function persistIdleCache(` (L356-360)
 - @brief Persists the idle cache after one executed check.
 - @details Serializes `last_success_*` and `idle_time_*` fields with two-space
 indentation plus a trailing newline, creating the parent directory on
@@ -3498,9 +3376,9 @@ check itself already completed).
 - @satisfies REQ-122
 - @post The cache file contains the serialized deadlines, or a stderr error was emitted.
 
-### fn `const toIso = (epoch: number | undefined): string | null =>` (L365-372)
+### fn `const toIso = (epoch: number | undefined): string | null =>` (L363-370)
 
-### fn `export async function checkVersionIdle(deps: IdleCheckDeps = {}): Promise<IdleCheckResult>` (L405-463)
+### fn `export async function checkVersionIdle(deps: IdleCheckDeps = {}): Promise<IdleCheckResult>` (L403-461)
 - @brief Runs the idle-gated automatic version check.
 - @details Resolution order: disabled-flag short-circuit (REQ-083; zero
 network calls, zero cache writes) -> idle gate (skip with `status: "idle"`
@@ -3521,8 +3399,8 @@ failures never throw. Never blocks the caller's error path: never throws.
 - @see persistIdleCache
 - @satisfies REQ-120, REQ-121, REQ-122, REQ-123, REQ-124
 
-- type `export type ManagementCommandName = "--ver" | "--version" | "--upgrade" | "--uninstall";` (L466)
-- type `export type UpgradeChannel = "npm" | "develop";` (L477)
+- type `export type ManagementCommandName = "--ver" | "--version" | "--upgrade" | "--uninstall";` (L464)
+- type `export type UpgradeChannel = "npm" | "develop";` (L475)
 - @brief Install source selected for the `--upgrade` command.
 - @details `npm` (default) resolves `mcp-google-api@latest` from the npm
 registry (REQ-125); `develop` resolves the latest tagged GitHub release of
@@ -3530,14 +3408,14 @@ registry (REQ-125); `develop` resolves the latest tagged GitHub release of
 release tarball asset (REQ-171, REQ-225), independent of the branch carrying
 the tag (REQ-170).
 - @satisfies REQ-170, REQ-171
-### iface `export interface GlobalPackageTreeFs` (L486-493)
+### iface `export interface GlobalPackageTreeFs` (L484-491)
 - @brief Injectable filesystem surface of the global-tree recovery.
 - @details Every field is optional and defaults to the corresponding
 `node:fs` primitive, so the REQ-182 removal is exercised deterministically
 without touching a real npm installation (DES-022, REQ-226).
 - @satisfies REQ-226
 
-### iface `export interface PackageManagerDeps` (L503-512)
+### iface `export interface PackageManagerDeps` (L501-510)
 - @brief Injectable child-process surface for package-manager commands.
 - @details `spawn` defaults to `node:child_process` `spawnSync`; `logger`
 defaults to the stderr `Logger`; `globalTreeFs` and `platform` inject the
@@ -3545,23 +3423,23 @@ global-tree recovery surface and the npm global layout of the running OS
 (REQ-226, REQ-227). Injection keeps the management commands deterministic
 and side-effect free under test (DES-022).
 
-### iface `export interface ManagementCommandOptions` (L525-534)
+### iface `export interface ManagementCommandOptions` (L523-532)
 - @brief Options consumed by the management command handlers.
 - @details `currentVersion` backs the `--ver`/`--version` output, the forced
 online check, and the starting version of the `--upgrade` summary; `home`
-scopes the enabled-CLI settings read performed by the post-upgrade skill
-installation; `channel` selects the `--upgrade` install source (`npm`
+scopes the enabled-CLI settings read performed by the post-upgrade MCP
+registration refresh; `channel` selects the `--upgrade` install source (`npm`
 default; `develop` = latest tagged GitHub release, REQ-170, REQ-177);
 `force` selects the `--upgrade` forced package re-download and complete
 reinstallation via the channel-specific package-manager force flag
 (REQ-187, REQ-188, REQ-189).
 
-### iface `export interface ManagementCommandDeps extends PackageManagerDeps` : PackageManagerDeps (L541-548)
+### iface `export interface ManagementCommandDeps extends PackageManagerDeps` : PackageManagerDeps (L539-546)
 - @brief Aggregated dependency surface of the management dispatch.
 - @details Combines the package-manager injection surface with the idle-check
 injection surface and an injectable stdout sink used by the version print.
 
-### fn `export function parseManagementCommand(` (L564-594)
+### fn `export function parseManagementCommand(` (L562-592)
 - @brief Detects an exact management-command argv shape in a raw argv array.
 - @details Single-token shape: exactly one of `--ver`, `--version`,
 `--upgrade`, `--uninstall` (no options beside them). `--upgrade` shapes:
@@ -3575,7 +3453,7 @@ dispatch stays untouched.
 - @note Complexity: O(n) in argv length. Pure.
 - @satisfies PRJ-003, REQ-120, REQ-125, REQ-127, REQ-170, REQ-187
 
-### fn `export function parseUpgradeChannel(args: readonly string[]): UpgradeChannel` (L607-609)
+### fn `export function parseUpgradeChannel(args: readonly string[]): UpgradeChannel` (L605-607)
 - @brief Resolves the `--upgrade` install channel from a raw argv array.
 - @details Returns `"develop"` when the argv contains the `--develop` option
 or its equivalent `--dev` alias (both orderings relative to `--upgrade`
@@ -3586,7 +3464,7 @@ otherwise. Pure; no side effects.
 - @note Complexity: O(n) in argv length. Pure.
 - @satisfies REQ-170
 
-### fn `export function parseUpgradeForce(args: readonly string[]): boolean` (L623-625)
+### fn `export function parseUpgradeForce(args: readonly string[]): boolean` (L621-623)
 - @brief Detects the `--force` auxiliary upgrade option in a raw argv array.
 - @details Returns true when the argv contains `--force` (REQ-187), the
 forced-reinstall selector consumed by the `--upgrade` channel update child
@@ -3598,7 +3476,7 @@ the `--upgrade` dispatch reads it. Pure; no side effects.
 - @see parseUpgradeChannel
 - @satisfies REQ-187
 
-### fn `export function runPackageManagerCommand(` (L646-648)
+### fn `export function runPackageManagerCommand(` (L644-646)
 - @brief Runs one package-manager command as a child process with inherited stdio.
 - @details Spawns `command[0]` with the remaining tokens, inheriting stdio so
 npm/npx output streams through unchanged; on Windows the spawn runs through
@@ -3617,15 +3495,15 @@ maps to 1).
 - @return {number} Child exit code, or 1 when spawning failed.
 - @satisfies REQ-125, REQ-127, REQ-128
 
-### fn `const reportSpawnFailure = (message: string): number =>` (L652-656)
+### fn `const reportSpawnFailure = (message: string): number =>` (L650-654)
 
-### fn `function toStreamText(value: string | Buffer | undefined): string` (L690-692)
+### fn `function toStreamText(value: string | Buffer | undefined): string` (L688-690)
 - @brief Renders a captured child-process stream chunk as UTF-8 text.
 - @param value {string | Buffer | undefined} Raw `spawnSync` stream chunk.
 - @return {string} Decoded text; empty for undefined or null chunks.
 - @note Complexity: O(n) in chunk size. Pure.
 
-### fn `export function resolveGlobalPackageDir(deps: PackageManagerDeps = {}): string | undefined` (L708-733)
+### fn `export function resolveGlobalPackageDir(deps: PackageManagerDeps = {}): string | undefined` (L706-731)
 - @brief Resolves the managed global package directory of the running npm prefix.
 - @details Runs one captured `npm prefix -g` child (`NPM_GLOBAL_ROOT_ARGUMENTS`,
 neutral home cwd, win32 shell bridge) and derives the global `node_modules`
@@ -3639,7 +3517,7 @@ empty prefix, so the caller never removes a guessed path (REQ-227).
 - @see purgeGlobalPackageTree
 - @satisfies REQ-226, REQ-227
 
-### fn `export function purgeGlobalPackageTree(deps: PackageManagerDeps = {}): boolean` (L751-779)
+### fn `export function purgeGlobalPackageTree(deps: PackageManagerDeps = {}): boolean` (L749-777)
 - @brief Force-removes the global package tree and every retired sibling directory.
 - @details Resolves the destination through `resolveGlobalPackageDir` (REQ-227),
 deletes the package directory, deletes every sibling entry matching
@@ -3655,7 +3533,7 @@ guessed or deleted outside the resolved global `node_modules` directory.
 - @see runPackageUpdateCommand
 - @satisfies REQ-226, REQ-227
 
-### fn `function runCapturedPackageManagerCommand(` (L801-835)
+### fn `function runCapturedPackageManagerCommand(` (L799-833)
 - @brief Runs one package-manager child with captured output echoed to stderr.
 - @details Spawns `command[0]` with the remaining tokens using
 `stdio: ["inherit", "pipe", "pipe"]` (stdin inherited so interactive prompts
@@ -3675,9 +3553,9 @@ and maps to exit code 1 (REQ-128); otherwise the child exit code propagates
 - @see runPackageUpdateCommand
 - @satisfies REQ-125, REQ-128, REQ-171, REQ-228
 
-### fn `const reportSpawnFailure = (message: string): { code: number; stderr: string } =>` (L807-811)
+### fn `const reportSpawnFailure = (message: string): { code: number; stderr: string } =>` (L805-809)
 
-### fn `function runPackageUpdateCommand(` (L860-880)
+### fn `function runPackageUpdateCommand(` (L858-878)
 - @brief Runs the `--upgrade` package-update child with forced-removal ENOENT recovery.
 - @details First attempt runs the captured-stdio child
 (`runCapturedPackageManagerCommand`). When it exits non-zero and its captured
@@ -3700,7 +3578,7 @@ its outcome is reported on stderr only while the retry exit code propagates
 - @see PACKAGE_UPGRADE_COMMAND
 - @satisfies REQ-125, REQ-171, REQ-182, REQ-183, REQ-226, REQ-227, REQ-229
 
-### fn `function parsePostUpgradeCliOutcomes(` (L896-926)
+### fn `function parsePostUpgradeCliOutcomes(` (L894-924)
 - @brief Parses the child `install` activity report into per-CLI outcomes.
 - @details Accepts the human-readable report emitted by the `install` command
 on stdout (REQ-166): lines of the form ` <cli>: <activity>` under the
@@ -3714,14 +3592,14 @@ unparseable output so callers fall back to the persisted enabled-CLI list
 - @note Complexity: O(n + m) with n report lines and m error strings.
 - @satisfies REQ-133, REQ-135, REQ-166
 
-### fn `export function runPostUpgradeSkillInstall(` (L948-950)
-- @brief Refreshes installed skills through the upgraded package after `--upgrade`.
+### fn `export function runPostUpgradeInstall(` (L946-948)
+- @brief Refreshes MCP registrations through the upgraded package after `--upgrade`.
 - @details When at least one CLI is enabled in the persisted settings, spawns
 `mcp-google-api install` — the globally installed bin of the just-upgraded
 package (`POST_UPGRADE_INSTALL_COMMAND`) — with captured child stdout
 (stderr stays inherited so child diagnostics remain visible), so the
 freshly upgraded package (not the running process, and never a stale npx
-cache copy) re-synchronizes its packaged skills and MCP registrations into
+cache copy) re-synchronizes its MCP registrations into
 every enabled CLI without echoing the child activity report (REQ-126). The captured payload is parsed into per-CLI outcomes;
 missing or unparseable output falls back to the persisted enabled-CLI list
 carrying the aggregate exit-code outcome (REQ-135). Spawn failures report
@@ -3734,22 +3612,22 @@ zero enabled CLIs the hook is a successful no-op with an empty CLI list.
 - @see parsePostUpgradeCliOutcomes
 - @satisfies REQ-126, REQ-128, REQ-133, REQ-135
 
-### fn `const reportSpawnFailure = (message: string): PostUpgradeInstallOutcome =>` (L958-962)
+### fn `const reportSpawnFailure = (message: string): PostUpgradeInstallOutcome =>` (L956-960)
 
-### fn `export function renderUpgradeSummary(` (L1000-1029)
+### fn `export function renderUpgradeSummary(` (L998-1024)
 - @brief Renders the human-readable `--upgrade` summary block.
 - @details First line states the version transition `starting -> updated`;
 the second line states the post-upgrade install outcome (success, failure
 with exit code, or skip when no CLI is enabled); with processed CLIs it
 appends one indented entry per CLI with its OK/FAILED result and the
-reported server/skill counts when known. Pure; deterministic text.
+reported server counts when known. Pure; deterministic text.
 - @param previousVersion {string} Starting (pre-upgrade) package version.
 - @param updatedVersion {string} Updated package version; `unknown` when the registry probe failed (REQ-134).
 - @param outcome {PostUpgradeInstallOutcome} Post-upgrade install outcome.
 - @return {string} Multi-line summary terminated by one trailing newline.
 - @satisfies REQ-132, REQ-133, REQ-134
 
-### fn `function resolveProbeLatestVersion(probe: LatestVersionProbe): string` (L1045-1050)
+### fn `function resolveProbeLatestVersion(probe: LatestVersionProbe): string` (L1040-1045)
 - @brief Maps one registry probe outcome to its latest-version text.
 - @details Both registry-reached outcomes (`newer`, `current`) map to the
 probe `latestVersion` — the version actually published on the registry —
@@ -3763,7 +3641,7 @@ published latest version is equal to, or older than, the installed one
 - @see probeLatestVersion
 - @satisfies REQ-134, REQ-162, REQ-164
 
-### fn `function renderVersionReportLine(label: string, value: string): string` (L1077-1079)
+### fn `function renderVersionReportLine(label: string, value: string): string` (L1072-1074)
 - @brief Renders one aligned label/value line of the `--ver`/`--version` report.
 - @details Right-pads `label` with spaces to `VERSION_REPORT_LABEL_WIDTH`
 characters, then appends ` : ` and the value, producing the exact REQ-120
@@ -3779,7 +3657,7 @@ release (REQ-163), whose failed-probe value renders as
 - @see resolveProbeLatestVersion
 - @satisfies REQ-120, REQ-192, REQ-162, REQ-163, REQ-181
 
-### fn `async function resolveUpdatedVersion(` (L1098-1107)
+### fn `async function resolveUpdatedVersion(` (L1093-1102)
 - @brief Resolves the updated package version reported by the `--upgrade` summary.
 - @details Runs one logging-free `probeLatestVersion` registry probe after the
 upgrade child succeeds, forwarding the injected idle-check dependencies, and
@@ -3796,7 +3674,7 @@ Invoked by `runUpgradeCommand` after the package-update child succeeds.
 - @see resolveProbeLatestVersion
 - @satisfies REQ-134
 
-### fn `export async function runVersionCommand(` (L1131-1133)
+### fn `export async function runVersionCommand(` (L1126-1128)
 - @brief Handles `--ver`/`--version`: dual online probe plus three-line version report.
 - @details Runs the npm packument-manifest probe (`probeLatestManifestVersion`,
 abbreviated-manifest Accept header, latest resolved from `dist-tags.latest`,
@@ -3818,8 +3696,8 @@ line as `Latest @ GitHub : unknown (<reason>)` with
 - @see resolveProbeLatestVersion
 - @satisfies REQ-120, REQ-161, REQ-162, REQ-163, REQ-164, REQ-179, REQ-180, REQ-181, REQ-192
 
-### fn `export async function runUpgradeCommand(` (L1197-1199)
-- @brief Handles `--upgrade`: channel selection, package reinstall, then refresh skills with a stdout summary.
+### fn `export async function runUpgradeCommand(` (L1192-1194)
+- @brief Handles `--upgrade`: channel selection, package reinstall, then refresh MCP registrations with a stdout summary.
 - @details Develop channel (`options.channel === "develop"`, selected by the
 `--develop` option or its equivalent `--dev` alias, REQ-170): skips the
 registry comparison and the already-latest skip path entirely, always
@@ -3857,22 +3735,22 @@ channel (REQ-189); without it the standard unforced update child runs
 - @see runPackageUpdateCommand
 - @see buildDevelopUpgradeCommand
 - @see resolveUpdatedVersion
-- @see runPostUpgradeSkillInstall
+- @see runPostUpgradeInstall
 - @see renderUpgradeSummary
 - @satisfies REQ-125, REQ-126, REQ-132, REQ-133, REQ-134, REQ-135, REQ-146, REQ-170, REQ-171, REQ-172, REQ-173, REQ-177, REQ-178, REQ-182, REQ-183, REQ-187, REQ-188, REQ-189, REQ-190, REQ-225, REQ-226, REQ-227, REQ-229
 
-### fn `export function runUninstallCommand(deps: ManagementCommandDeps = {}): number` (L1246-1248)
+### fn `export function runUninstallCommand(deps: ManagementCommandDeps = {}): number` (L1241-1243)
 - @brief Handles `--uninstall`: remove the globally installed package.
 - @details Runs `npm uninstall -g mcp-google-api` with inherited stdio and
 returns the child exit code (spawn failures map to 1 with the manual
-command hint, REQ-127, REQ-128). Managed skill/MCP removal stays the
+command hint, REQ-127, REQ-128). Managed MCP removal stays the
 responsibility of the existing `uninstall` subcommand.
 - @param deps {ManagementCommandDeps} Optional spawner/logger overrides.
 - @return {number} Child exit code, or 1 when spawning failed.
 - @see runPackageManagerCommand
 - @satisfies REQ-127
 
-### fn `export async function runManagementCommand(` (L1266-1269)
+### fn `export async function runManagementCommand(` (L1261-1264)
 - @brief Dispatches one management command to its handler.
 - @details Single dispatch surface for the CLI entry intercept:
 `--ver`/`--version` -> `runVersionCommand` (async); `--upgrade` ->
@@ -3894,45 +3772,45 @@ forwarded `--force` forced-reinstall option, REQ-187); `--uninstall` ->
 |`green`|fn||61-161|const green = (text: string): string => `${ANSI_GREEN}${t...|
 |`red`|fn||68-161|const red = (text: string): string => `${ANSI_RED}${text}...|
 |`buildDevelopUpgradeCommand`|fn||153-161|export function buildDevelopUpgradeCommand(|
-|`PostUpgradeCliOutcome`|iface||196-205|export interface PostUpgradeCliOutcome|
-|`PostUpgradeInstallOutcome`|iface||212-217|export interface PostUpgradeInstallOutcome|
-|`VersionIdleCache`|iface||224-233|export interface VersionIdleCache|
-|`IdleFsDeps`|iface||240-247|export interface IdleFsDeps|
-|`IdleCheckDeps`|iface||254-263|export interface IdleCheckDeps extends AutoUpdateCheckerDeps|
-|`IdleCheckStatus`|type||266||
-|`IdleCheckResult`|iface||280-293|export interface IdleCheckResult|
-|`resolveIdleCachePath`|fn||304-306|export function resolveIdleCachePath(home?: string): string|
-|`loadIdleCache`|fn||317-341|export function loadIdleCache(cachePath: string, fs: Idle...|
-|`isFiniteNumber`|fn||326-337|const isFiniteNumber = (value: unknown): value is number =>|
-|`persistIdleCache`|fn||358-362|export function persistIdleCache(|
-|`toIso`|fn||365-372|const toIso = (epoch: number | undefined): string | null =>|
-|`checkVersionIdle`|fn||405-463|export async function checkVersionIdle(deps: IdleCheckDep...|
-|`ManagementCommandName`|type||466||
-|`UpgradeChannel`|type||477||
-|`GlobalPackageTreeFs`|iface||486-493|export interface GlobalPackageTreeFs|
-|`PackageManagerDeps`|iface||503-512|export interface PackageManagerDeps|
-|`ManagementCommandOptions`|iface||525-534|export interface ManagementCommandOptions|
-|`ManagementCommandDeps`|iface||541-548|export interface ManagementCommandDeps extends PackageMan...|
-|`parseManagementCommand`|fn||564-594|export function parseManagementCommand(|
-|`parseUpgradeChannel`|fn||607-609|export function parseUpgradeChannel(args: readonly string...|
-|`parseUpgradeForce`|fn||623-625|export function parseUpgradeForce(args: readonly string[]...|
-|`runPackageManagerCommand`|fn||646-648|export function runPackageManagerCommand(|
-|`reportSpawnFailure`|fn||652-656|const reportSpawnFailure = (message: string): number =>|
-|`toStreamText`|fn||690-692|function toStreamText(value: string | Buffer | undefined)...|
-|`resolveGlobalPackageDir`|fn||708-733|export function resolveGlobalPackageDir(deps: PackageMana...|
-|`purgeGlobalPackageTree`|fn||751-779|export function purgeGlobalPackageTree(deps: PackageManag...|
-|`runCapturedPackageManagerCommand`|fn||801-835|function runCapturedPackageManagerCommand(|
-|`reportSpawnFailure`|fn||807-811|const reportSpawnFailure = (message: string): { code: num...|
-|`runPackageUpdateCommand`|fn||860-880|function runPackageUpdateCommand(|
-|`parsePostUpgradeCliOutcomes`|fn||896-926|function parsePostUpgradeCliOutcomes(|
-|`runPostUpgradeSkillInstall`|fn||948-950|export function runPostUpgradeSkillInstall(|
-|`reportSpawnFailure`|fn||958-962|const reportSpawnFailure = (message: string): PostUpgrade...|
-|`renderUpgradeSummary`|fn||1000-1029|export function renderUpgradeSummary(|
-|`resolveProbeLatestVersion`|fn||1045-1050|function resolveProbeLatestVersion(probe: LatestVersionPr...|
-|`renderVersionReportLine`|fn||1077-1079|function renderVersionReportLine(label: string, value: st...|
-|`resolveUpdatedVersion`|fn||1098-1107|async function resolveUpdatedVersion(|
-|`runVersionCommand`|fn||1131-1133|export async function runVersionCommand(|
-|`runUpgradeCommand`|fn||1197-1199|export async function runUpgradeCommand(|
-|`runUninstallCommand`|fn||1246-1248|export function runUninstallCommand(deps: ManagementComma...|
-|`runManagementCommand`|fn||1266-1269|export async function runManagementCommand(|
+|`PostUpgradeCliOutcome`|iface||196-203|export interface PostUpgradeCliOutcome|
+|`PostUpgradeInstallOutcome`|iface||210-215|export interface PostUpgradeInstallOutcome|
+|`VersionIdleCache`|iface||222-231|export interface VersionIdleCache|
+|`IdleFsDeps`|iface||238-245|export interface IdleFsDeps|
+|`IdleCheckDeps`|iface||252-261|export interface IdleCheckDeps extends AutoUpdateCheckerDeps|
+|`IdleCheckStatus`|type||264||
+|`IdleCheckResult`|iface||278-291|export interface IdleCheckResult|
+|`resolveIdleCachePath`|fn||302-304|export function resolveIdleCachePath(home?: string): string|
+|`loadIdleCache`|fn||315-339|export function loadIdleCache(cachePath: string, fs: Idle...|
+|`isFiniteNumber`|fn||324-335|const isFiniteNumber = (value: unknown): value is number =>|
+|`persistIdleCache`|fn||356-360|export function persistIdleCache(|
+|`toIso`|fn||363-370|const toIso = (epoch: number | undefined): string | null =>|
+|`checkVersionIdle`|fn||403-461|export async function checkVersionIdle(deps: IdleCheckDep...|
+|`ManagementCommandName`|type||464||
+|`UpgradeChannel`|type||475||
+|`GlobalPackageTreeFs`|iface||484-491|export interface GlobalPackageTreeFs|
+|`PackageManagerDeps`|iface||501-510|export interface PackageManagerDeps|
+|`ManagementCommandOptions`|iface||523-532|export interface ManagementCommandOptions|
+|`ManagementCommandDeps`|iface||539-546|export interface ManagementCommandDeps extends PackageMan...|
+|`parseManagementCommand`|fn||562-592|export function parseManagementCommand(|
+|`parseUpgradeChannel`|fn||605-607|export function parseUpgradeChannel(args: readonly string...|
+|`parseUpgradeForce`|fn||621-623|export function parseUpgradeForce(args: readonly string[]...|
+|`runPackageManagerCommand`|fn||644-646|export function runPackageManagerCommand(|
+|`reportSpawnFailure`|fn||650-654|const reportSpawnFailure = (message: string): number =>|
+|`toStreamText`|fn||688-690|function toStreamText(value: string | Buffer | undefined)...|
+|`resolveGlobalPackageDir`|fn||706-731|export function resolveGlobalPackageDir(deps: PackageMana...|
+|`purgeGlobalPackageTree`|fn||749-777|export function purgeGlobalPackageTree(deps: PackageManag...|
+|`runCapturedPackageManagerCommand`|fn||799-833|function runCapturedPackageManagerCommand(|
+|`reportSpawnFailure`|fn||805-809|const reportSpawnFailure = (message: string): { code: num...|
+|`runPackageUpdateCommand`|fn||858-878|function runPackageUpdateCommand(|
+|`parsePostUpgradeCliOutcomes`|fn||894-924|function parsePostUpgradeCliOutcomes(|
+|`runPostUpgradeInstall`|fn||946-948|export function runPostUpgradeInstall(|
+|`reportSpawnFailure`|fn||956-960|const reportSpawnFailure = (message: string): PostUpgrade...|
+|`renderUpgradeSummary`|fn||998-1024|export function renderUpgradeSummary(|
+|`resolveProbeLatestVersion`|fn||1040-1045|function resolveProbeLatestVersion(probe: LatestVersionPr...|
+|`renderVersionReportLine`|fn||1072-1074|function renderVersionReportLine(label: string, value: st...|
+|`resolveUpdatedVersion`|fn||1093-1102|async function resolveUpdatedVersion(|
+|`runVersionCommand`|fn||1126-1128|export async function runVersionCommand(|
+|`runUpgradeCommand`|fn||1192-1194|export async function runUpgradeCommand(|
+|`runUninstallCommand`|fn||1241-1243|export function runUninstallCommand(deps: ManagementComma...|
+|`runManagementCommand`|fn||1261-1264|export async function runManagementCommand(|
 

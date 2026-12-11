@@ -155,7 +155,6 @@ test("install with zero enabled CLIs prints the enable hint and exits 0", () => 
     const streams = createStreams();
     const exitCode = runInstallUninstallCommand("install", {
       home,
-      resourcesRoot: join(tmpdir(), "missing-skills-root"),
       streams,
     });
     assert.equal(exitCode, 0);

@@ -195,7 +195,7 @@ export class NewPlacesService {
   }
 
   /**
-   * Text Search (New) with the full eatspot-discovery filter surface (REQ-027, REQ-109):
+   * Text Search (New) with the full server-side filter surface (REQ-027):
    * - priceLevels: cumulative server-side economic filter (enum strings)
    * - strictTypeFiltering: strict place-type filtering
    * - minRating, includedType, openNow: server-side filters
