@@ -1,7 +1,16 @@
 # Changelog
 
-## [0.27.2](https://github.com/Ogekuri/mcp-google-api/compare/v0.27.0..v0.27.2) - 2026-12-03
+## [0.28.0](https://github.com/Ogekuri/mcp-google-api/compare/v0.27.0..v0.28.0) - 2026-12-11
 ### 🚜  Changes
+- BREAKING CHANGE: remove skill management support from CLI, packaging, tests and specs [useReq] *(cli)*
+  Remove the packaged skills payload, manifest handling, skill synchronization in
+  install/uninstall/show, the install --debug-skills option, and the post-upgrade skill
+  refresh; MCP-server registration management is unchanged.
+  Requirements: retire PRJ-012/013/014, PKG-024/077, DES-020, REQ-097..109, REQ-113,
+  REQ-152..160, REQ-231, TST-018/019; reformulate PRJ-015, PKG-038/075/116, DES-017,
+  REQ-027/030/033/115/117/118/126/166/240, LIM-009, TST-021/022/036.
+  Packaging: allowlist bin/ and dist/ only; regenerate the committed release tarball.
+  Tests: delete the skill suites and adjust fixtures, allowlist, gitignore and docs contracts.
 - add cli-usereq static source-check pre-flight stage [useReq] *(pre-release-check)*
   scripts/pre-release-check.sh: run cli-usereq static-check --prj-base <repo root> >/dev/null as the first release-gating stage, aborting when cli-usereq is absent from PATH (PKG-147, PKG-148, PKG-059); flatten the single-entry artifact verification loop (shellcheck SC2043).
   tests/preReleaseCheck.unit.test.ts: extend the contract suite with the new stage order, the static stage contract, and sandbox proofs for invocation with discarded stdout, checker-failure abort, and PATH-absence abort; sandbox children now run with a hermetic environment (BASH_ENV and exported bash functions stripped, absolute bash path).
@@ -762,7 +771,7 @@
 - \[0.25.0\]: https://github.com/Ogekuri/mcp-google-api/releases/tag/v0.25.0
 - \[0.26.0\]: https://github.com/Ogekuri/mcp-google-api/releases/tag/v0.26.0
 - \[0.27.0\]: https://github.com/Ogekuri/mcp-google-api/releases/tag/v0.27.0
-- \[0.27.2\]: https://github.com/Ogekuri/mcp-google-api/releases/tag/v0.27.2
+- \[0.28.0\]: https://github.com/Ogekuri/mcp-google-api/releases/tag/v0.28.0
 
 [0.2.0]: https://github.com/Ogekuri/mcp-google-api/releases/tag/v0.2.0
 [0.3.0]: https://github.com/Ogekuri/mcp-google-api/compare/v0.2.0..v0.3.0
@@ -789,4 +798,4 @@
 [0.25.0]: https://github.com/Ogekuri/mcp-google-api/compare/v0.24.0..v0.25.0
 [0.26.0]: https://github.com/Ogekuri/mcp-google-api/compare/v0.25.0..v0.26.0
 [0.27.0]: https://github.com/Ogekuri/mcp-google-api/compare/v0.26.0..v0.27.0
-[0.27.2]: https://github.com/Ogekuri/mcp-google-api/compare/v0.27.0..v0.27.2
+[0.28.0]: https://github.com/Ogekuri/mcp-google-api/compare/v0.27.0..v0.28.0
