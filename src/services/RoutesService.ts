@@ -1,4 +1,5 @@
 import { Logger } from "../index.js";
+import { fetchWithRetry } from "../utils/httpResilience.js";
 
 const ROUTES_API_BASE = "https://routes.googleapis.com";
 
@@ -215,7 +216,7 @@ export class RoutesService {
       requestBody.optimizeWaypointOrder = true;
     }
 
-    const response = await fetch(`${ROUTES_API_BASE}/directions/v2:computeRoutes`, {
+    const response = await fetchWithRetry(`${ROUTES_API_BASE}/directions/v2:computeRoutes`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -312,7 +313,7 @@ export class RoutesService {
       requestBody.departureTime = params.departureTime.toISOString();
     }
 
-    const response = await fetch(`${ROUTES_API_BASE}/distanceMatrix/v2:computeRouteMatrix`, {
+    const response = await fetchWithRetry(`${ROUTES_API_BASE}/distanceMatrix/v2:computeRouteMatrix`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

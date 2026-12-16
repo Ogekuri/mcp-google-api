@@ -1,6 +1,151 @@
 import { PlacesClient } from "@googlemaps/places";
 import { Logger } from "../index.js";
 
+/**
+ * @brief Default maximum number of distinct API-key-scoped `PlacesClient` instances cached in the LRU pool.
+ * @details Bounds gRPC channel allocation across multi-key traffic while reusing channels for repeated
+ * per-invocation `NewPlacesService` instantiations (DES-003, DES-005, DES-006, REQ-016..REQ-019).
+ * @satisfies DES-003, DES-005, DES-006, REQ-016, REQ-017, REQ-018, REQ-019
+ */
+export const DEFAULT_PLACES_CLIENT_POOL_MAX_SIZE = 32;
+
+/**
+ * @brief Factory signature for instantiating a `PlacesClient` bound to one API key.
+ * @satisfies DES-003, REQ-019
+ */
+export type PlacesClientFactory = (apiKey: string) => PlacesClient;
+
+const defaultPlacesClientFactory: PlacesClientFactory = (apiKey: string) => new PlacesClient({ apiKey });
+
+let placesClientPoolMaxSize = DEFAULT_PLACES_CLIENT_POOL_MAX_SIZE;
+let placesClientFactory: PlacesClientFactory = defaultPlacesClientFactory;
+const placesClientPool = new Map<string, PlacesClient>();
+
+/**
+ * @brief Safely initiates closing an evicted or drained `PlacesClient` gRPC channel.
+ * @details Tolerates mock clients without `close()` and suppresses async close rejections so
+ * eviction and shutdown remain fault-tolerant. Complexity O(1).
+ * @param client {PlacesClient} Target client instance to close.
+ * @return {Promise<void>} Resolves once `close()` settles or immediately if unavailable.
+ * @satisfies REQ-096, REQ-247
+ */
+function closeClientSafely(client: PlacesClient): Promise<void> {
+  if (typeof client.close === "function") {
+    return client.close().catch(() => undefined);
+  }
+  return Promise.resolve();
+}
+
+/**
+ * @brief Acquires or creates a `PlacesClient` bound to the exact `apiKey` from the bounded LRU pool.
+ * @details Refreshes LRU recency on hit via delete+set; on miss creates via `placesClientFactory`,
+ * inserts into the pool, and evicts + closes the least-recently-used client whenever size exceeds
+ * `placesClientPoolMaxSize`. Preserves strict multi-key isolation because entries are keyed by exact
+ * `apiKey`. Complexity: O(1) amortized. Side effects: mutates module-level `placesClientPool` and
+ * closes evicted gRPC channels.
+ * @param apiKey {string} Validated non-empty Google Maps API key.
+ * @return {PlacesClient} Pooled `PlacesClient` instance scoped exclusively to `apiKey`.
+ * @satisfies DES-003, DES-005, DES-006, REQ-016, REQ-017, REQ-018, REQ-019
+ */
+function acquirePlacesClient(apiKey: string): PlacesClient {
+  const existing = placesClientPool.get(apiKey);
+  if (existing) {
+    placesClientPool.delete(apiKey);
+    placesClientPool.set(apiKey, existing);
+    return existing;
+  }
+
+  const created = placesClientFactory(apiKey);
+  placesClientPool.set(apiKey, created);
+
+  while (placesClientPool.size > placesClientPoolMaxSize) {
+    const oldestKey = placesClientPool.keys().next().value;
+    if (oldestKey === undefined) {
+      break;
+    }
+    const evicted = placesClientPool.get(oldestKey);
+    placesClientPool.delete(oldestKey);
+    if (evicted) {
+      void closeClientSafely(evicted);
+    }
+  }
+
+  return created;
+}
+
+/**
+ * @brief Closes and clears every pooled `PlacesClient` gRPC channel.
+ * @details Snapshots active pool entries, clears the pool map immediately so concurrent callers
+ * never observe closing channels, and awaits `close()` settlement for all entries. Invoked during
+ * `BaseMcpServer.stopHttpServer()` so foreground HTTP and `--service` shut down cleanly without
+ * leaking gRPC channels (REQ-096, REQ-247). Complexity: O(K) over pooled keys.
+ * @return {Promise<void>} Resolves once all pooled client channels finish closing.
+ * @satisfies REQ-096, REQ-247
+ */
+export async function closePlacesClientPool(): Promise<void> {
+  const clients = Array.from(placesClientPool.values());
+  placesClientPool.clear();
+  if (clients.length === 0) {
+    return;
+  }
+  await Promise.allSettled(clients.map((client) => closeClientSafely(client)));
+}
+
+/**
+ * @brief Returns the current number of cached `PlacesClient` entries in the LRU pool.
+ * @details Read-only inspection helper primarily for deterministic unit tests and diagnostics.
+ * Complexity: O(1).
+ * @return {number} Current pool entry count.
+ * @satisfies DES-003, REQ-096
+ */
+export function getPlacesClientPoolSize(): number {
+  return placesClientPool.size;
+}
+
+/**
+ * @brief Configures the `PlacesClient` LRU pool capacity and/or client factory for deterministic testing.
+ * @details Clamps `maxSize` to at least 1 and immediately evicts excess oldest entries (closing them)
+ * when shrinking the pool. Complexity: O(evicted). Side effects: updates pool configuration and may
+ * evict/close existing entries.
+ * @param options {{ maxSize?: number; factory?: PlacesClientFactory }} Optional pool capacity and factory overrides.
+ * @return {void}
+ * @satisfies DES-003, DES-005, REQ-016, REQ-096
+ */
+export function configurePlacesClientPool(options: {
+  maxSize?: number;
+  factory?: PlacesClientFactory;
+}): void {
+  if (options.maxSize !== undefined) {
+    placesClientPoolMaxSize = Math.max(1, Math.floor(options.maxSize));
+    while (placesClientPool.size > placesClientPoolMaxSize) {
+      const oldestKey = placesClientPool.keys().next().value;
+      if (oldestKey === undefined) {
+        break;
+      }
+      const evicted = placesClientPool.get(oldestKey);
+      placesClientPool.delete(oldestKey);
+      if (evicted) {
+        void closeClientSafely(evicted);
+      }
+    }
+  }
+  if (options.factory !== undefined) {
+    placesClientFactory = options.factory;
+  }
+}
+
+/**
+ * @brief Closes all pooled `PlacesClient` instances and restores default pool capacity and factory.
+ * @details Test teardown helper ensuring complete isolation between test cases. Complexity: O(K).
+ * @return {Promise<void>} Resolves after all previously pooled clients have closed.
+ * @satisfies DES-003, REQ-096
+ */
+export async function resetPlacesClientPool(): Promise<void> {
+  await closePlacesClientPool();
+  placesClientPoolMaxSize = DEFAULT_PLACES_CLIENT_POOL_MAX_SIZE;
+  placesClientFactory = defaultPlacesClientFactory;
+}
+
 export class NewPlacesService {
   private client: PlacesClient;
   private readonly apiKey: string;
@@ -125,19 +270,21 @@ export class NewPlacesService {
   ].join(",");
   /**
    * @brief Constructs a Google Places API (New) client bound to an explicit API key.
-   * @details Validates that `apiKey` is non-empty before instantiating `PlacesClient` so missing-key
-   * failures abort immediately without allocating an SDK client. Complexity O(1).
+   * @details Validates that `apiKey` is non-empty before acquiring a pooled `PlacesClient` so
+   * missing-key failures abort immediately without touching the LRU pool (REQ-019). Keeps
+   * `this.client` as an instance reference so instance-level test overrides never mutate the pool.
+   * Complexity O(1) amortized.
    * @param apiKey {string | undefined} Explicit Google Maps API key.
    * @throws {Error} When `apiKey` is empty or omitted (`"Google Maps API Key is required"`).
-   * @satisfies REQ-019
+   * @satisfies DES-003, DES-005, DES-006, REQ-016, REQ-017, REQ-018, REQ-019
    */
   constructor(apiKey?: string) {
-    // Only the explicitly provided key is accepted; empty aborts before allocating PlacesClient (REQ-019).
+    // Only the explicitly provided key is accepted; empty aborts before touching the client pool (REQ-019).
     this.apiKey = apiKey || "";
     if (!this.apiKey) {
       throw new Error("Google Maps API Key is required");
     }
-    this.client = new PlacesClient({ apiKey: this.apiKey });
+    this.client = acquirePlacesClient(this.apiKey);
   }
 
   async searchNearby(params: {

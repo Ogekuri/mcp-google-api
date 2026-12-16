@@ -33,6 +33,7 @@ import {
   parseAllowedOrigins,
   validateCloudflareAccessConfig,
 } from "./utils/cloudflareAccess.js";
+import { mapWithConcurrency } from "./utils/concurrency.js";
 
 // Get the directory of the current module
 const __filename = fileURLToPath(import.meta.url);
@@ -1706,37 +1707,22 @@ if (isMainModule) {
 
           const searcher = new PlacesSearcher(apiKey);
           const concurrency = Math.min(Math.max(argv.concurrency as number, 1), 50);
-          const results: any[] = [];
           let completed = 0;
 
-          // Process with concurrency limit
-          const semaphore = async (tasks: (() => Promise<void>)[], limit: number) => {
-            const executing: Promise<void>[] = [];
-            for (const task of tasks) {
-              const p = task().then(() => {
-                executing.splice(executing.indexOf(p), 1);
-              });
-              executing.push(p);
-              if (executing.length >= limit) {
-                await Promise.race(executing);
-              }
-            }
-            await Promise.all(executing);
-          };
-
-          const tasks = lines.map((address, index) => async () => {
+          const results = await mapWithConcurrency(lines, concurrency, async (address) => {
+            let entry: any;
             try {
               const result = await searcher.geocode(address);
-              results[index] = { address, ...result };
+              entry = { address, ...result };
             } catch (error: any) {
-              results[index] = { address, success: false, error: error.message };
+              entry = { address, success: false, error: error.message };
             }
             completed++;
-            if (!argv.output) return; // Don't log progress when outputting to stdout
-            process.stderr.write(`\r  ${completed}/${lines.length} geocoded`);
+            if (argv.output) {
+              process.stderr.write(`\r  ${completed}/${lines.length} geocoded`);
+            }
+            return entry;
           });
-
-          await semaphore(tasks, concurrency);
 
           if (argv.output) {
             process.stderr.write("\n");

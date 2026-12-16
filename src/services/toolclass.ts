@@ -1,6 +1,12 @@
 import { Client, Language } from "@googlemaps/google-maps-services-js";
 import { Logger } from "../index.js";
 import { RoutesService } from "./RoutesService.js";
+import {
+  DEFAULT_REQUEST_TIMEOUT_MS,
+  fetchWithRetry,
+  retryAsync,
+  type RetryOptions,
+} from "../utils/httpResilience.js";
 
 interface GeocodeResult {
   lat: number;
@@ -50,6 +56,7 @@ export class GoogleMapsTools {
   private client: Client;
   private readonly defaultLanguage: Language = Language.en;
   private apiKey: string;
+  private readonly retryOptions?: RetryOptions;
 
   constructor(apiKey?: string) {
     this.client = new Client({});
@@ -62,13 +69,19 @@ export class GoogleMapsTools {
 
   private async geocodeAddress(address: string): Promise<GeocodeResult> {
     try {
-      const response = await this.client.geocode({
-        params: {
-          address: address,
-          key: this.apiKey,
-          language: this.defaultLanguage,
-        },
-      });
+      const response = await retryAsync(
+        () =>
+          this.client.geocode({
+            params: {
+              address: address,
+              key: this.apiKey,
+              language: this.defaultLanguage,
+            },
+            timeout: DEFAULT_REQUEST_TIMEOUT_MS,
+            raxConfig: { retry: 0, noResponseRetries: 0 },
+          } as Parameters<Client["geocode"]>[0]),
+        { ...this.retryOptions, label: "google-maps.geocode" }
+      );
 
       if (response.data.results.length === 0) {
         throw new Error(`No location found for address: "${address}"`);
@@ -141,13 +154,19 @@ export class GoogleMapsTools {
     address_components: any[];
   }> {
     try {
-      const response = await this.client.reverseGeocode({
-        params: {
-          latlng: { lat: latitude, lng: longitude },
-          language: this.defaultLanguage,
-          key: this.apiKey,
-        },
-      });
+      const response = await retryAsync(
+        () =>
+          this.client.reverseGeocode({
+            params: {
+              latlng: { lat: latitude, lng: longitude },
+              language: this.defaultLanguage,
+              key: this.apiKey,
+            },
+            timeout: DEFAULT_REQUEST_TIMEOUT_MS,
+            raxConfig: { retry: 0, noResponseRetries: 0 },
+          } as Parameters<Client["reverseGeocode"]>[0]),
+        { ...this.retryOptions, label: "google-maps.reverseGeocode" }
+      );
 
       if (response.data.results.length === 0) {
         throw new Error(`No address found for coordinates: (${latitude}, ${longitude})`);
@@ -193,23 +212,27 @@ export class GoogleMapsTools {
       const fieldMask =
         "places.displayName,places.id,places.formattedAddress,places.location,places.rating,places.userRatingCount,places.currentOpeningHours.openNow";
 
-      const response = await fetch("https://places.googleapis.com/v1/places:searchText", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Goog-Api-Key": this.apiKey,
-          "X-Goog-FieldMask": fieldMask,
-        },
-        body: JSON.stringify({
-          textQuery: params.textQuery,
-          searchAlongRouteParameters: {
-            polyline: {
-              encodedPolyline: polyline,
-            },
+      const response = await fetchWithRetry(
+        "https://places.googleapis.com/v1/places:searchText",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Goog-Api-Key": this.apiKey,
+            "X-Goog-FieldMask": fieldMask,
           },
-          maxResultCount: maxResults,
-        }),
-      });
+          body: JSON.stringify({
+            textQuery: params.textQuery,
+            searchAlongRouteParameters: {
+              polyline: {
+                encodedPolyline: polyline,
+              },
+            },
+            maxResultCount: maxResults,
+          }),
+        },
+        this.retryOptions
+      );
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
@@ -244,6 +267,20 @@ export class GoogleMapsTools {
     }
   }
 
+  /**
+   * @brief Fetches current or forecast weather conditions from the Google Weather API.
+   * @details Sends the API key via the `X-Goog-Api-Key` header (never in URL query parameters)
+   * and executes the outbound request through `fetchWithRetry` for bounded timeout and transient
+   * retry handling (REQ-044..REQ-046, DES-016). Complexity O(1).
+   * @param latitude {number} Target latitude coordinate.
+   * @param longitude {number} Target longitude coordinate.
+   * @param type {"current" | "forecast_daily" | "forecast_hourly"} Requested weather mode.
+   * @param forecastDays {number | undefined} Optional daily forecast horizon (clamped 1-10, default 5).
+   * @param forecastHours {number | undefined} Optional hourly forecast horizon (clamped 1-240, default 24).
+   * @return {Promise<any>} Normalized current conditions or forecast payload.
+   * @throws {Error} On unsupported location, HTTP failure, or network error.
+   * @satisfies REQ-044, REQ-045, REQ-046, DES-016
+   */
   async getWeather(
     latitude: number,
     longitude: number,
@@ -252,7 +289,7 @@ export class GoogleMapsTools {
     forecastHours?: number
   ): Promise<any> {
     try {
-      const baseParams = `key=${this.apiKey}&location.latitude=${latitude}&location.longitude=${longitude}`;
+      const baseParams = `location.latitude=${latitude}&location.longitude=${longitude}`;
       let url: string;
 
       switch (type) {
@@ -270,7 +307,15 @@ export class GoogleMapsTools {
           url = `https://weather.googleapis.com/v1/currentConditions:lookup?${baseParams}`;
       }
 
-      const response = await fetch(url);
+      const response = await fetchWithRetry(
+        url,
+        {
+          headers: {
+            "X-Goog-Api-Key": this.apiKey,
+          },
+        },
+        this.retryOptions
+      );
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
@@ -313,6 +358,19 @@ export class GoogleMapsTools {
     }
   }
 
+  /**
+   * @brief Fetches current air quality conditions from the Google Air Quality API.
+   * @details Sends the API key via the `X-Goog-Api-Key` header (never in URL query parameters)
+   * and executes the outbound request through `fetchWithRetry` (REQ-047, REQ-048, DES-016).
+   * Complexity O(indexes + pollutants).
+   * @param latitude {number} Target latitude coordinate.
+   * @param longitude {number} Target longitude coordinate.
+   * @param includeHealthRecommendations {boolean} Include health guidance computations (default true).
+   * @param includePollutants {boolean} Include detailed pollutant concentrations (default false).
+   * @return {Promise<any>} Primary AQI metrics and optional indexes, health guidance, and pollutants.
+   * @throws {Error} On HTTP failure or network error.
+   * @satisfies REQ-047, REQ-048, DES-016
+   */
   async getAirQuality(
     latitude: number,
     longitude: number,
@@ -320,7 +378,7 @@ export class GoogleMapsTools {
     includePollutants: boolean = false
   ): Promise<any> {
     try {
-      const url = `https://airquality.googleapis.com/v1/currentConditions:lookup?key=${this.apiKey}`;
+      const url = "https://airquality.googleapis.com/v1/currentConditions:lookup";
 
       const extraComputations: string[] = [];
       if (includeHealthRecommendations) {
@@ -337,11 +395,18 @@ export class GoogleMapsTools {
         body.extraComputations = extraComputations;
       }
 
-      const response = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
+      const response = await fetchWithRetry(
+        url,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Goog-Api-Key": this.apiKey,
+          },
+          body: JSON.stringify(body),
+        },
+        this.retryOptions
+      );
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
@@ -437,7 +502,7 @@ export class GoogleMapsTools {
         throw new Error(`URL exceeds 16,384 character limit (${url.length}). Reduce markers or path points.`);
       }
 
-      const response = await fetch(url);
+      const response = await fetchWithRetry(url, undefined, this.retryOptions);
 
       if (!response.ok) {
         const contentType = response.headers.get("content-type") || "";
@@ -482,13 +547,19 @@ export class GoogleMapsTools {
     try {
       const ts = timestamp !== undefined ? Math.floor(timestamp / 1000) : Math.floor(Date.now() / 1000);
 
-      const response = await this.client.timezone({
-        params: {
-          location: { lat: latitude, lng: longitude },
-          timestamp: ts,
-          key: this.apiKey,
-        },
-      });
+      const response = await retryAsync(
+        () =>
+          this.client.timezone({
+            params: {
+              location: { lat: latitude, lng: longitude },
+              timestamp: ts,
+              key: this.apiKey,
+            },
+            timeout: DEFAULT_REQUEST_TIMEOUT_MS,
+            raxConfig: { retry: 0, noResponseRetries: 0 },
+          } as Parameters<Client["timezone"]>[0]),
+        { ...this.retryOptions, label: "google-maps.timezone" }
+      );
 
       const result = response.data;
 
@@ -521,12 +592,18 @@ export class GoogleMapsTools {
         lng: loc.longitude,
       }));
 
-      const response = await this.client.elevation({
-        params: {
-          locations: formattedLocations,
-          key: this.apiKey,
-        },
-      });
+      const response = await retryAsync(
+        () =>
+          this.client.elevation({
+            params: {
+              locations: formattedLocations,
+              key: this.apiKey,
+            },
+            timeout: DEFAULT_REQUEST_TIMEOUT_MS,
+            raxConfig: { retry: 0, noResponseRetries: 0 },
+          } as Parameters<Client["elevation"]>[0]),
+        { ...this.retryOptions, label: "google-maps.elevation" }
+      );
 
       const result = response.data;
 

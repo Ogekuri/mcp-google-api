@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { PlacesSearcher } from "../../services/PlacesSearcher.js";
+import { mapWithConcurrency } from "../../utils/concurrency.js";
 import { getCurrentApiKey } from "../../utils/requestContext.js";
 
 const NAME = "maps_batch_geocode";
@@ -18,16 +19,14 @@ async function ACTION(params: any): Promise<{ content: any[]; isError?: boolean 
     const searcher = new PlacesSearcher(apiKey);
     const addresses: string[] = params.addresses;
 
-    const results = await Promise.all(
-      addresses.map(async (address: string) => {
-        try {
-          const result = await searcher.geocode(address);
-          return { address, ...result };
-        } catch (error: any) {
-          return { address, success: false, error: error.message };
-        }
-      })
-    );
+    const results = await mapWithConcurrency(addresses, 5, async (address: string) => {
+      try {
+        const result = await searcher.geocode(address);
+        return { address, ...result };
+      } catch (error: any) {
+        return { address, success: false, error: error.message };
+      }
+    });
 
     const succeeded = results.filter((r) => r.success).length;
     const failed = results.filter((r) => !r.success).length;

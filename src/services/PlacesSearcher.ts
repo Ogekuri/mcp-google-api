@@ -8,6 +8,7 @@ import {
   COORDINATE_STRING_PATTERN,
   type RouteWaypoint,
 } from "./RoutesService.js";
+import { mapWithConcurrency } from "../utils/concurrency.js";
 
 interface SearchResponse {
   success: boolean;
@@ -293,22 +294,23 @@ export class PlacesSearcher {
         | undefined;
       if (maxPhotos > 0 && details.photos?.length > 0) {
         const photosToFetch = details.photos.slice(0, maxPhotos);
-        photos = [];
-        for (const photo of photosToFetch) {
+        const fetchedPhotos = await mapWithConcurrency(photosToFetch, 5, async (photo: any) => {
           try {
             const url = await this.newPlacesService.getPhotoUri(photo.photo_reference);
-            photos.push({
+            return {
               url,
               width: photo.width,
               height: photo.height,
               google_maps_uri: photo.google_maps_uri,
               flag_content_uri: photo.flag_content_uri,
               author_attributions: photo.author_attributions,
-            });
+            };
           } catch {
             // Skip failed photos silently
+            return null;
           }
-        }
+        });
+        photos = fetchedPhotos.filter((photo): photo is NonNullable<typeof photo> => photo !== null);
       }
 
       return {
@@ -638,13 +640,11 @@ export class PlacesSearcher {
       });
       if (!search.success || !search.data) continue;
 
-      // 3. Get details for top N
-      const topPlaces = search.data.slice(0, topN);
-      const detailed = [];
-      for (const place of topPlaces) {
-        if (!place.place_id) continue;
+      // 3. Get details for top N with bounded concurrency (outer type loop stays strictly sequential per REQ-056)
+      const topPlaces = search.data.slice(0, topN).filter((place: any) => Boolean(place.place_id));
+      const detailed = await mapWithConcurrency(topPlaces, 5, async (place: any) => {
         const details = await this.getPlaceDetails(place.place_id);
-        detailed.push({
+        return {
           name: place.name,
           address: place.address,
           rating: place.rating,
@@ -652,8 +652,8 @@ export class PlacesSearcher {
           open_now: place.open_now,
           phone: details.data?.phone,
           website: details.data?.website,
-        });
-      }
+        };
+      });
       categories.push({ type, count: search.data.length, top: detailed });
     }
 
@@ -679,11 +679,15 @@ export class PlacesSearcher {
     const stops = params.stops;
     if (stops.length < 2) throw new Error("Need at least 2 stops");
 
-    // 1. Resolve all stops for display addresses and waypoints
-    const resolvedStops: ResolvedLocation[] = [];
+    // 1. Pre-validate coordinate-shaped stops synchronously before concurrent resolution
     for (const stop of stops) {
-      resolvedStops.push(await this.resolveLocation(stop));
+      if (COORDINATE_STRING_PATTERN.test(stop) && !parseCoordinateInput(stop)) {
+        throw new Error(`Failed to resolve location: ${stop} (not a valid "latitude,longitude" pair)`);
+      }
     }
+
+    // Resolve all stops for display addresses and waypoints with bounded concurrency
+    const resolvedStops = await mapWithConcurrency(stops, 5, (stop) => this.resolveLocation(stop));
 
     // 2. Single Routes API call handles optimization + all leg directions
     const origin = toRouteWaypoint(resolvedStops[0]);
@@ -777,11 +781,10 @@ export class PlacesSearcher {
 
     const places = search.data.slice(0, limit);
 
-    // 2. Get details for each
-    const compared: any[] = [];
-    for (const place of places) {
+    // 2. Get details for each with bounded concurrency while preserving index alignment
+    const compared: any[] = await mapWithConcurrency(places, 5, async (place: any) => {
       const details = await this.getPlaceDetails(place.place_id);
-      compared.push({
+      return {
         name: place.name,
         address: place.address,
         primary_type: details.data?.primary_type || place.primary_type || null,
@@ -795,8 +798,8 @@ export class PlacesSearcher {
         ...(details.data?.serves ? { serves: details.data.serves } : {}),
         ...(details.data?.atmosphere ? { atmosphere: details.data.atmosphere } : {}),
         ...(details.data?.dining_options ? { dining_options: details.data.dining_options } : {}),
-      });
-    }
+      };
+    });
 
     // 3. Distance from user location (if provided)
     if (params.userLocation && compared.length > 0) {
@@ -924,14 +927,6 @@ export class PlacesSearcher {
     spacingMeters: number
   ) {
     const concurrency = 5;
-    const gridResults: Array<{
-      row: number;
-      col: number;
-      lat: number;
-      lng: number;
-      rank: number | null;
-      top3: string[];
-    }> = [];
 
     const searchOne = async (point: (typeof gridPoints)[0]) => {
       try {
@@ -964,11 +959,7 @@ export class PlacesSearcher {
       }
     };
 
-    for (let i = 0; i < gridPoints.length; i += concurrency) {
-      const batch = gridPoints.slice(i, i + concurrency);
-      const results = await Promise.all(batch.map(searchOne));
-      gridResults.push(...results);
-    }
+    const gridResults = await mapWithConcurrency(gridPoints, concurrency, searchOne);
 
     const rankedPoints = gridResults.filter((r) => r.rank !== null);
     const totalPoints = gridResults.length;

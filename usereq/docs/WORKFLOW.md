@@ -19,7 +19,7 @@
   - Default `$0` fallback handler → prints the help text (version header + management commands) and starts nothing.
   - `exec <tool> [params]` handler → `runExecCommand(...)`.
   - `doctor` handler → `runDoctor(...)`.
-  - `batch-geocode` handler → inline semaphore pipeline.
+  - `batch-geocode` handler → bounded-concurrency `mapWithConcurrency` pipeline.
   - `snippet` handler → `runSnippetCommand(...)`.
   - `auto-update <state>` / `tools <list|*>` / `host <host>` / `port <port>` / `api-key <key>` handlers → `runAutoUpdateCommand(...)` / `runToolsCommand(...)` / `runHostCommand(...)` / `runPortCommand(...)` / `runApiKeyCommand(...)`.
   - `service <action>` handler → `runServiceCommand(...)` (TRACE-N).
@@ -60,7 +60,7 @@
       - `validateCloudflareAccessConfig(teamDomain?, audience?)` / `normalizeCloudflareTeamDomain(raw)` / `parseAllowedOrigins(raw)` / `parseAllowedHosts(raw)`: strict validation and normalization rejecting unpaired Access flags and wildcard `*` [`src/utils/cloudflareAccess.ts`]
       - `installShutdownHandlers(servers)`: registers SIGINT/SIGTERM wrappers; one-shot orderly stop then exit 0 [`src/cli.ts`]
         - `createShutdownHandler(servers, exitHook?)`: awaits soft-shutdown of every server (tolerant), then exit hook; repeated signals are no-ops
-          - `stopHttpServer(options?)`: clears the idle-session reaper timer, marks shutting down (new requests get HTTP 503 + `Connection: close`), stops accepting TCP connections (`server.close`), closes idle connections (`closeIdleConnections`), drains active in-flight HTTP requests up to a bounded timeout (`waitForRequestDrain`), closes every MCP session transport, and force-closes remaining connections (`closeAllConnections`); idempotent [`src/core/BaseMcpServer.ts`]
+          - `stopHttpServer(options?)`: clears the idle-session reaper timer, marks shutting down (new requests get HTTP 503 + `Connection: close`), stops accepting TCP connections (`server.close`), closes idle connections (`closeIdleConnections`), drains active in-flight HTTP requests up to a bounded timeout (`waitForRequestDrain`), closes every MCP session transport, invokes `closePlacesClientPool()` to close pooled Places API (New) gRPC channels, and force-closes remaining connections (`closeAllConnections`); idempotent [`src/core/BaseMcpServer.ts`, `src/services/NewPlacesService.ts`]
       - `filterTools(tools)`: applies the persisted `enabledTools` settings allowlist; logs active count or zero-match error [`src/config.ts`]
         - `loadCliSettings()`: normalized settings read supplying the default allowlist raw value [`src/utils/cliSettings.ts`]
         - `resolveEnabledToolNames(allToolNames, raw)`: unset/`*` -> full set; >=1 match -> subset; 0 matches -> full set + fallback flag [`src/utils/configResolver.ts`]
@@ -108,7 +108,7 @@
   TRACE-E: facade construction (shared) [`src/services/PlacesSearcher.ts`]
   - `new PlacesSearcher(apiKey)`:
     - `new GoogleMapsTools(apiKey)`: legacy Maps client; throws "Google Maps API Key is required" when key empty [`src/services/toolclass.ts`]
-    - `new NewPlacesService(apiKey)`: Places API (New) client; same empty-key throw [`src/services/NewPlacesService.ts`]
+    - `new NewPlacesService(apiKey)`: Places API (New) client acquiring an API-key-scoped `PlacesClient` from the module-level bounded LRU pool (`acquirePlacesClient`, max size 32, closing evicted gRPC channels); same empty-key throw before touching the pool [`src/services/NewPlacesService.ts`]
     - `new RoutesService(apiKey)`: Routes REST client; same empty-key throw [`src/services/RoutesService.ts`]
 
   TRACE-F: tool ACTION dispatch (both transports) [`src/tools/maps/<tool>.ts`]
@@ -134,7 +134,7 @@
   | `maps_weather` | `PlacesSearcher.getWeather` | `GoogleMapsTools.getWeather` |
   | `maps_air_quality` | `PlacesSearcher.getAirQuality` | `GoogleMapsTools.getAirQuality` |
   | `maps_static_map` | `PlacesSearcher.getStaticMap` | `GoogleMapsTools.getStaticMap` |
-  | `maps_batch_geocode` | inline `Promise.all` → `PlacesSearcher.geocode` ×N | `GoogleMapsTools.geocode` ×N |
+  | `maps_batch_geocode` | `mapWithConcurrency` (limit 5) → `PlacesSearcher.geocode` ×N | `GoogleMapsTools.geocode` ×N |
   | `maps_search_along_route` | `PlacesSearcher.searchAlongRoute` | `GoogleMapsTools.searchAlongRoute` (→ `RoutesService.computeRoutes` + Places Text Search fetch) |
   | `maps_explore_area` | `PlacesSearcher.exploreArea` | `resolveLocation` + `searchNearby` + `getPlaceDetails` |
   | `maps_plan_route` | `PlacesSearcher.planRoute` | `resolveLocation` + `RoutesService.computeRoutes` |
@@ -147,10 +147,12 @@
   - `PlacesSearcher.geocode(address)`: wrap legacy geocode [`src/services/PlacesSearcher.ts`]
     - `GoogleMapsTools.geocode(address)`: normalize first geocode result [`src/services/toolclass.ts`]
       - `geocodeAddress(address)`: query + first-result extraction; throws on zero results
+        - `retryAsync(...)`: bounded exponential backoff retry on transient HTTP/network errors (`timeout` 10s, `raxConfig.retry = 0`) [`src/utils/httpResilience.ts`]
         - external: `@googlemaps/google-maps-services-js` `Client.geocode`
         - `extractErrorMessage(error)`: HTTP/Google status → actionable message [`src/services/toolclass.ts`]
   - `PlacesSearcher.reverseGeocode(lat, lng)`: wrap legacy reverse geocode [`src/services/PlacesSearcher.ts`]
     - `GoogleMapsTools.reverseGeocode(lat, lng)`: first-result address/components; throws on zero results [`src/services/toolclass.ts`]
+      - `retryAsync(...)`: bounded exponential backoff retry (`timeout` 10s, `raxConfig.retry = 0`) [`src/utils/httpResilience.ts`]
       - external: `Client.reverseGeocode`; `extractErrorMessage(error)` on failure
   - `PlacesSearcher.searchNearby(params)`: resolve center + Places nearby + client-side filters [`src/services/PlacesSearcher.ts`]
     - `GoogleMapsTools.getLocation(center)`: coordinates passthrough or geocode [`src/services/toolclass.ts`]
@@ -177,12 +179,13 @@
           - `toDayNumber(value)` / `toMinutes(time)`: day-name/number and time → minutes normalization
         - `formatOpeningHours(openingHours)`: weekday description passthrough
       - `extractErrorMessage(error)` on failure
-    - per photo when `maxPhotos > 0`: `NewPlacesService.getPhotoUri(photoName)`: photo media URI (maxWidthPx 800); failed photos skipped silently
+    - per photo when `maxPhotos > 0`: `mapWithConcurrency(..., 5, ...)` → `NewPlacesService.getPhotoUri(photoName)`: photo media URI (maxWidthPx 800); failed photos skipped silently, order preserved [`src/utils/concurrency.ts`, `src/services/NewPlacesService.ts`]
       - external: `PlacesClient.getPhotoMedia`; `extractErrorMessage` on failure
   - `PlacesSearcher.getDirections(...)`: directions via Routes API [`src/services/PlacesSearcher.ts`]
-    - `RoutesService.computeRoutes(params)`: waypoint build, modifiers, single POST, totals [`src/services/RoutesService.ts`]
+    - `RoutesService.computeRoutes(params)`: waypoint build, modifiers, single POST via `fetchWithRetry`, totals [`src/services/RoutesService.ts`]
       - `toWaypoint(location)`: string coordinate / address / structured waypoint normalization
       - `buildRouteModifiers(params, travelMode)`: avoid flags, DRIVE-only validation
+      - `fetchWithRetry(...)`: per-attempt timeout (10s) and bounded backoff retry on transient HTTP/network failures [`src/utils/httpResilience.ts`]
       - external: `fetch` → `https://routes.googleapis.com/directions/v2:computeRoutes`
       - `parseDuration(duration)`: `"1234s"` → seconds
       - `formatDistance(meters)` / `formatDuration(seconds)`: human-readable totals
@@ -190,26 +193,33 @@
   - `PlacesSearcher.calculateDistanceMatrix(...)`: matrix via Routes API [`src/services/PlacesSearcher.ts`]
     - `RoutesService.computeRouteMatrix(params)`: flat element array → 2D distances/durations matrices [`src/services/RoutesService.ts`]
       - `toWaypoint(...)` per origin/destination; `buildRouteModifiers(...)`
+      - `fetchWithRetry(...)`: per-attempt timeout (10s) and bounded backoff retry [`src/utils/httpResilience.ts`]
       - external: `fetch` → `https://routes.googleapis.com/distanceMatrix/v2:computeRouteMatrix`
       - `parseDuration` / `formatDistance` / `formatDuration` per element; `ROUTE_NOT_FOUND` cells left null; transit warning/throw paths
   - `PlacesSearcher.getTimezone(lat, lng, ts?)`: wrap legacy timezone [`src/services/PlacesSearcher.ts`]
     - `GoogleMapsTools.getTimezone(lat, lng, ts?)`: epoch seconds (default now) + local-time composition [`src/services/toolclass.ts`]
+      - `retryAsync(...)`: bounded exponential backoff retry (`timeout` 10s, `raxConfig.retry = 0`) [`src/utils/httpResilience.ts`]
       - external: `Client.timezone`; non-OK status → throw
   - `PlacesSearcher.getWeather(lat, lng, type, days?, hours?)`: wrap weather REST [`src/services/PlacesSearcher.ts`]
-    - `GoogleMapsTools.getWeather(...)`: current/forecast URL selection with day/hour clamps [`src/services/toolclass.ts`]
+    - `GoogleMapsTools.getWeather(...)`: current/forecast URL selection with day/hour clamps; API key sent via `X-Goog-Api-Key` header [`src/services/toolclass.ts`]
+      - `fetchWithRetry(...)`: per-attempt timeout (10s) and bounded backoff retry [`src/utils/httpResilience.ts`]
       - external: `fetch` → `https://weather.googleapis.com/v1/...`; unsupported-location message path
   - `PlacesSearcher.getAirQuality(lat, lng, health?, pollutants?)`: wrap air quality REST [`src/services/PlacesSearcher.ts`]
-    - `GoogleMapsTools.getAirQuality(...)`: extraComputations assembly + primary/secondary index extraction [`src/services/toolclass.ts`]
+    - `GoogleMapsTools.getAirQuality(...)`: extraComputations assembly + primary/secondary index extraction; API key sent via `X-Goog-Api-Key` header [`src/services/toolclass.ts`]
+      - `fetchWithRetry(...)`: per-attempt timeout (10s) and bounded backoff retry [`src/utils/httpResilience.ts`]
       - external: `fetch` → `https://airquality.googleapis.com/v1/currentConditions:lookup`
   - `PlacesSearcher.getStaticMap(params)`: wrap Static Maps REST [`src/services/PlacesSearcher.ts`]
-    - `GoogleMapsTools.getStaticMap(params)`: query assembly, 16384-char URL guard, base64 encode [`src/services/toolclass.ts`]
+    - `GoogleMapsTools.getStaticMap(params)`: query assembly (retains `key=` query parameter), 16384-char URL guard, base64 encode [`src/services/toolclass.ts`]
+      - `fetchWithRetry(...)`: per-attempt timeout (10s), bounded backoff retry, query-stripped retry diagnostics [`src/utils/httpResilience.ts`]
       - external: `fetch` → `https://maps.googleapis.com/maps/api/staticmap`; `Buffer` base64
   - `PlacesSearcher.searchAlongRoute(params)`: route polyline + corridor text search [`src/services/PlacesSearcher.ts`]
     - `GoogleMapsTools.searchAlongRoute(params)`: two-step composite [`src/services/toolclass.ts`]
       - `new RoutesService(apiKey)` + `RoutesService.computeRoutes(...)` (as above) → encoded polyline
+      - `fetchWithRetry(...)`: per-attempt timeout (10s) and bounded backoff retry [`src/utils/httpResilience.ts`]
       - external: `fetch` → `https://places.googleapis.com/v1/places:searchText` with `searchAlongRouteParameters`
   - `PlacesSearcher.getElevation(locations)`: wrap legacy elevation [`src/services/PlacesSearcher.ts`]
     - `GoogleMapsTools.getElevation(locations)`: per-point elevation with input-order echo [`src/services/toolclass.ts`]
+      - `retryAsync(...)`: bounded exponential backoff retry (`timeout` 10s, `raxConfig.retry = 0`) [`src/utils/httpResilience.ts`]
       - external: `Client.elevation`; non-OK status → throw
   - `PlacesSearcher.resolveLocation(input)`: single-shot location resolution for composites [`src/services/PlacesSearcher.ts`]
     - `parseCoordinateInput(input)`: coordinate regex + lat ±90 / lng ±180 range validation
@@ -218,21 +228,22 @@
     - throws combined geocode+text-search error when both fail
   - `PlacesSearcher.exploreArea(params)`: categorized area overview [`src/services/PlacesSearcher.ts`]
     - `resolveLocation(...)` (as above)
-    - per type: `PlacesSearcher.searchNearby(...)` (as above)
-    - per top place: `PlacesSearcher.getPlaceDetails(...)` (as above)
+    - per type (strictly sequential): `PlacesSearcher.searchNearby(...)` (as above)
+    - per top place with `place_id`: `mapWithConcurrency(..., 5, ...)` → `PlacesSearcher.getPlaceDetails(...)` (as above) [`src/utils/concurrency.ts`]
   - `PlacesSearcher.planRoute(params)`: multi-stop optimized itinerary [`src/services/PlacesSearcher.ts`]
-    - `resolveLocation(...)` per stop (as above)
+    - synchronous coordinate pre-validation (`COORDINATE_STRING_PATTERN` + `parseCoordinateInput`) before concurrent resolution
+    - `mapWithConcurrency(stops, 5, ...)` → `resolveLocation(...)` per stop (as above) [`src/utils/concurrency.ts`]
     - `toRouteWaypoint(loc)`: placeId-preferred waypoint conversion
     - `RoutesService.computeRoutes(...)` (as above; intermediates + optimization flags)
     - `parseDuration` / `formatDistance` / `formatDuration` (imported from `src/services/RoutesService.ts`) for legs and totals
   - `PlacesSearcher.comparePlaces(params)`: search + details + optional drive distances [`src/services/PlacesSearcher.ts`]
     - `PlacesSearcher.searchText(...)` (as above)
-    - `PlacesSearcher.getPlaceDetails(...)` per place (as above)
+    - `mapWithConcurrency(places, 5, ...)` → `PlacesSearcher.getPlaceDetails(...)` per place preserving index alignment (as above) [`src/utils/concurrency.ts`]
     - `PlacesSearcher.calculateDistanceMatrix(...)` when `userLocation` present (as above)
   - `PlacesSearcher.localRankTracker(params)`: grid rank tracking [`src/services/PlacesSearcher.ts`]
     - `PlacesSearcher.getPlaceDetails(placeId)`: target display name (failure tolerated)
     - `scanKeywordGrid(keyword, placeId, gridPoints, spacing)`: grid search + metrics [`src/services/PlacesSearcher.ts`]
-      - `NewPlacesService.searchText(params)` per grid point (batched `Promise.all`, concurrency 5)
+      - `mapWithConcurrency(gridPoints, 5, searchOne)` → `NewPlacesService.searchText(params)` per grid point preserving grid order [`src/utils/concurrency.ts`]
         - `NewPlacesService.searchTextFull(...)` (as above)
       - inline: ARP / ATRP / SoLV / `found_in` metric computation
 
@@ -253,8 +264,8 @@
   - `batch-geocode` handler: API-key guard (`console.error` + `process.exit(1)`); reads address lines; runs bounded-concurrency pipeline; emits summary; exits 1 on any failure
     - external: `createInterface` stdin reading (`--input -`) or `existsSync`/`readFileSync` file reading; empty input → exit 1
     - `new PlacesSearcher(apiKey)`: TRACE-E
-    - `semaphore(tasks, limit)`: sliding-window concurrency limiter, limit clamped 1–50 (default 20)
-      - task closure → `PlacesSearcher.geocode(address)` (as above) per line
+    - `mapWithConcurrency(lines, concurrency, ...)`: bounded-concurrency worker pool, limit clamped 1–50 (default 20), preserving input ordering and stderr progress gated on `--output` [`src/utils/concurrency.ts`]
+      - mapper closure → `PlacesSearcher.geocode(address)` (as above) per line
     - external: `writeFileSync` (`--output`) or `console.log` stdout summary; `process.exit(failed > 0 ? 1 : 0)`
 
   TRACE-J: snippet CLI mode [`src/cli.ts`]

@@ -11,6 +11,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { Logger } from "../index.js";
+import { closePlacesClientPool } from "../services/NewPlacesService.js";
 import { ApiKeyManager } from "../utils/apiKeyManager.js";
 import {
   CloudflareAccessVerifier,
@@ -1152,6 +1153,9 @@ export class BaseMcpServer {
       if (closingSessions.length > 0) {
         Logger.log(`[${this.serverName}] All transports closed.`);
       }
+
+      // Close pooled Places API (New) gRPC channels after draining requests and transports (REQ-096, REQ-247).
+      await closePlacesClientPool().catch(() => undefined);
 
       // Force-close any remaining connections (e.g. SSE streams or stuck sockets) (REQ-247).
       server.closeAllConnections?.();
