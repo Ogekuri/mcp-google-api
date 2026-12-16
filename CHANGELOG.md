@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.31.0](https://github.com/Ogekuri/mcp-google-api/compare/v0.30.0..v0.31.0) - 2026-12-16
+### ⛰️  Features
+- add MCP manifest, discovery endpoints, and icons [useReq] *(manifest)*
+- optimize Streamable HTTP for Cloudflare Tunnel and Access [useReq] *(HTTP)*
+
+### 🐛  Bug Fixes
+- fix version, key guard, epoch 0 and docs [useReq] *(server,services,docs)*
+
+### 🚜  Changes
+- add autocomplete, address validation, area insights [useReq] *(maps)*
+  Update SRS (PRJ-001, PRJ-009, REQ-029, LIM-007, TST-003, TST-013; add DES-037..DES-038, REQ-271..REQ-279, TST-048..TST-051), migrate maps_search_places to Places REST searchText pagination, add maps_autocomplete, maps_validate_address, and maps_area_insights, extend Places/Routes options, update profiles/CLI/docs/tests, and refresh WORKFLOW.md and REFERENCES.md.
+
+### ✨  Refactor
+- pool PlacesClient, bound retries and concurrency [useReq] *(services)*
+
+### 📚  Documentation
+- document MCP identity, discovery, and server.json [useReq] *(readme)*
+- document 21 Maps tools, REST pagination, and API options [useReq] *(readme)*
+- document Cloudflare Tunnel and Access HTTP options [useReq] *(readme)*
+
 ## [0.30.0](https://github.com/Ogekuri/mcp-google-api/compare/v0.29.0..v0.30.0) - 2026-12-16
 ### 🚜  Changes
 - BREAKING CHANGE: harden Streamable HTTP for reverse proxy and OAuth 2.1 [useReq] *(http)*
@@ -800,6 +820,7 @@
 - \[0.28.0\]: https://github.com/Ogekuri/mcp-google-api/releases/tag/v0.28.0
 - \[0.29.0\]: https://github.com/Ogekuri/mcp-google-api/releases/tag/v0.29.0
 - \[0.30.0\]: https://github.com/Ogekuri/mcp-google-api/releases/tag/v0.30.0
+- \[0.31.0\]: https://github.com/Ogekuri/mcp-google-api/releases/tag/v0.31.0
 
 [0.2.0]: https://github.com/Ogekuri/mcp-google-api/releases/tag/v0.2.0
 [0.3.0]: https://github.com/Ogekuri/mcp-google-api/compare/v0.2.0..v0.3.0
@@ -829,3 +850,4 @@
 [0.28.0]: https://github.com/Ogekuri/mcp-google-api/compare/v0.27.0..v0.28.0
 [0.29.0]: https://github.com/Ogekuri/mcp-google-api/compare/v0.28.0..v0.29.0
 [0.30.0]: https://github.com/Ogekuri/mcp-google-api/compare/v0.29.0..v0.30.0
+[0.31.0]: https://github.com/Ogekuri/mcp-google-api/compare/v0.30.0..v0.31.0
