@@ -11,6 +11,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { Logger } from "../index.js";
+import { getIconAsset } from "../assets/iconAssets.js";
 import { closePlacesClientPool } from "../services/NewPlacesService.js";
 import { ApiKeyManager } from "../utils/apiKeyManager.js";
 import {
@@ -21,6 +22,13 @@ import {
   type CloudflareAccessConfig,
   type CloudflareAccessVerifierLike,
 } from "../utils/cloudflareAccess.js";
+import {
+  buildServerCard,
+  buildServerInfo,
+  buildWebAppManifest,
+  resolveApplicationMetadata,
+  type McpApplicationMetadata,
+} from "../utils/mcpManifest.js";
 import { runWithContext } from "../utils/requestContext.js";
 
 /**
@@ -271,6 +279,7 @@ export class BaseMcpServer {
   private expressApp: Express | null = null;
   private serverName: string;
   private serverVersion: string;
+  private serverMetadata: McpApplicationMetadata;
   private tools: ToolConfig[];
   private shuttingDown = false;
   private activeRequests = 0;
@@ -282,16 +291,24 @@ export class BaseMcpServer {
   private clock: () => number = () => Date.now();
 
   /**
-   * @brief Constructs a BaseMcpServer with the given name, tool registry, and optional version override.
-   * @details Defaults `version` to the dynamically resolved `package.json` version so backward
+   * @brief Constructs a BaseMcpServer with the given name, tool registry, and optional version/metadata overrides.
+   * @details Defaults `version` to the dynamically resolved `package.json` version and merges
+   * optional `metadata` overrides with canonical `mcp-google-api` application metadata so backward
    * compatibility of `new BaseMcpServer(name, tools)` is preserved. Complexity O(tools).
    * @param name {string} Server name advertised in MCP `serverInfo`.
    * @param tools {ToolConfig[]} Initial tool configuration list.
    * @param version {string} Optional server version string (defaults to `package.json` version).
-   * @satisfies REQ-001, PKG-006, DES-004, DES-036
+   * @param metadata {Partial<McpApplicationMetadata> | undefined} Optional application metadata overrides.
+   * @satisfies REQ-001, PKG-006, DES-004, DES-036, DES-039, REQ-280, REQ-281
    */
-  constructor(name: string, tools: ToolConfig[], version: string = PACKAGE_VERSION) {
-    this.serverName = name;
+  constructor(
+    name: string,
+    tools: ToolConfig[],
+    version: string = PACKAGE_VERSION,
+    metadata?: Partial<McpApplicationMetadata>
+  ) {
+    this.serverMetadata = resolveApplicationMetadata(name, metadata);
+    this.serverName = this.serverMetadata.name;
     this.serverVersion = version;
     this.tools = [...tools];
     this.server = this.createMcpServer();
@@ -410,15 +427,20 @@ export class BaseMcpServer {
 
   /**
    * @brief Creates a dedicated `McpServer` instance with all active tools registered.
-   * @details Configures `logging` and `tools` capabilities, passes the resolved server version
-   * to `McpServer`, and registers each tool's zod-derived schema and annotations. Complexity O(tools).
+   * @details Configures `logging` and `tools` capabilities, passes full application `serverInfo`
+   * (`name`, `title`, `description`, `version`, `websiteUrl`, inline PNG `icons`) and concise
+   * `instructions` to `McpServer`, and registers each tool's zod-derived schema and annotations.
+   * Complexity O(tools).
    * @return {McpServer} Configured MCP server instance.
-   * @satisfies REQ-001, PKG-006, DES-004, DES-036
+   * @satisfies REQ-001, PKG-006, DES-004, DES-036, DES-039, REQ-280, REQ-281
    */
   private createMcpServer(): McpServer {
     const server = new McpServer(
-      { name: this.serverName, version: this.serverVersion },
-      { capabilities: { logging: {}, tools: {} } }
+      buildServerInfo(this.serverVersion, this.serverMetadata),
+      {
+        capabilities: { logging: {}, tools: {} },
+        instructions: this.serverMetadata.instructions,
+      }
     );
     this.tools.forEach((tool) => {
       server.registerTool(
@@ -517,7 +539,7 @@ export class BaseMcpServer {
    * @param options {BaseMcpServerHttpOptions} Optional transport, Cloudflare Access, CORS, and timeout settings.
    * @return {Promise<void>} Resolves when listening; rejects with the listen error.
    * @throws {Error} Rejects when option validation fails or the HTTP listener emits an error.
-   * @satisfies DES-005, DES-035, DES-036, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-016, REQ-017, REQ-018, REQ-095, REQ-246, REQ-247, REQ-260, REQ-261, REQ-262, REQ-263, REQ-264, REQ-265, REQ-266, REQ-267, REQ-268, REQ-269
+   * @satisfies DES-005, DES-035, DES-036, DES-039, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-016, REQ-017, REQ-018, REQ-095, REQ-246, REQ-247, REQ-260, REQ-261, REQ-262, REQ-263, REQ-264, REQ-265, REQ-266, REQ-267, REQ-268, REQ-269, REQ-282, REQ-283, REQ-284, REQ-285, REQ-286, REQ-287
    */
   async startHttpServer(
     port: number,
@@ -603,6 +625,56 @@ export class BaseMcpServer {
         res.once("close", onDone);
       }
       next();
+    });
+
+    // Public MCP discovery and icon endpoints registered ahead of /mcp auth and Origin/Host middleware (REQ-282..REQ-287).
+    const handleServerCard = (req: Request, res: Response): void => {
+      const card = buildServerCard({
+        version: this.serverVersion,
+        metadata: this.serverMetadata,
+        hostHeader: readTrimmedHeader(req, "host"),
+        protocol: req.protocol,
+        cloudflareAccessActive: cfVerifier !== null,
+      });
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      res.setHeader("Cache-Control", "public, max-age=3600");
+      res.setHeader("Vary", "Host, X-Forwarded-Proto");
+      res.status(200).send(JSON.stringify(card));
+    };
+    app.get("/.well-known/mcp/server-card.json", handleServerCard);
+    app.get("/.well-known/mcp.json", handleServerCard);
+
+    app.get("/manifest.webmanifest", (_req: Request, res: Response) => {
+      const manifest = buildWebAppManifest(this.serverMetadata);
+      res.setHeader("Content-Type", "application/manifest+json; charset=utf-8");
+      res.setHeader("Cache-Control", "public, max-age=3600");
+      res.status(200).send(JSON.stringify(manifest));
+    });
+
+    const sendEmbeddedIcon = (res: Response, filename: string, expectedPath?: string): void => {
+      const asset = getIconAsset(filename);
+      if (!asset || (expectedPath !== undefined && asset.path !== expectedPath)) {
+        res.setHeader("Cache-Control", "no-store");
+        res.status(404).json({ error: "Not Found" });
+        return;
+      }
+      res.setHeader("Content-Type", asset.mimeType);
+      res.setHeader("Cache-Control", "public, max-age=86400");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Content-Length", String(asset.data.length));
+      res.status(200).send(asset.data);
+    };
+
+    app.get("/favicon.ico", (_req: Request, res: Response) => {
+      sendEmbeddedIcon(res, "favicon.ico", "/favicon.ico");
+    });
+    app.get("/apple-touch-icon.png", (_req: Request, res: Response) => {
+      sendEmbeddedIcon(res, "apple-touch-icon.png", "/apple-touch-icon.png");
+    });
+    app.get("/icons/:filename", (req: Request, res: Response) => {
+      const rawParam = req.params.filename;
+      const filename = typeof rawParam === "string" ? rawParam : "";
+      sendEmbeddedIcon(res, filename, `/icons/${filename}`);
     });
 
     // Redacted /mcp request summary logging with Cloudflare metadata (REQ-266, DES-016).

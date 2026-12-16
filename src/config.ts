@@ -2,6 +2,7 @@ import { resolveEnabledToolNames } from "./utils/configResolver.js";
 import { loadCliSettings } from "./utils/cliSettings.js";
 import { Logger } from "./index.js";
 import { ToolConfig } from "./core/BaseMcpServer.js";
+import { APP_NAME } from "./utils/mcpManifest.js";
 
 // Import tool definitions
 import { SearchNearby, SearchNearbyParams } from "./tools/maps/searchNearby.js";
@@ -39,9 +40,13 @@ interface ServerInstanceConfig {
   tools: ToolConfig[];
 }
 
+/**
+ * @brief Default MCP server instance configurations (`mcp-google-api` with all 21 tools).
+ * @satisfies REQ-001, REQ-279, REQ-280
+ */
 const serverConfigs: ServerInstanceConfig[] = [
   {
-    name: "MCP-Server",
+    name: APP_NAME,
     tools: [
       {
         name: SearchNearby.NAME,

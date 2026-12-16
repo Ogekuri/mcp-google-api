@@ -28,6 +28,7 @@
 !uv.lock
 !package-lock.json
 !package.json
+!server.json
 !src/
 !src/**/*
 !docs/

@@ -271,6 +271,8 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 - **DES-036**: MUST support selectable stateful and stateless Streamable HTTP session modes in `BaseMcpServer`, creating and closing an isolated per-request `McpServer` and transport when stateless mode is enabled.
 - **DES-037**: MUST call Places REST `places:searchText` and `places:autocomplete` via `fetchWithRetry` with `X-Goog-Api-Key` and explicit `X-Goog-FieldMask` constants in `NewPlacesService`, mapping 403/429 errors per DES-011.
 - **DES-038**: MUST implement Address Validation and Area Insights REST clients in `src/services/MapsPlatformService.ts` using `fetchWithRetry`, `X-Goog-Api-Key`, DES-011 error mapping, and `PlacesSearcher` facade integration.
+- **DES-039**: MUST centralize MCP application metadata (`name`, `title`, `description`, `websiteUrl`, `instructions`, `icons`) and manifest builders in `src/utils/mcpManifest.ts` with embedded icon payloads in `src/assets/iconAssets.ts` compiled into `dist/cli.js`.
+- **DES-040**: MUST keep binary icon assets under `images/icons/` and the official MCP Registry `server.json` at repository root outside the npm tarball so `PKG-038` and `PKG-078` single-bundle constraints remain invariant.
 
 ### 3.2 Functions
 
@@ -523,6 +525,16 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 - **REQ-278**: MUST support optional `computeAlternativeRoutes`, `avoid_ferries` (driving-only), `transitPreferences` (transit-only), and `includeTolls` on `maps_directions`, forwarding `extraComputations: ["TOLLS"]` and `routes.travelAdvisory.tollInfo` field mask when `includeTolls` is true.
 - **REQ-279**: MUST register `maps_autocomplete`, `maps_validate_address`, and `maps_area_insights` in `serverConfigs`, `EXEC_TOOLS`/`execTool`, and `TOOL_API_PROFILES` (`places-new`, `address-validation`, `places-aggregate`).
 
+#### MCP Manifest, Server Identity, and Icons
+- **REQ-280**: MUST configure `serverConfigs[0].name` as `"mcp-google-api"` and advertise `serverInfo` with `name: "mcp-google-api"`, `title: "Google API MCP Server"`, `description: "Google API MCP Server"`, resolved `version`, and `websiteUrl` on `initialize`.
+- **REQ-281**: MUST include inline `data:image/png;base64,...` icon entries (`48x48`, `128x128`) with `mimeType` and `sizes` in `serverInfo.icons` plus concise `instructions` on `initialize` across stdio, stateful HTTP, and stateless HTTP transports.
+- **REQ-282**: `BaseMcpServer` MUST serve `GET /.well-known/mcp/server-card.json` and `GET /.well-known/mcp.json` returning the SEP-1649/SEP-2127 MCP Server Card JSON (`application/json`, `Cache-Control: public, max-age=3600`) without exposing secrets or requiring an MCP session.
+- **REQ-283**: The MCP Server Card MUST declare `serverInfo`, `protocolVersion`, `supportedProtocolVersions`, `transport` (`streamable-http`, `/mcp`), `remotes`, `capabilities`, `icons`, and advisory `authentication` state reflecting whether Cloudflare Access verification is active.
+- **REQ-284**: `BaseMcpServer` MUST sanitize the `Host` header when deriving absolute discovery URLs in the Server Card, falling back to relative paths when `Host` is absent or invalid, and MUST emit `Vary: Host, X-Forwarded-Proto`.
+- **REQ-285**: `BaseMcpServer` MUST serve `GET /manifest.webmanifest` (`application/manifest+json`, `Cache-Control: public, max-age=3600`) with `name: "Google API MCP Server"`, `short_name: "mcp-google-api"`, `description: "Google API MCP Server"`, `start_url: "/mcp"`, and PNG/WebP icon entries.
+- **REQ-286**: `BaseMcpServer` MUST serve generated binary icons at `GET /favicon.ico`, `GET /apple-touch-icon.png`, and `GET /icons/:filename` (`16..512` PNG, `192`/`512` WebP) with accurate `Content-Type`, `Cache-Control: public, max-age=86400`, and `X-Content-Type-Options: nosniff`.
+- **REQ-287**: Discovery and icon endpoints (`/.well-known/mcp/server-card.json`, `/.well-known/mcp.json`, `/manifest.webmanifest`, `/favicon.ico`, `/apple-touch-icon.png`, `/icons/:filename`) MUST remain publicly readable without `Cf-Access-Jwt-Assertion`, while unknown `/icons/*` filenames MUST return 404 JSON (`no-store`).
+
 ### 3.3 Known Limitations (True State)
 - **LIM-001**: `maps_search_nearby` MAY return fewer than 20 results when client-side `openNow`/`minRating` filters discard matches post-query.
 - **LIM-002**: `GoogleMapsTools.parseCoordinates` MUST validate numeric parsing only; geographic range rejection happens only in composite `resolveLocation` (`src/services/toolclass.ts`).
@@ -579,3 +591,5 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 - **TST-049**: Unit tests (`tests/mapsPlatformApis.unit.test.ts`) MUST verify `maps_validate_address` and `maps_area_insights` payloads, polygon ring closure, location-filter mutual exclusion, response normalization, and 403/429 errors (`DES-038`, `REQ-273..REQ-275`).
 - **TST-050**: Unit tests (`tests/placesFilters.unit.test.ts`) MUST verify REST `searchText` `pageSize`/`pageToken`, `regionCode`, `rankPreference`, `locationRestriction` mutual exclusion, and `searchNearby`/`placeDetails` `languageCode`/`regionCode`/`rankPreference` forwarding (`REQ-029`, `REQ-276`, `REQ-277`).
 - **TST-051**: Unit tests (`tests/routesWaypoints.unit.test.ts`, `tests/toolProfiles.unit.test.ts`, `tests/cliExec.unit.test.ts`) MUST verify `computeAlternativeRoutes`, `avoid_ferries`, `transitPreferences`, `includeTolls` field mask/extraComputations, and 21-tool registry/exec/profile wiring (`REQ-278`, `REQ-279`).
+- **TST-052**: Unit tests (`tests/mcpManifest.unit.test.ts`) MUST verify `initialize` `serverInfo` (`name`, `title`, `description`, `version`, `websiteUrl`, `icons`) and `instructions` across stdio, stateful HTTP, and stateless HTTP transports (`DES-039`, `REQ-280`, `REQ-281`).
+- **TST-053**: Unit tests (`tests/mcpManifest.unit.test.ts`) MUST verify Server Card routes, Host sanitization, Web App Manifest, binary icon magic bytes/headers, Cloudflare Access openness, unknown icon 404, and `server.json` schema consistency (`DES-040`, `REQ-282..REQ-287`).

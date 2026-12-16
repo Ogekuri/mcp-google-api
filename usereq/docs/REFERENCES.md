@@ -2,6 +2,8 @@
 ```
 .
 └── src
+    ├── assets
+    │   └── iconAssets.ts
     ├── cli.ts
     ├── config.ts
     ├── core
@@ -50,6 +52,7 @@
         ├── configView.ts
         ├── httpResilience.ts
         ├── logger.ts
+        ├── mcpManifest.ts
         ├── requestContext.ts
         ├── serviceManager.ts
         ├── serviceRuntime.ts
@@ -57,6 +60,40 @@
         ├── toolProfiles.ts
         └── upgradeManager.ts
 ```
+
+# iconAssets.ts | TypeScript | 222L | 4 symbols | 0 imports | 23 comments
+> Path: `src/assets/iconAssets.ts`
+
+## Definitions
+
+### iface `export interface IconAssetEntry` (L12-23)
+- @brief Metadata and embedded base64 payload for a single runtime icon asset.
+
+### iface `export interface ResolvedIconAsset` (L26-37)
+- @brief Decoded runtime icon asset ready for HTTP response transmission.
+
+### iface `export interface McpIconDescriptor` (L40-47)
+- @brief MCP `Implementation.icons` entry compatible with `@modelcontextprotocol/sdk`.
+
+### fn `export function getIconAsset(filename: string): ResolvedIconAsset | undefined` (L159-177)
+- @brief Resolves an embedded runtime icon asset by filename with memoized `Buffer` decoding.
+- @details Uses own-property lookup against `ICON_ASSET_REGISTRY` so inherited prototype
+keys never resolve. Decodes base64 once per filename and caches the resulting `Buffer`.
+Complexity: O(1) amortized (O(n) on first decode per filename).
+- @param filename {string} Requested icon filename (e.g. `"favicon.ico"`, `"icon-192x192.png"`).
+- @return {ResolvedIconAsset | undefined} Cached binary asset metadata, or undefined when unknown.
+- @satisfies DES-039, REQ-286, REQ-287
+
+## Symbol Index
+|Symbol|Kind|Vis|Lines|Sig|
+|---|---|---|---|---|
+|`IconAssetEntry`|iface||12-23|export interface IconAssetEntry|
+|`ResolvedIconAsset`|iface||26-37|export interface ResolvedIconAsset|
+|`McpIconDescriptor`|iface||40-47|export interface McpIconDescriptor|
+|`getIconAsset`|fn||159-177|export function getIconAsset(filename: string): ResolvedI...|
+
+
+---
 
 # cli.ts | TypeScript | 1804L | 36 symbols | 22 imports | 65 comments
 > Path: `src/cli.ts`
@@ -428,7 +465,7 @@ starts either stdio or foreground HTTP serving.
 
 ---
 
-# config.ts | TypeScript | 230L | 2 symbols | 25 imports | 3 comments
+# config.ts | TypeScript | 235L | 2 symbols | 26 imports | 4 comments
 > Path: `src/config.ts`
 
 ## Imports
@@ -437,6 +474,7 @@ import { resolveEnabledToolNames } from "./utils/configResolver.js";
 import { loadCliSettings } from "./utils/cliSettings.js";
 import { Logger } from "./index.js";
 import { ToolConfig } from "./core/BaseMcpServer.js";
+import { APP_NAME } from "./utils/mcpManifest.js";
 import { SearchNearby, SearchNearbyParams } from "./tools/maps/searchNearby.js";
 import { PlaceDetails, PlaceDetailsParams } from "./tools/maps/placeDetails.js";
 import { Geocode, GeocodeParams } from "./tools/maps/geocode.js";
@@ -462,9 +500,9 @@ import { AreaInsights, AreaInsightsParams } from "./tools/maps/areaInsights.js";
 
 ## Definitions
 
-### iface `interface ServerInstanceConfig` (L37-40)
+### iface `interface ServerInstanceConfig` (L38-41)
 
-### fn `export function filterTools(tools: ToolConfig[], raw: string | undefined = loadCliSettings().enabledTools): ToolConfig[]` (L211-228)
+### fn `export function filterTools(tools: ToolConfig[], raw: string | undefined = loadCliSettings().enabledTools): ToolConfig[]` (L216-233)
 - @brief Applies the persisted `enabledTools` allowlist to a tool registry.
 - @details Delegates allowlist semantics to `resolveEnabledToolNames` (unset,
 empty, or `*` -> full set; >=1 match -> subset; 0 matches -> full set plus
@@ -481,13 +519,13 @@ selected, preserving legacy output. Complexity O(n + m).
 ## Symbol Index
 |Symbol|Kind|Vis|Lines|Sig|
 |---|---|---|---|---|
-|`ServerInstanceConfig`|iface||37-40|interface ServerInstanceConfig|
-|`filterTools`|fn||211-228|export function filterTools(tools: ToolConfig[], raw: str...|
+|`ServerInstanceConfig`|iface||38-41|interface ServerInstanceConfig|
+|`filterTools`|fn||216-233|export function filterTools(tools: ToolConfig[], raw: str...|
 
 
 ---
 
-# BaseMcpServer.ts | TypeScript | 1178L | 33 symbols | 17 imports | 81 comments
+# BaseMcpServer.ts | TypeScript | 1250L | 34 symbols | 19 imports | 82 comments
 > Path: `src/core/BaseMcpServer.ts`
 
 ## Imports
@@ -505,15 +543,17 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { Logger } from "../index.js";
+import { getIconAsset } from "../assets/iconAssets.js";
 import { closePlacesClientPool } from "../services/NewPlacesService.js";
 import { ApiKeyManager } from "../utils/apiKeyManager.js";
+import {
 import {
 import { runWithContext } from "../utils/requestContext.js";
 ```
 
 ## Definitions
 
-### fn `function resolvePackageVersion(): string` (L34-51)
+### fn `function resolvePackageVersion(): string` (L42-59)
 - @brief Resolves the package version from `package.json` across both source and bundled layouts.
 - @details Inspects `../package.json` (bundled `dist/cli.js`) and `../../package.json` (source
 `src/core/BaseMcpServer.ts`) relative to this module, returning a non-empty trimmed `version`
@@ -521,20 +561,20 @@ string or the safe fallback `"0.0.0"`. Complexity O(1).
 - @return {string} Resolved package version string, or `"0.0.0"` on lookup failure.
 - @satisfies PKG-006, REQ-001
 
-### fn `function readTrimmedHeader(req: Request, headerName: string): string | undefined` (L135-143)
+### fn `function readTrimmedHeader(req: Request, headerName: string): string | undefined` (L143-151)
 - @brief Extracts a trimmed, non-empty HTTP header value by lowercased name.
 - @param req {Request} Incoming HTTP request.
 - @param headerName {string} Lowercased HTTP header name.
 - @return {string | undefined} Trimmed header value, or undefined when missing/blank.
 - @satisfies REQ-266, REQ-268
 
-### fn `function sanitizeLogField(value: string | undefined): string` (L151-157)
+### fn `function sanitizeLogField(value: string | undefined): string` (L159-165)
 - @brief Removes CR/LF control characters from header values before logging to stderr.
 - @param value {string | undefined} Candidate header or metadata string.
 - @return {string} Single-line safe string, or `"-"` when absent.
 - @satisfies REQ-266
 
-### fn `function readSessionIdHeader(req: Request): string | undefined` (L167-169)
+### fn `function readSessionIdHeader(req: Request): string | undefined` (L175-177)
 - @brief Extracts a trimmed, non-empty `mcp-session-id` header value from an HTTP request.
 - @details Handles string and array header representations, treating blank values as absent.
 Complexity O(1).
@@ -542,13 +582,13 @@ Complexity O(1).
 - @return {string | undefined} Trimmed session identifier, or undefined when missing/blank.
 - @satisfies REQ-003, REQ-004
 
-### fn `function normalizeRequestOrigin(rawOrigin: string): string | null` (L177-187)
+### fn `function normalizeRequestOrigin(rawOrigin: string): string | null` (L185-195)
 - @brief Normalizes a runtime `Origin` header value to its canonical `scheme://host[:port]` form.
 - @param rawOrigin {string} Raw `Origin` header string.
 - @return {string | null} Canonical origin for `http:`/`https:`, or null when malformed.
 - @satisfies REQ-268
 
-### fn `function classifyBodyParserError(error: unknown): "parse" | "too-large" | null` (L197-212)
+### fn `function classifyBodyParserError(error: unknown): "parse" | "too-large" | null` (L205-220)
 - @brief Classifies body-parser errors emitted by `express.json()`.
 - @details Detects JSON syntax errors (`entity.parse.failed` / HTTP 400 SyntaxError)
 and oversized bodies (`entity.too.large` / HTTP 413). Complexity O(1).
@@ -556,28 +596,20 @@ and oversized bodies (`entity.too.large` / HTTP 413). Complexity O(1).
 - @return {"parse" | "too-large" | null} Classified body-parser error kind, or null.
 - @satisfies REQ-261
 
-### iface `export interface StopHttpServerOptions` (L215-218)
+### iface `export interface StopHttpServerOptions` (L223-226)
 - @brief Options controlling bounded HTTP soft-shutdown.
 
-### iface `export interface BaseMcpServerHttpOptions` (L225-250)
+### iface `export interface BaseMcpServerHttpOptions` (L233-258)
 - @brief Optional HTTP transport, Cloudflare Tunnel/Access, and hardening settings for `BaseMcpServer`.
 - @details All fields are optional so existing callers retain backward-compatible defaults.
 - @satisfies DES-035, DES-036, REQ-263, REQ-264, REQ-265, REQ-266, REQ-267, REQ-268, REQ-269
 
-### iface `export interface ToolConfig` (L253-259)
+### iface `export interface ToolConfig` (L261-267)
 
-### iface `export interface SessionContext` (L261-265)
+### iface `export interface SessionContext` (L269-273)
 
-### class `export class BaseMcpServer` (L267-1178)
-- fn `constructor(name: string, tools: ToolConfig[], version: string = PACKAGE_VERSION)` (L293-298)
-  - @brief Constructs a BaseMcpServer with the given name, tool registry, and optional version override.
-  - @details Defaults `version` to the dynamically resolved `package.json` version so backward
-compatibility of `new BaseMcpServer(name, tools)` is preserved. Complexity O(tools).
-  - @param name {string} Server name advertised in MCP `serverInfo`.
-  - @param tools {ToolConfig[]} Initial tool configuration list.
-  - @param version {string} Optional server version string (defaults to `package.json` version).
-  - @satisfies REQ-001, PKG-006, DES-004, DES-036
-- fn `updateTools(tools: ToolConfig[]): void` (L309-312)
+### class `export class BaseMcpServer` (L275-1250)
+- fn `updateTools(tools: ToolConfig[]): void` (L326-329)
   - @brief Replaces the active tool set for subsequent MCP sessions and stdio connections.
   - @details Used by service-mode `SIGHUP` live configuration reload so newly initialized
 HTTP sessions expose the updated `enabledTools` allowlist without restarting the process
@@ -585,62 +617,64 @@ HTTP sessions expose the updated `enabledTools` allowlist without restarting the
   - @param tools {ToolConfig[]} New filtered tool configuration list.
   - @return {void}
   - @satisfies REQ-251
-- fn `getTools(): readonly ToolConfig[]` (L318-320)
+- fn `getTools(): readonly ToolConfig[]` (L335-337)
   - @brief Returns the active tool definitions currently registered on this server.
   - @return {readonly ToolConfig[]} Active tool definitions.
-- fn `getBoundAddress(): { host: string; port: number } | null` (L326-332)
+- fn `getBoundAddress(): { host: string; port: number } | null` (L343-349)
   - @brief Returns the currently bound HTTP host and port when listening.
   - @return {{ host: string; port: number } | null} Bound address, or null if not listening.
-- fn `getHttpServer(): Server | null` (L340-342)
+- fn `getHttpServer(): Server | null` (L357-359)
   - @brief Returns the active Node.js `http.Server` instance when running.
   - @details Exposed for deterministic lifecycle and timeout verification (REQ-260).
   - @return {Server | null} Active HTTP server, or null when not listening.
   - @satisfies REQ-260
-- fn `getExpressApp(): Express | null` (L351-353)
+- fn `getExpressApp(): Express | null` (L368-370)
   - @brief Returns the active Express application instance when running.
   - @details Exposed for deterministic Express configuration verification (`x-powered-by`,
 `trust proxy`, REQ-260).
   - @return {Express | null} Active Express application, or null when not listening.
   - @satisfies REQ-260
-- fn `getActiveSessionCount(): number` (L360-362)
+- fn `getActiveSessionCount(): number` (L377-379)
   - @brief Returns the count of currently tracked active stateful HTTP sessions.
   - @return {number} Number of active sessions in memory.
   - @satisfies REQ-263, REQ-264
-- fn `private clearSessionReaper(): void` (L369-374)
+- fn `private clearSessionReaper(): void` (L386-391)
   - @brief Stops and clears the idle session reaper timer if active.
   - @return {void}
   - @satisfies REQ-263
-- fn `private isSessionExpired(context: SessionContext, nowMs: number): boolean` (L383-385)
+- fn `private isSessionExpired(context: SessionContext, nowMs: number): boolean` (L400-402)
   - @brief Checks whether a stateful session has exceeded the configured idle TTL.
   - @param context {SessionContext} Tracked session context.
   - @param nowMs {number} Current timestamp in epoch milliseconds.
   - @return {boolean} True when the session is idle beyond `sessionIdleTtlMs`.
   - @satisfies REQ-263
-- fn `evictExpiredSessions(): number` (L394-409)
+- fn `evictExpiredSessions(): number` (L411-426)
   - @brief Evicts and closes all stateful HTTP sessions whose idle duration exceeds `sessionIdleTtlMs`.
   - @details Invoked periodically by the unref'd reaper and opportunistically prior to
 session-cap enforcement on new initialize requests (REQ-263, REQ-264). Complexity O(sessions).
   - @return {number} Count of sessions evicted in this sweep.
   - @satisfies REQ-263, REQ-264
-- fn `private createMcpServer(): McpServer` (L418-435)
+- fn `private createMcpServer(): McpServer` (L437-457)
   - @brief Creates a dedicated `McpServer` instance with all active tools registered.
-  - @details Configures `logging` and `tools` capabilities, passes the resolved server version
-to `McpServer`, and registers each tool's zod-derived schema and annotations. Complexity O(tools).
+  - @details Configures `logging` and `tools` capabilities, passes full application `serverInfo`
+(`name`, `title`, `description`, `version`, `websiteUrl`, inline PNG `icons`) and concise
+`instructions` to `McpServer`, and registers each tool's zod-derived schema and annotations.
+Complexity O(tools).
   - @return {McpServer} Configured MCP server instance.
-  - @satisfies REQ-001, PKG-006, DES-004, DES-036
-- fn `async connect(transport: Transport): Promise<void>` (L437-450)
-- fn `private notifyDrainIfIdle(): void` (L456-463)
+  - @satisfies REQ-001, PKG-006, DES-004, DES-036, DES-039, REQ-280, REQ-281
+- fn `async connect(transport: Transport): Promise<void>` (L459-472)
+- fn `private notifyDrainIfIdle(): void` (L478-485)
   - @brief Signals any waiters blocked on in-flight request drain once count hits zero.
   - @return {void}
-- fn `private waitForRequestDrain(timeoutMs: number): Promise<boolean>` (L473-498)
+- fn `private waitForRequestDrain(timeoutMs: number): Promise<boolean>` (L495-520)
   - @brief Waits until all in-flight non-SSE HTTP requests complete or `timeoutMs` elapses.
   - @details Bounded by a timer with `.unref()` so a hung request never blocks shutdown
 indefinitely (REQ-247).
   - @param timeoutMs {number} Maximum drain wait in milliseconds.
   - @return {Promise<boolean>} True if drained cleanly; false if timed out.
   - @satisfies REQ-247
-- fn `const onDrained = () =>` (L480-485)
-- fn `const onDone = () =>` (L596-601)
+- fn `const onDrained = () =>` (L502-507)
+- fn `const onDone = () =>` (L618-623)
   - @brief Starts the Streamable HTTP listener and resolves once it is accepting connections.
   - @details Configures Express for local reverse-proxy and Cloudflare Tunnel interoperability
 (`x-powered-by` disabled, `trust proxy` set to `"loopback"`, `keepAliveTimeout` >= 95s,
@@ -660,12 +694,14 @@ Default host is loopback `127.0.0.1` (REQ-008); pass `0.0.0.0` to bind all inter
   - @param options {BaseMcpServerHttpOptions} Optional transport, Cloudflare Access, CORS, and timeout settings.
   - @return {Promise<void>} Resolves when listening; rejects with the listen error.
   - @throws {Error} Rejects when option validation fails or the HTTP listener emits an error.
-  - @satisfies DES-005, DES-035, DES-036, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-016, REQ-017, REQ-018, REQ-095, REQ-246, REQ-247, REQ-260, REQ-261, REQ-262, REQ-263, REQ-264, REQ-265, REQ-266, REQ-267, REQ-268, REQ-269
-- fn `const emitSummary = () =>` (L612-637)
-- fn `const cleanup = () =>` (L794-801)
-- fn `const handleSessionRequest = async (req: Request, res: Response) =>` (L941-1015)
-- fn `async startStdio(): Promise<void>` (L1094-1097)
-- fn `async stopHttpServer(options: StopHttpServerOptions = {}): Promise<void>` (L1113-1177)
+  - @satisfies DES-005, DES-035, DES-036, DES-039, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-016, REQ-017, REQ-018, REQ-095, REQ-246, REQ-247, REQ-260, REQ-261, REQ-262, REQ-263, REQ-264, REQ-265, REQ-266, REQ-267, REQ-268, REQ-269, REQ-282, REQ-283, REQ-284, REQ-285, REQ-286, REQ-287
+- fn `const handleServerCard = (req: Request, res: Response): void =>` (L631-643)
+- fn `const sendEmbeddedIcon = (res: Response, filename: string, expectedPath?: string): void =>` (L654-666)
+- fn `const emitSummary = () =>` (L684-709)
+- fn `const cleanup = () =>` (L866-873)
+- fn `const handleSessionRequest = async (req: Request, res: Response) =>` (L1013-1087)
+- fn `async startStdio(): Promise<void>` (L1166-1169)
+- fn `async stopHttpServer(options: StopHttpServerOptions = {}): Promise<void>` (L1185-1249)
   - @brief Performs bounded HTTP soft-shutdown: reject new traffic, drain active requests, close transports and sockets.
   - @details Idempotent: concurrent or repeated invocations share the active shutdown promise
 or return immediately when already stopped. Sequence (REQ-096, REQ-246, REQ-247):
@@ -678,44 +714,45 @@ or return immediately when already stopped. Sequence (REQ-096, REQ-246, REQ-247)
   - @return {Promise<void>} Resolves once the listener has closed; rejects when `server.close` errors.
   - @throws {Error} Rejects with the `server.close` error.
   - @satisfies REQ-096, REQ-246, REQ-247
-- fn `const runShutdown = async (): Promise<void> =>` (L1127-1173)
+- fn `const runShutdown = async (): Promise<void> =>` (L1199-1245)
 
 ## Symbol Index
 |Symbol|Kind|Vis|Lines|Sig|
 |---|---|---|---|---|
-|`resolvePackageVersion`|fn||34-51|function resolvePackageVersion(): string|
-|`readTrimmedHeader`|fn||135-143|function readTrimmedHeader(req: Request, headerName: stri...|
-|`sanitizeLogField`|fn||151-157|function sanitizeLogField(value: string | undefined): string|
-|`readSessionIdHeader`|fn||167-169|function readSessionIdHeader(req: Request): string | unde...|
-|`normalizeRequestOrigin`|fn||177-187|function normalizeRequestOrigin(rawOrigin: string): strin...|
-|`classifyBodyParserError`|fn||197-212|function classifyBodyParserError(error: unknown): "parse"...|
-|`StopHttpServerOptions`|iface||215-218|export interface StopHttpServerOptions|
-|`BaseMcpServerHttpOptions`|iface||225-250|export interface BaseMcpServerHttpOptions|
-|`ToolConfig`|iface||253-259|export interface ToolConfig|
-|`SessionContext`|iface||261-265|export interface SessionContext|
-|`BaseMcpServer`|class||267-1178|export class BaseMcpServer|
-|`BaseMcpServer.constructor`|fn||293-298|constructor(name: string, tools: ToolConfig[], version: s...|
-|`BaseMcpServer.updateTools`|fn||309-312|updateTools(tools: ToolConfig[]): void|
-|`BaseMcpServer.getTools`|fn||318-320|getTools(): readonly ToolConfig[]|
-|`BaseMcpServer.getBoundAddress`|fn||326-332|getBoundAddress(): { host: string; port: number } | null|
-|`BaseMcpServer.getHttpServer`|fn||340-342|getHttpServer(): Server | null|
-|`BaseMcpServer.getExpressApp`|fn||351-353|getExpressApp(): Express | null|
-|`BaseMcpServer.getActiveSessionCount`|fn||360-362|getActiveSessionCount(): number|
-|`BaseMcpServer.clearSessionReaper`|fn||369-374|private clearSessionReaper(): void|
-|`BaseMcpServer.isSessionExpired`|fn||383-385|private isSessionExpired(context: SessionContext, nowMs: ...|
-|`BaseMcpServer.evictExpiredSessions`|fn||394-409|evictExpiredSessions(): number|
-|`BaseMcpServer.createMcpServer`|fn||418-435|private createMcpServer(): McpServer|
-|`BaseMcpServer.connect`|fn||437-450|async connect(transport: Transport): Promise<void>|
-|`BaseMcpServer.notifyDrainIfIdle`|fn||456-463|private notifyDrainIfIdle(): void|
-|`BaseMcpServer.waitForRequestDrain`|fn||473-498|private waitForRequestDrain(timeoutMs: number): Promise<b...|
-|`BaseMcpServer.onDrained`|fn||480-485|const onDrained = () =>|
-|`BaseMcpServer.onDone`|fn||596-601|const onDone = () =>|
-|`BaseMcpServer.emitSummary`|fn||612-637|const emitSummary = () =>|
-|`BaseMcpServer.cleanup`|fn||794-801|const cleanup = () =>|
-|`BaseMcpServer.handleSessionRequest`|fn||941-1015|const handleSessionRequest = async (req: Request, res: Re...|
-|`BaseMcpServer.startStdio`|fn||1094-1097|async startStdio(): Promise<void>|
-|`BaseMcpServer.stopHttpServer`|fn||1113-1177|async stopHttpServer(options: StopHttpServerOptions = {})...|
-|`BaseMcpServer.runShutdown`|fn||1127-1173|const runShutdown = async (): Promise<void> =>|
+|`resolvePackageVersion`|fn||42-59|function resolvePackageVersion(): string|
+|`readTrimmedHeader`|fn||143-151|function readTrimmedHeader(req: Request, headerName: stri...|
+|`sanitizeLogField`|fn||159-165|function sanitizeLogField(value: string | undefined): string|
+|`readSessionIdHeader`|fn||175-177|function readSessionIdHeader(req: Request): string | unde...|
+|`normalizeRequestOrigin`|fn||185-195|function normalizeRequestOrigin(rawOrigin: string): strin...|
+|`classifyBodyParserError`|fn||205-220|function classifyBodyParserError(error: unknown): "parse"...|
+|`StopHttpServerOptions`|iface||223-226|export interface StopHttpServerOptions|
+|`BaseMcpServerHttpOptions`|iface||233-258|export interface BaseMcpServerHttpOptions|
+|`ToolConfig`|iface||261-267|export interface ToolConfig|
+|`SessionContext`|iface||269-273|export interface SessionContext|
+|`BaseMcpServer`|class||275-1250|export class BaseMcpServer|
+|`BaseMcpServer.updateTools`|fn||326-329|updateTools(tools: ToolConfig[]): void|
+|`BaseMcpServer.getTools`|fn||335-337|getTools(): readonly ToolConfig[]|
+|`BaseMcpServer.getBoundAddress`|fn||343-349|getBoundAddress(): { host: string; port: number } | null|
+|`BaseMcpServer.getHttpServer`|fn||357-359|getHttpServer(): Server | null|
+|`BaseMcpServer.getExpressApp`|fn||368-370|getExpressApp(): Express | null|
+|`BaseMcpServer.getActiveSessionCount`|fn||377-379|getActiveSessionCount(): number|
+|`BaseMcpServer.clearSessionReaper`|fn||386-391|private clearSessionReaper(): void|
+|`BaseMcpServer.isSessionExpired`|fn||400-402|private isSessionExpired(context: SessionContext, nowMs: ...|
+|`BaseMcpServer.evictExpiredSessions`|fn||411-426|evictExpiredSessions(): number|
+|`BaseMcpServer.createMcpServer`|fn||437-457|private createMcpServer(): McpServer|
+|`BaseMcpServer.connect`|fn||459-472|async connect(transport: Transport): Promise<void>|
+|`BaseMcpServer.notifyDrainIfIdle`|fn||478-485|private notifyDrainIfIdle(): void|
+|`BaseMcpServer.waitForRequestDrain`|fn||495-520|private waitForRequestDrain(timeoutMs: number): Promise<b...|
+|`BaseMcpServer.onDrained`|fn||502-507|const onDrained = () =>|
+|`BaseMcpServer.onDone`|fn||618-623|const onDone = () =>|
+|`BaseMcpServer.handleServerCard`|fn||631-643|const handleServerCard = (req: Request, res: Response): v...|
+|`BaseMcpServer.sendEmbeddedIcon`|fn||654-666|const sendEmbeddedIcon = (res: Response, filename: string...|
+|`BaseMcpServer.emitSummary`|fn||684-709|const emitSummary = () =>|
+|`BaseMcpServer.cleanup`|fn||866-873|const cleanup = () =>|
+|`BaseMcpServer.handleSessionRequest`|fn||1013-1087|const handleSessionRequest = async (req: Request, res: Re...|
+|`BaseMcpServer.startStdio`|fn||1166-1169|async startStdio(): Promise<void>|
+|`BaseMcpServer.stopHttpServer`|fn||1185-1249|async stopHttpServer(options: StopHttpServerOptions = {})...|
+|`BaseMcpServer.runShutdown`|fn||1199-1245|const runShutdown = async (): Promise<void> =>|
 
 
 ---
@@ -3625,6 +3662,115 @@ consistently. Complexity O(n) in message length.
 
 ---
 
+# mcpManifest.ts | TypeScript | 442L | 13 symbols | 2 imports | 62 comments
+> Path: `src/utils/mcpManifest.ts`
+
+## Imports
+```
+import {
+import {
+```
+
+## Definitions
+
+### iface `export interface McpApplicationMetadata` (L43-56)
+- @brief Application metadata overrides accepted by `BaseMcpServer` and manifest builders.
+
+### iface `export interface BuildServerCardOptions` (L59-70)
+- @brief Input options for constructing a SEP-1649/SEP-2127 MCP Server Card (`REQ-282..REQ-284`).
+
+### iface `export interface McpServerCardAuthentication` (L73-80)
+- @brief Advisory authentication block in the MCP Server Card (`REQ-283`).
+
+### iface `export interface McpServerCard` (L83-121)
+- @brief SEP-1649 / SEP-2127 MCP Server Card document (`REQ-282`, `REQ-283`).
+
+### iface `export interface WebAppManifestIcon` (L124-133)
+- @brief Web App Manifest icon entry (`REQ-285`).
+
+### iface `export interface WebAppManifest` (L136-153)
+- @brief W3C Web App Manifest document served at `/manifest.webmanifest` (`REQ-285`).
+
+### fn `export function resolveApplicationMetadata(nameOverride?: string, overrides?: Partial<McpApplicationMetadata>): McpApplicationMetadata` (L174-191)
+- @brief Merges partial metadata overrides with canonical `mcp-google-api` defaults.
+- @details Pure helper cloning icon arrays so callers cannot mutate shared constants.
+Complexity: O(icons).
+- @param nameOverride {string | undefined} Optional explicit server name override.
+- @param overrides {Partial<McpApplicationMetadata> | undefined} Optional partial metadata overrides.
+- @return {McpApplicationMetadata} Complete immutable-safe metadata object.
+- @satisfies DES-039, REQ-280, REQ-281
+
+### fn `export function buildServerInfo(version: string, metadata?: Partial<McpApplicationMetadata>): Implementation` (L202-219)
+- @brief Constructs the MCP `Implementation` object passed to `McpServer` for `initialize` responses.
+- @details Populates `name`, `title`, `description`, `version`, `websiteUrl`, and inline
+`data:image/png;base64,...` `icons` (`48x48`, `128x128`). Complexity: O(icons).
+- @param version {string} Resolved server version string.
+- @param metadata {Partial<McpApplicationMetadata> | undefined} Optional metadata overrides.
+- @return {Implementation} MCP SDK `Implementation` payload for `serverInfo`.
+- @satisfies DES-039, REQ-280, REQ-281
+
+### fn `export function sanitizeHostHeader(rawHost: string | undefined): string | null` (L232-309)
+- @brief Sanitizes an incoming HTTP `Host` header for safe discovery URL construction.
+- @details Rejects empty values, overlong values (> 255 chars), whitespace, control characters,
+path/query/fragment/userinfo delimiters (`@`, `/`, `\`, `?`, `#`), invalid host syntax, and
+out-of-range ports (`< 1` or `> 65535`). Accepts RFC 1123 hostnames, IPv4 addresses, and
+bracketed IPv6 literals with optional `:port`, validated against WHATWG `URL` parsing.
+Complexity: O(n) in header length.
+- @param rawHost {string | undefined} Raw HTTP `Host` header value.
+- @return {string | null} Normalized lowercase `host[:port]`, or `null` when absent or invalid.
+- @satisfies DES-039, REQ-284
+
+### fn `function sanitizeProtocol(rawProtocol: string | undefined): "http" | "https"` (L317-325)
+- @brief Normalizes a candidate request protocol to `"http"` or `"https"`.
+- @param rawProtocol {string | undefined} Candidate protocol token.
+- @return {"http" | "https"} Sanitized protocol string defaulting to `"http"`.
+- @satisfies REQ-284
+
+### fn `function resolveDiscoveryUrl(baseOrigin: string | null, path: string): string` (L334-336)
+- @brief Resolves a discovery path to an absolute URL when `baseOrigin` is valid, or returns the relative path.
+- @param baseOrigin {string | null} Validated `<scheme>://<host[:port]>` origin or null.
+- @param path {string} Leading-slash relative endpoint path.
+- @return {string} Absolute URL or relative path.
+- @satisfies REQ-284
+
+### fn `export function buildServerCard(options: BuildServerCardOptions): McpServerCard` (L348-410)
+- @brief Builds the SEP-1649 / SEP-2127 MCP Server Card JSON document.
+- @details Derives absolute `transport.url`, `remotes[0].url`, and HTTP icon URLs from a
+sanitized `Host` header + protocol, falling back to relative paths when `Host` is absent
+or invalid (REQ-284). Exposes only public metadata and advisory authentication state; never
+includes API keys, tokens, or internal secrets (REQ-282, REQ-283). Complexity: O(icons).
+- @param options {BuildServerCardOptions} Version, metadata, request host/protocol, and auth state.
+- @return {McpServerCard} Serializable MCP Server Card document.
+- @satisfies DES-039, REQ-282, REQ-283, REQ-284
+
+### fn `export function buildWebAppManifest(metadata?: Partial<McpApplicationMetadata>): WebAppManifest` (L420-442)
+- @brief Builds the W3C Web App Manifest JSON document served at `/manifest.webmanifest`.
+- @details Advertises `name`, `short_name`, `description`, `start_url: "/mcp"`, and all
+PNG/WebP icon entries under `/icons/...` (REQ-285). Complexity: O(icons).
+- @param metadata {Partial<McpApplicationMetadata> | undefined} Optional metadata overrides.
+- @return {WebAppManifest} Serializable Web App Manifest document.
+- @satisfies DES-039, REQ-285
+
+## Symbol Index
+|Symbol|Kind|Vis|Lines|Sig|
+|---|---|---|---|---|
+|`McpApplicationMetadata`|iface||43-56|export interface McpApplicationMetadata|
+|`BuildServerCardOptions`|iface||59-70|export interface BuildServerCardOptions|
+|`McpServerCardAuthentication`|iface||73-80|export interface McpServerCardAuthentication|
+|`McpServerCard`|iface||83-121|export interface McpServerCard|
+|`WebAppManifestIcon`|iface||124-133|export interface WebAppManifestIcon|
+|`WebAppManifest`|iface||136-153|export interface WebAppManifest|
+|`resolveApplicationMetadata`|fn||174-191|export function resolveApplicationMetadata(nameOverride?:...|
+|`buildServerInfo`|fn||202-219|export function buildServerInfo(version: string, metadata...|
+|`sanitizeHostHeader`|fn||232-309|export function sanitizeHostHeader(rawHost: string | unde...|
+|`sanitizeProtocol`|fn||317-325|function sanitizeProtocol(rawProtocol: string | undefined...|
+|`resolveDiscoveryUrl`|fn||334-336|function resolveDiscoveryUrl(baseOrigin: string | null, p...|
+|`buildServerCard`|fn||348-410|export function buildServerCard(options: BuildServerCardO...|
+|`buildWebAppManifest`|fn||420-442|export function buildWebAppManifest(metadata?: Partial<Mc...|
+
+
+---
+
 # requestContext.ts | TypeScript | 42L | 3 symbols | 2 imports | 4 comments
 > Path: `src/utils/requestContext.ts`
 
@@ -4608,8 +4754,8 @@ forwarded `--force` forced-reinstall option, REQ-187); `--uninstall` ->
 | **CTN-003** | `src/cli.ts:handleUndispatchedEntry (L983)` |
 | **DES-002** | `src/tools/maps/areaInsights.ts:AreaInsightsParams (L77)`, `src/tools/maps/areaInsights.ts:ACTION (L87)`, `src/tools/maps/autocomplete.ts:AutocompleteParams (L70)`, `src/tools/maps/autocomplete.ts:ACTION (L80)`, `src/tools/maps/validateAddress.ts:ValidateAddressParams (L28)`, `src/tools/maps/validateAddress.ts:ACTION (L38)` |
 | **DES-003** | `src/services/NewPlacesService.ts:PlacesClientFactory (L78)`, `src/services/NewPlacesService.ts:acquirePlacesClient (L112)`, `src/services/NewPlacesService.ts:getPlacesClientPoolSize (L163)`, `src/services/NewPlacesService.ts:configurePlacesClientPool (L176)`, `src/services/NewPlacesService.ts:resetPlacesClientPool (L205)`, `src/services/NewPlacesService.ts:constructor (L359)`, `src/tools/maps/areaInsights.ts:ACTION (L87)`, `src/tools/maps/autocomplete.ts:ACTION (L80)`, `src/tools/maps/validateAddress.ts:ACTION (L38)` |
-| **DES-004** | `src/core/BaseMcpServer.ts:constructor (L293)`, `src/core/BaseMcpServer.ts:createMcpServer (L418)` |
-| **DES-005** | `src/core/BaseMcpServer.ts:onDone (L596)`, `src/services/NewPlacesService.ts:acquirePlacesClient (L112)`, `src/services/NewPlacesService.ts:configurePlacesClientPool (L176)`, `src/services/NewPlacesService.ts:constructor (L359)`, `src/utils/apiKeyManager.ts:ApiKeyManager (L14)`, `src/utils/apiKeyManager.ts:getHeaderApiKey (L61)`, `src/utils/apiKeyManager.ts:getApiKey (L90)` |
+| **DES-004** | `src/core/BaseMcpServer.ts:createMcpServer (L437)` |
+| **DES-005** | `src/core/BaseMcpServer.ts:onDone (L618)`, `src/services/NewPlacesService.ts:acquirePlacesClient (L112)`, `src/services/NewPlacesService.ts:configurePlacesClientPool (L176)`, `src/services/NewPlacesService.ts:constructor (L359)`, `src/utils/apiKeyManager.ts:ApiKeyManager (L14)`, `src/utils/apiKeyManager.ts:getHeaderApiKey (L61)`, `src/utils/apiKeyManager.ts:getApiKey (L90)` |
 | **DES-006** | `src/services/NewPlacesService.ts:acquirePlacesClient (L112)`, `src/services/NewPlacesService.ts:constructor (L359)`, `src/utils/apiKeyManager.ts:ApiKeyManager (L14)`, `src/utils/apiKeyManager.ts:setDefaultApiKey (L47)`, `src/utils/requestContext.ts:getCurrentApiKey (L26)`, `src/utils/requestContext.ts:runWithContext (L40)` |
 | **DES-007** | `src/services/PlacesSearcher.ts:geocode (L454)`, `src/services/PlacesSearcher.ts:autocomplete (L586)`, `src/services/PlacesSearcher.ts:validateAddress (L612)`, `src/services/PlacesSearcher.ts:computeAreaInsights (L635)` |
 | **DES-008** | `src/tools/maps/areaInsights.ts:ACTION (L87)`, `src/tools/maps/autocomplete.ts:ACTION (L80)`, `src/tools/maps/validateAddress.ts:ACTION (L38)` |
@@ -4631,39 +4777,40 @@ forwarded `--force` forced-reinstall option, REQ-187); `--uninstall` ->
 | **DES-032** | `src/utils/serviceManager.ts (file)`, `src/utils/serviceManager.ts:ServiceUnitOptions (L53)`, `src/utils/serviceManager.ts:ServiceCommandOptions (L72)`, `src/utils/serviceManager.ts:resolveServiceUnitPath (L98)`, `src/utils/serviceManager.ts:resolveDefaultCliEntryPath (L111)`, `src/utils/serviceManager.ts:renderServiceUnit (L195)`, `src/utils/serviceManager.ts:writeServiceUnitAtomic (L241)`, `src/utils/serviceManager.ts:runSystemctl (L272)`, `src/utils/serviceManager.ts:runServiceCommand (L321)` |
 | **DES-033** | `src/utils/serviceRuntime.ts (file)`, `src/utils/serviceRuntime.ts:startServiceRuntime (L133)` |
 | **DES-034** | `src/utils/serviceUpdater.ts (file)`, `src/utils/serviceUpdater.ts:ServiceUpdaterDeps (L79)`, `src/utils/serviceUpdater.ts:ServiceUpdater (L194)` |
-| **DES-035** | `src/core/BaseMcpServer.ts:BaseMcpServerHttpOptions (L225)`, `src/core/BaseMcpServer.ts:onDone (L596)`, `src/utils/cloudflareAccess.ts (file)`, `src/utils/cloudflareAccess.ts:normalizeCloudflareTeamDomain (L118)`, `src/utils/cloudflareAccess.ts:validateCloudflareAccessConfig (L161)`, `src/utils/cloudflareAccess.ts:extractCloudflareAccessJwt (L283)`, `src/utils/cloudflareAccess.ts:decodeJwtJsonSegment (L301)`, `src/utils/cloudflareAccess.ts:verifySignatureWithKey (L328)`, `src/utils/cloudflareAccess.ts:CloudflareAccessVerifier (L367)`, `src/utils/cloudflareAccess.ts:constructor (L386)`, `src/utils/cloudflareAccess.ts:getIssuer (L407)`, `src/utils/cloudflareAccess.ts:getCertsUrl (L416)`, `src/utils/cloudflareAccess.ts:clearCache (L425)`, `src/utils/cloudflareAccess.ts:getJwks (L438)`, `src/utils/cloudflareAccess.ts:fetchJwksFromOrigin (L468)`, `src/utils/cloudflareAccess.ts:verify (L526)`, `src/utils/cloudflareAccess.ts:selectCandidateKeys (L628)` |
-| **DES-036** | `src/core/BaseMcpServer.ts:BaseMcpServerHttpOptions (L225)`, `src/core/BaseMcpServer.ts:constructor (L293)`, `src/core/BaseMcpServer.ts:createMcpServer (L418)`, `src/core/BaseMcpServer.ts:onDone (L596)` |
+| **DES-035** | `src/core/BaseMcpServer.ts:BaseMcpServerHttpOptions (L233)`, `src/core/BaseMcpServer.ts:onDone (L618)`, `src/utils/cloudflareAccess.ts (file)`, `src/utils/cloudflareAccess.ts:normalizeCloudflareTeamDomain (L118)`, `src/utils/cloudflareAccess.ts:validateCloudflareAccessConfig (L161)`, `src/utils/cloudflareAccess.ts:extractCloudflareAccessJwt (L283)`, `src/utils/cloudflareAccess.ts:decodeJwtJsonSegment (L301)`, `src/utils/cloudflareAccess.ts:verifySignatureWithKey (L328)`, `src/utils/cloudflareAccess.ts:CloudflareAccessVerifier (L367)`, `src/utils/cloudflareAccess.ts:constructor (L386)`, `src/utils/cloudflareAccess.ts:getIssuer (L407)`, `src/utils/cloudflareAccess.ts:getCertsUrl (L416)`, `src/utils/cloudflareAccess.ts:clearCache (L425)`, `src/utils/cloudflareAccess.ts:getJwks (L438)`, `src/utils/cloudflareAccess.ts:fetchJwksFromOrigin (L468)`, `src/utils/cloudflareAccess.ts:verify (L526)`, `src/utils/cloudflareAccess.ts:selectCandidateKeys (L628)` |
+| **DES-036** | `src/core/BaseMcpServer.ts:BaseMcpServerHttpOptions (L233)`, `src/core/BaseMcpServer.ts:createMcpServer (L437)`, `src/core/BaseMcpServer.ts:onDone (L618)` |
 | **DES-037** | `src/services/NewPlacesService.ts:throwRestError (L749)`, `src/services/PlacesSearcher.ts:autocomplete (L586)` |
 | **DES-038** | `src/services/MapsPlatformService.ts:MapsPlatformService (L139)`, `src/services/MapsPlatformService.ts:constructor (L149)`, `src/services/MapsPlatformService.ts:throwApiError (L166)`, `src/services/MapsPlatformService.ts:validateAddress (L190)`, `src/services/MapsPlatformService.ts:computeAreaInsights (L280)`, `src/services/PlacesSearcher.ts:validateAddress (L612)`, `src/services/PlacesSearcher.ts:computeAreaInsights (L635)` |
+| **DES-039** | `src/assets/iconAssets.ts:getIconAsset (L159)`, `src/core/BaseMcpServer.ts:createMcpServer (L437)`, `src/core/BaseMcpServer.ts:onDone (L618)`, `src/utils/mcpManifest.ts:resolveApplicationMetadata (L174)`, `src/utils/mcpManifest.ts:buildServerInfo (L202)`, `src/utils/mcpManifest.ts:sanitizeHostHeader (L232)`, `src/utils/mcpManifest.ts:buildServerCard (L348)`, `src/utils/mcpManifest.ts:buildWebAppManifest (L420)` |
 | **LIM-002** | `src/services/toolclass.ts:parseCoordinates (L113)` |
 | **LIM-006** | `src/utils/concurrency.ts (file)`, `src/utils/concurrency.ts:mapWithConcurrency (L26)` |
-| **PKG-006** | `src/core/BaseMcpServer.ts:resolvePackageVersion (L34)`, `src/core/BaseMcpServer.ts:constructor (L293)`, `src/core/BaseMcpServer.ts:createMcpServer (L418)` |
+| **PKG-006** | `src/core/BaseMcpServer.ts:resolvePackageVersion (L42)`, `src/core/BaseMcpServer.ts:createMcpServer (L437)` |
 | **PKG-035** | `src/index.ts (file)` |
 | **PKG-129** | `src/index.ts (file)` |
 | **PRJ-001** | `src/cli.ts:ExecFailureResponse (L215)` |
 | **PRJ-003** | `src/cli.ts:isEntryMainModule (L928)`, `src/utils/upgradeManager.ts:parseManagementCommand (L511)`, `src/utils/upgradeManager.ts:runManagementCommand (L1058)` |
-| **PRJ-006** | `src/config.ts:filterTools (L211)`, `src/utils/configResolver.ts:resolveEnabledToolNames (L253)` |
+| **PRJ-006** | `src/config.ts:filterTools (L216)`, `src/utils/configResolver.ts:resolveEnabledToolNames (L253)` |
 | **PRJ-009** | `src/utils/toolProfiles.ts:getToolProfile (L115)`, `src/utils/toolProfiles.ts:describeToolsProfile (L141)` |
 | **PRJ-010** | `src/cli.ts:runSnippetCommand (L664)`, `src/utils/clientSnippets.ts (file)`, `src/utils/clientSnippets.ts:renderClientSnippet (L99)` |
 | **PRJ-023** | `src/utils/configCli.ts (file)`, `src/utils/configCli.ts:ConfigAction (L42)`, `src/utils/configCli.ts:ConfigCommandInvocation (L57)`, `src/utils/configCli.ts:parseConfigCommand (L152)`, `src/utils/configCli.ts:runConfigCommandInvocation (L437)`, `src/utils/configCli.ts:runConfigCommandIfMatched (L467)` |
 | **PRJ-030** | `src/utils/serviceManager.ts (file)`, `src/utils/serviceManager.ts:runServiceCommand (L321)`, `src/utils/serviceRuntime.ts (file)`, `src/utils/serviceRuntime.ts:startServiceRuntime (L133)` |
 | **PRJ-031** | `src/utils/serviceUpdater.ts (file)`, `src/utils/serviceUpdater.ts:ServiceUpdater (L194)` |
-| **REQ-001** | `src/core/BaseMcpServer.ts:resolvePackageVersion (L34)`, `src/core/BaseMcpServer.ts:constructor (L293)`, `src/core/BaseMcpServer.ts:createMcpServer (L418)` |
-| **REQ-002** | `src/core/BaseMcpServer.ts:onDone (L596)` |
-| **REQ-003** | `src/core/BaseMcpServer.ts:readSessionIdHeader (L167)`, `src/core/BaseMcpServer.ts:onDone (L596)` |
-| **REQ-004** | `src/core/BaseMcpServer.ts:readSessionIdHeader (L167)`, `src/core/BaseMcpServer.ts:onDone (L596)` |
-| **REQ-005** | `src/core/BaseMcpServer.ts:onDone (L596)` |
-| **REQ-006** | `src/core/BaseMcpServer.ts:onDone (L596)` |
-| **REQ-007** | `src/core/BaseMcpServer.ts:onDone (L596)` |
-| **REQ-008** | `src/cli.ts:startServer (L74)`, `src/cli.ts:buildServerCommandOptions (L1158)`, `src/core/BaseMcpServer.ts:onDone (L596)`, `src/utils/configResolver.ts:resolveRuntimeConfig (L88)` |
+| **REQ-001** | `src/core/BaseMcpServer.ts:resolvePackageVersion (L42)`, `src/core/BaseMcpServer.ts:createMcpServer (L437)` |
+| **REQ-002** | `src/core/BaseMcpServer.ts:onDone (L618)` |
+| **REQ-003** | `src/core/BaseMcpServer.ts:readSessionIdHeader (L175)`, `src/core/BaseMcpServer.ts:onDone (L618)` |
+| **REQ-004** | `src/core/BaseMcpServer.ts:readSessionIdHeader (L175)`, `src/core/BaseMcpServer.ts:onDone (L618)` |
+| **REQ-005** | `src/core/BaseMcpServer.ts:onDone (L618)` |
+| **REQ-006** | `src/core/BaseMcpServer.ts:onDone (L618)` |
+| **REQ-007** | `src/core/BaseMcpServer.ts:onDone (L618)` |
+| **REQ-008** | `src/cli.ts:startServer (L74)`, `src/cli.ts:buildServerCommandOptions (L1158)`, `src/core/BaseMcpServer.ts:onDone (L618)`, `src/utils/configResolver.ts:resolveRuntimeConfig (L88)` |
 | **REQ-009** | `src/cli.ts:startServer (L74)`, `src/utils/configResolver.ts:validateHttpEndpoint (L218)` |
-| **REQ-010** | `src/config.ts:filterTools (L211)`, `src/utils/configResolver.ts:resolveEnabledToolNames (L253)` |
-| **REQ-011** | `src/config.ts:filterTools (L211)`, `src/utils/configResolver.ts:resolveEnabledToolNames (L253)` |
-| **REQ-012** | `src/config.ts:filterTools (L211)`, `src/utils/configResolver.ts:resolveEnabledToolNames (L253)` |
+| **REQ-010** | `src/config.ts:filterTools (L216)`, `src/utils/configResolver.ts:resolveEnabledToolNames (L253)` |
+| **REQ-011** | `src/config.ts:filterTools (L216)`, `src/utils/configResolver.ts:resolveEnabledToolNames (L253)` |
+| **REQ-012** | `src/config.ts:filterTools (L216)`, `src/utils/configResolver.ts:resolveEnabledToolNames (L253)` |
 | **REQ-015** | `src/cli.ts:handleUndispatchedEntry (L983)`, `src/index.ts (file)`, `src/utils/logger.ts (file)`, `src/utils/logger.ts:LogLevel (L28)`, `src/utils/logger.ts:LoggerStream (L34)`, `src/utils/logger.ts:LoggerConfig (L44)`, `src/utils/logger.ts:emit (L168)` |
-| **REQ-016** | `src/core/BaseMcpServer.ts:onDone (L596)`, `src/services/NewPlacesService.ts:acquirePlacesClient (L112)`, `src/services/NewPlacesService.ts:configurePlacesClientPool (L176)`, `src/services/NewPlacesService.ts:constructor (L359)`, `src/utils/apiKeyManager.ts:ApiKeyManager (L14)`, `src/utils/apiKeyManager.ts:getHeaderApiKey (L61)`, `src/utils/apiKeyManager.ts:getApiKey (L90)` |
-| **REQ-017** | `src/core/BaseMcpServer.ts:onDone (L596)`, `src/services/NewPlacesService.ts:acquirePlacesClient (L112)`, `src/services/NewPlacesService.ts:constructor (L359)`, `src/utils/apiKeyManager.ts:ApiKeyManager (L14)`, `src/utils/apiKeyManager.ts:getHeaderApiKey (L61)`, `src/utils/apiKeyManager.ts:getApiKey (L90)` |
-| **REQ-018** | `src/core/BaseMcpServer.ts:onDone (L596)`, `src/services/NewPlacesService.ts:acquirePlacesClient (L112)`, `src/services/NewPlacesService.ts:constructor (L359)`, `src/utils/apiKeyManager.ts:ApiKeyManager (L14)`, `src/utils/apiKeyManager.ts:getApiKey (L90)`, `src/utils/requestContext.ts:getCurrentApiKey (L26)` |
+| **REQ-016** | `src/core/BaseMcpServer.ts:onDone (L618)`, `src/services/NewPlacesService.ts:acquirePlacesClient (L112)`, `src/services/NewPlacesService.ts:configurePlacesClientPool (L176)`, `src/services/NewPlacesService.ts:constructor (L359)`, `src/utils/apiKeyManager.ts:ApiKeyManager (L14)`, `src/utils/apiKeyManager.ts:getHeaderApiKey (L61)`, `src/utils/apiKeyManager.ts:getApiKey (L90)` |
+| **REQ-017** | `src/core/BaseMcpServer.ts:onDone (L618)`, `src/services/NewPlacesService.ts:acquirePlacesClient (L112)`, `src/services/NewPlacesService.ts:constructor (L359)`, `src/utils/apiKeyManager.ts:ApiKeyManager (L14)`, `src/utils/apiKeyManager.ts:getHeaderApiKey (L61)`, `src/utils/apiKeyManager.ts:getApiKey (L90)` |
+| **REQ-018** | `src/core/BaseMcpServer.ts:onDone (L618)`, `src/services/NewPlacesService.ts:acquirePlacesClient (L112)`, `src/services/NewPlacesService.ts:constructor (L359)`, `src/utils/apiKeyManager.ts:ApiKeyManager (L14)`, `src/utils/apiKeyManager.ts:getApiKey (L90)`, `src/utils/requestContext.ts:getCurrentApiKey (L26)` |
 | **REQ-019** | `src/services/MapsPlatformService.ts:MapsPlatformService (L139)`, `src/services/MapsPlatformService.ts:constructor (L149)`, `src/services/NewPlacesService.ts:PlacesClientFactory (L78)`, `src/services/NewPlacesService.ts:acquirePlacesClient (L112)`, `src/services/NewPlacesService.ts:constructor (L359)`, `src/utils/apiKeyManager.ts:ApiKeyManager (L14)` |
 | **REQ-020** | `src/utils/apiKeyManager.ts:ApiKeyManager (L14)`, `src/utils/apiKeyManager.ts:isValidApiKeyFormat (L124)` |
 | **REQ-023** | `src/utils/concurrency.ts (file)`, `src/utils/concurrency.ts:mapWithConcurrency (L26)` |
@@ -4691,8 +4838,8 @@ forwarded `--force` forced-reinstall option, REQ-187); `--uninstall` ->
 | **REQ-092** | `src/cli.ts:runSnippetCommand (L664)`, `src/utils/clientSnippets.ts (file)`, `src/utils/clientSnippets.ts:SnippetOptions (L22)`, `src/utils/clientSnippets.ts:renderClientSnippet (L99)` |
 | **REQ-093** | `src/cli.ts:runSnippetCommand (L664)`, `src/utils/clientSnippets.ts (file)`, `src/utils/clientSnippets.ts:renderClientSnippet (L99)` |
 | **REQ-094** | `src/cli.ts:describeUndispatchedServerStart (L955)`, `src/cli.ts:handleUndispatchedEntry (L983)` |
-| **REQ-095** | `src/cli.ts:runServerCommand (L1230)`, `src/core/BaseMcpServer.ts:onDone (L596)` |
-| **REQ-096** | `src/cli.ts:startServer (L74)`, `src/cli.ts:createShutdownHandler (L153)`, `src/cli.ts:installShutdownHandlers (L179)`, `src/core/BaseMcpServer.ts:stopHttpServer (L1113)`, `src/services/NewPlacesService.ts:closeClientSafely (L94)`, `src/services/NewPlacesService.ts:closePlacesClientPool (L147)`, `src/services/NewPlacesService.ts:getPlacesClientPoolSize (L163)`, `src/services/NewPlacesService.ts:configurePlacesClientPool (L176)`, `src/services/NewPlacesService.ts:resetPlacesClientPool (L205)` |
+| **REQ-095** | `src/cli.ts:runServerCommand (L1230)`, `src/core/BaseMcpServer.ts:onDone (L618)` |
+| **REQ-096** | `src/cli.ts:startServer (L74)`, `src/cli.ts:createShutdownHandler (L153)`, `src/cli.ts:installShutdownHandlers (L179)`, `src/core/BaseMcpServer.ts:stopHttpServer (L1185)`, `src/services/NewPlacesService.ts:closeClientSafely (L94)`, `src/services/NewPlacesService.ts:closePlacesClientPool (L147)`, `src/services/NewPlacesService.ts:getPlacesClientPoolSize (L163)`, `src/services/NewPlacesService.ts:configurePlacesClientPool (L176)`, `src/services/NewPlacesService.ts:resetPlacesClientPool (L205)` |
 | **REQ-120** | `src/utils/upgradeManager.ts:checkVersionIdle (L354)`, `src/utils/upgradeManager.ts:parseManagementCommand (L511)`, `src/utils/upgradeManager.ts:renderVersionReportLine (L891)`, `src/utils/upgradeManager.ts:runVersionCommand (L945)`, `src/utils/upgradeManager.ts:runManagementCommand (L1058)` |
 | **REQ-121** | `src/utils/upgradeManager.ts:resolveIdleCachePath (L253)`, `src/utils/upgradeManager.ts:checkVersionIdle (L354)` |
 | **REQ-122** | `src/utils/upgradeManager.ts:resolveIdleCachePath (L253)`, `src/utils/upgradeManager.ts:loadIdleCache (L266)`, `src/utils/upgradeManager.ts:persistIdleCache (L307)`, `src/utils/upgradeManager.ts:checkVersionIdle (L354)` |
@@ -4770,12 +4917,12 @@ forwarded `--force` forced-reinstall option, REQ-187); `--uninstall` ->
 | **REQ-242** | `src/utils/configRenderer.ts:renderConfigTable (L178)` |
 | **REQ-243** | `src/utils/configRenderer.ts:renderConfigTable (L178)` |
 | **REQ-245** | `src/index.ts (file)`, `src/utils/logger.ts (file)`, `src/utils/logger.ts:LogLevel (L28)`, `src/utils/logger.ts:LoggerStream (L34)`, `src/utils/logger.ts:LoggerConfig (L44)`, `src/utils/logger.ts:maskSecret (L89)`, `src/utils/logger.ts:isLogLevel (L106)`, `src/utils/logger.ts:isJournalActive (L125)`, `src/utils/logger.ts:sanitizeLogText (L144)`, `src/utils/logger.ts:emit (L168)` |
-| **REQ-246** | `src/core/BaseMcpServer.ts:onDone (L596)`, `src/core/BaseMcpServer.ts:stopHttpServer (L1113)` |
-| **REQ-247** | `src/core/BaseMcpServer.ts:waitForRequestDrain (L473)`, `src/core/BaseMcpServer.ts:onDone (L596)`, `src/core/BaseMcpServer.ts:stopHttpServer (L1113)`, `src/services/NewPlacesService.ts:closeClientSafely (L94)`, `src/services/NewPlacesService.ts:closePlacesClientPool (L147)` |
+| **REQ-246** | `src/core/BaseMcpServer.ts:onDone (L618)`, `src/core/BaseMcpServer.ts:stopHttpServer (L1185)` |
+| **REQ-247** | `src/core/BaseMcpServer.ts:waitForRequestDrain (L495)`, `src/core/BaseMcpServer.ts:onDone (L618)`, `src/core/BaseMcpServer.ts:stopHttpServer (L1185)`, `src/services/NewPlacesService.ts:closeClientSafely (L94)`, `src/services/NewPlacesService.ts:closePlacesClientPool (L147)` |
 | **REQ-248** | `src/cli.ts:buildServerCommandOptions (L1158)`, `src/cli.ts:runServerCommand (L1230)`, `src/utils/serviceRuntime.ts (file)`, `src/utils/serviceRuntime.ts:startServiceRuntime (L133)` |
 | **REQ-249** | `src/utils/serviceRuntime.ts (file)`, `src/utils/serviceRuntime.ts:startServiceRuntime (L133)`, `src/utils/serviceUpdater.ts:stop (L243)` |
 | **REQ-250** | `src/utils/cliSettings.ts:readCliSettingsDocument (L185)`, `src/utils/configSchema.ts:validateConfigDocument (L444)`, `src/utils/serviceRuntime.ts (file)`, `src/utils/serviceRuntime.ts:startServiceRuntime (L133)` |
-| **REQ-251** | `src/core/BaseMcpServer.ts:updateTools (L309)`, `src/utils/serviceRuntime.ts (file)`, `src/utils/serviceRuntime.ts:startServiceRuntime (L133)`, `src/utils/serviceUpdater.ts:reconfigure (L256)` |
+| **REQ-251** | `src/core/BaseMcpServer.ts:updateTools (L326)`, `src/utils/serviceRuntime.ts (file)`, `src/utils/serviceRuntime.ts:startServiceRuntime (L133)`, `src/utils/serviceUpdater.ts:reconfigure (L256)` |
 | **REQ-252** | `src/utils/serviceRuntime.ts (file)`, `src/utils/serviceRuntime.ts:startServiceRuntime (L133)` |
 | **REQ-253** | `src/utils/serviceManager.ts (file)`, `src/utils/serviceManager.ts:ServiceUnitOptions (L53)`, `src/utils/serviceManager.ts:ServiceCommandOptions (L72)`, `src/utils/serviceManager.ts:resolveServiceUnitPath (L98)`, `src/utils/serviceManager.ts:resolveDefaultCliEntryPath (L111)`, `src/utils/serviceManager.ts:buildServicePathEnv (L150)`, `src/utils/serviceManager.ts:resolveKillBinary (L172)`, `src/utils/serviceManager.ts:renderServiceUnit (L195)`, `src/utils/serviceManager.ts:writeServiceUnitAtomic (L241)`, `src/utils/serviceManager.ts:runSystemctl (L272)`, `src/utils/serviceManager.ts:runServiceCommand (L321)` |
 | **REQ-254** | `src/utils/serviceManager.ts (file)`, `src/utils/serviceManager.ts:ServiceAction (L34)`, `src/utils/serviceManager.ts:ServiceCommandOptions (L72)`, `src/utils/serviceManager.ts:runSystemctl (L272)`, `src/utils/serviceManager.ts:runServiceCommand (L321)` |
@@ -4784,16 +4931,16 @@ forwarded `--force` forced-reinstall option, REQ-187); `--uninstall` ->
 | **REQ-257** | `src/utils/serviceUpdater.ts (file)`, `src/utils/serviceUpdater.ts:runAsyncPackageCommand (L110)`, `src/utils/serviceUpdater.ts:ServiceUpdater (L194)`, `src/utils/serviceUpdater.ts:checkOnce (L296)` |
 | **REQ-258** | `src/utils/serviceUpdater.ts (file)`, `src/utils/serviceUpdater.ts:ServiceUpdater (L194)`, `src/utils/serviceUpdater.ts:checkOnce (L296)` |
 | **REQ-259** | `src/utils/serviceUpdater.ts (file)`, `src/utils/serviceUpdater.ts:ServiceUpdater (L194)`, `src/utils/serviceUpdater.ts:checkOnce (L296)` |
-| **REQ-260** | `src/core/BaseMcpServer.ts:getHttpServer (L340)`, `src/core/BaseMcpServer.ts:getExpressApp (L351)`, `src/core/BaseMcpServer.ts:onDone (L596)` |
-| **REQ-261** | `src/core/BaseMcpServer.ts:classifyBodyParserError (L197)`, `src/core/BaseMcpServer.ts:onDone (L596)` |
-| **REQ-262** | `src/core/BaseMcpServer.ts:onDone (L596)` |
-| **REQ-263** | `src/core/BaseMcpServer.ts:BaseMcpServerHttpOptions (L225)`, `src/core/BaseMcpServer.ts:getActiveSessionCount (L360)`, `src/core/BaseMcpServer.ts:clearSessionReaper (L369)`, `src/core/BaseMcpServer.ts:isSessionExpired (L383)`, `src/core/BaseMcpServer.ts:evictExpiredSessions (L394)`, `src/core/BaseMcpServer.ts:onDone (L596)` |
-| **REQ-264** | `src/core/BaseMcpServer.ts:BaseMcpServerHttpOptions (L225)`, `src/core/BaseMcpServer.ts:getActiveSessionCount (L360)`, `src/core/BaseMcpServer.ts:evictExpiredSessions (L394)`, `src/core/BaseMcpServer.ts:onDone (L596)` |
-| **REQ-265** | `src/core/BaseMcpServer.ts:BaseMcpServerHttpOptions (L225)`, `src/core/BaseMcpServer.ts:onDone (L596)`, `src/utils/httpResilience.ts (file)`, `src/utils/httpResilience.ts:RetryOptions (L63)`, `src/utils/httpResilience.ts:FetchWithRetryOptions (L79)`, `src/utils/httpResilience.ts:parseRetryAfterMs (L123)`, `src/utils/httpResilience.ts:computeBackoffDelayMs (L164)`, `src/utils/httpResilience.ts:isRetryableError (L289)`, `src/utils/httpResilience.ts:fetchWithRetry (L366)`, `src/utils/httpResilience.ts:retryAsync (L430)` |
-| **REQ-266** | `src/core/BaseMcpServer.ts:readTrimmedHeader (L135)`, `src/core/BaseMcpServer.ts:sanitizeLogField (L151)`, `src/core/BaseMcpServer.ts:BaseMcpServerHttpOptions (L225)`, `src/core/BaseMcpServer.ts:onDone (L596)` |
-| **REQ-267** | `src/cli.ts:startServer (L74)`, `src/cli.ts:buildServerCommandOptions (L1158)`, `src/cli.ts:runServerCommand (L1230)`, `src/core/BaseMcpServer.ts:BaseMcpServerHttpOptions (L225)`, `src/core/BaseMcpServer.ts:onDone (L596)`, `src/utils/cloudflareAccess.ts (file)`, `src/utils/cloudflareAccess.ts:normalizeCloudflareTeamDomain (L118)`, `src/utils/cloudflareAccess.ts:validateCloudflareAccessConfig (L161)`, `src/utils/cloudflareAccess.ts:extractCloudflareAccessJwt (L283)`, `src/utils/cloudflareAccess.ts:verifySignatureWithKey (L328)`, `src/utils/cloudflareAccess.ts:CloudflareAccessVerifier (L367)`, `src/utils/cloudflareAccess.ts:constructor (L386)`, `src/utils/cloudflareAccess.ts:getIssuer (L407)`, `src/utils/cloudflareAccess.ts:getCertsUrl (L416)`, `src/utils/cloudflareAccess.ts:getJwks (L438)`, `src/utils/cloudflareAccess.ts:fetchJwksFromOrigin (L468)`, `src/utils/cloudflareAccess.ts:verify (L526)` |
-| **REQ-268** | `src/cli.ts:startServer (L74)`, `src/cli.ts:buildServerCommandOptions (L1158)`, `src/cli.ts:runServerCommand (L1230)`, `src/core/BaseMcpServer.ts:readTrimmedHeader (L135)`, `src/core/BaseMcpServer.ts:normalizeRequestOrigin (L177)`, `src/core/BaseMcpServer.ts:BaseMcpServerHttpOptions (L225)`, `src/core/BaseMcpServer.ts:onDone (L596)`, `src/utils/cloudflareAccess.ts (file)`, `src/utils/cloudflareAccess.ts:parseAllowedOrigins (L195)`, `src/utils/cloudflareAccess.ts:parseAllowedHosts (L241)` |
-| **REQ-269** | `src/cli.ts:startServer (L74)`, `src/cli.ts:buildServerCommandOptions (L1158)`, `src/cli.ts:runServerCommand (L1230)`, `src/core/BaseMcpServer.ts:BaseMcpServerHttpOptions (L225)`, `src/core/BaseMcpServer.ts:onDone (L596)` |
+| **REQ-260** | `src/core/BaseMcpServer.ts:getHttpServer (L357)`, `src/core/BaseMcpServer.ts:getExpressApp (L368)`, `src/core/BaseMcpServer.ts:onDone (L618)` |
+| **REQ-261** | `src/core/BaseMcpServer.ts:classifyBodyParserError (L205)`, `src/core/BaseMcpServer.ts:onDone (L618)` |
+| **REQ-262** | `src/core/BaseMcpServer.ts:onDone (L618)` |
+| **REQ-263** | `src/core/BaseMcpServer.ts:BaseMcpServerHttpOptions (L233)`, `src/core/BaseMcpServer.ts:getActiveSessionCount (L377)`, `src/core/BaseMcpServer.ts:clearSessionReaper (L386)`, `src/core/BaseMcpServer.ts:isSessionExpired (L400)`, `src/core/BaseMcpServer.ts:evictExpiredSessions (L411)`, `src/core/BaseMcpServer.ts:onDone (L618)` |
+| **REQ-264** | `src/core/BaseMcpServer.ts:BaseMcpServerHttpOptions (L233)`, `src/core/BaseMcpServer.ts:getActiveSessionCount (L377)`, `src/core/BaseMcpServer.ts:evictExpiredSessions (L411)`, `src/core/BaseMcpServer.ts:onDone (L618)` |
+| **REQ-265** | `src/core/BaseMcpServer.ts:BaseMcpServerHttpOptions (L233)`, `src/core/BaseMcpServer.ts:onDone (L618)`, `src/utils/httpResilience.ts (file)`, `src/utils/httpResilience.ts:RetryOptions (L63)`, `src/utils/httpResilience.ts:FetchWithRetryOptions (L79)`, `src/utils/httpResilience.ts:parseRetryAfterMs (L123)`, `src/utils/httpResilience.ts:computeBackoffDelayMs (L164)`, `src/utils/httpResilience.ts:isRetryableError (L289)`, `src/utils/httpResilience.ts:fetchWithRetry (L366)`, `src/utils/httpResilience.ts:retryAsync (L430)` |
+| **REQ-266** | `src/core/BaseMcpServer.ts:readTrimmedHeader (L143)`, `src/core/BaseMcpServer.ts:sanitizeLogField (L159)`, `src/core/BaseMcpServer.ts:BaseMcpServerHttpOptions (L233)`, `src/core/BaseMcpServer.ts:onDone (L618)` |
+| **REQ-267** | `src/cli.ts:startServer (L74)`, `src/cli.ts:buildServerCommandOptions (L1158)`, `src/cli.ts:runServerCommand (L1230)`, `src/core/BaseMcpServer.ts:BaseMcpServerHttpOptions (L233)`, `src/core/BaseMcpServer.ts:onDone (L618)`, `src/utils/cloudflareAccess.ts (file)`, `src/utils/cloudflareAccess.ts:normalizeCloudflareTeamDomain (L118)`, `src/utils/cloudflareAccess.ts:validateCloudflareAccessConfig (L161)`, `src/utils/cloudflareAccess.ts:extractCloudflareAccessJwt (L283)`, `src/utils/cloudflareAccess.ts:verifySignatureWithKey (L328)`, `src/utils/cloudflareAccess.ts:CloudflareAccessVerifier (L367)`, `src/utils/cloudflareAccess.ts:constructor (L386)`, `src/utils/cloudflareAccess.ts:getIssuer (L407)`, `src/utils/cloudflareAccess.ts:getCertsUrl (L416)`, `src/utils/cloudflareAccess.ts:getJwks (L438)`, `src/utils/cloudflareAccess.ts:fetchJwksFromOrigin (L468)`, `src/utils/cloudflareAccess.ts:verify (L526)` |
+| **REQ-268** | `src/cli.ts:startServer (L74)`, `src/cli.ts:buildServerCommandOptions (L1158)`, `src/cli.ts:runServerCommand (L1230)`, `src/core/BaseMcpServer.ts:readTrimmedHeader (L143)`, `src/core/BaseMcpServer.ts:normalizeRequestOrigin (L185)`, `src/core/BaseMcpServer.ts:BaseMcpServerHttpOptions (L233)`, `src/core/BaseMcpServer.ts:onDone (L618)`, `src/utils/cloudflareAccess.ts (file)`, `src/utils/cloudflareAccess.ts:parseAllowedOrigins (L195)`, `src/utils/cloudflareAccess.ts:parseAllowedHosts (L241)` |
+| **REQ-269** | `src/cli.ts:startServer (L74)`, `src/cli.ts:buildServerCommandOptions (L1158)`, `src/cli.ts:runServerCommand (L1230)`, `src/core/BaseMcpServer.ts:BaseMcpServerHttpOptions (L233)`, `src/core/BaseMcpServer.ts:onDone (L618)` |
 | **REQ-270** | `src/cli.ts:runSnippetCommand (L664)`, `src/utils/clientSnippets.ts (file)`, `src/utils/clientSnippets.ts:SnippetOptions (L22)`, `src/utils/clientSnippets.ts:validateSnippetHttpUrl (L59)`, `src/utils/clientSnippets.ts:renderClientSnippet (L99)` |
 | **REQ-271** | `src/services/NewPlacesService.ts:LocationRectangle (L11)`, `src/services/NewPlacesService.ts:LocationCircle (L20)`, `src/services/NewPlacesService.ts:AutocompleteLocationFilter (L30)`, `src/services/NewPlacesService.ts:AutocompleteParams (L39)`, `src/services/NewPlacesService.ts:serializeAutocompleteArea (L602)`, `src/services/PlacesSearcher.ts:autocomplete (L586)`, `src/tools/maps/autocomplete.ts:AutocompleteParams (L70)`, `src/tools/maps/autocomplete.ts:ACTION (L80)` |
 | **REQ-272** | `src/services/NewPlacesService.ts:AutocompleteLocationFilter (L30)`, `src/services/NewPlacesService.ts:AutocompleteParams (L39)`, `src/services/NewPlacesService.ts:AutocompleteSuggestion (L55)`, `src/services/NewPlacesService.ts:serializeAutocompleteArea (L602)`, `src/services/PlacesSearcher.ts:autocomplete (L586)`, `src/tools/maps/autocomplete.ts:ACTION (L80)` |
@@ -4804,3 +4951,11 @@ forwarded `--force` forced-reinstall option, REQ-187); `--uninstall` ->
 | **REQ-277** | `src/services/NewPlacesService.ts:transformSearchResult (L816)`, `src/services/PlacesSearcher.ts:geocode (L454)` |
 | **REQ-278** | `src/services/RoutesService.ts:TransitPreferences (L44)`, `src/services/RoutesService.ts:buildRouteModifiers (L136)` |
 | **REQ-279** | `src/cli.ts:ExecFailureResponse (L215)` |
+| **REQ-280** | `src/core/BaseMcpServer.ts:createMcpServer (L437)`, `src/utils/mcpManifest.ts:resolveApplicationMetadata (L174)`, `src/utils/mcpManifest.ts:buildServerInfo (L202)` |
+| **REQ-281** | `src/core/BaseMcpServer.ts:createMcpServer (L437)`, `src/utils/mcpManifest.ts:resolveApplicationMetadata (L174)`, `src/utils/mcpManifest.ts:buildServerInfo (L202)` |
+| **REQ-282** | `src/core/BaseMcpServer.ts:onDone (L618)`, `src/utils/mcpManifest.ts:buildServerCard (L348)` |
+| **REQ-283** | `src/core/BaseMcpServer.ts:onDone (L618)`, `src/utils/mcpManifest.ts:buildServerCard (L348)` |
+| **REQ-284** | `src/core/BaseMcpServer.ts:onDone (L618)`, `src/utils/mcpManifest.ts:sanitizeHostHeader (L232)`, `src/utils/mcpManifest.ts:sanitizeProtocol (L317)`, `src/utils/mcpManifest.ts:resolveDiscoveryUrl (L334)`, `src/utils/mcpManifest.ts:buildServerCard (L348)` |
+| **REQ-285** | `src/core/BaseMcpServer.ts:onDone (L618)`, `src/utils/mcpManifest.ts:buildWebAppManifest (L420)` |
+| **REQ-286** | `src/assets/iconAssets.ts:getIconAsset (L159)`, `src/core/BaseMcpServer.ts:onDone (L618)` |
+| **REQ-287** | `src/assets/iconAssets.ts:getIconAsset (L159)`, `src/core/BaseMcpServer.ts:onDone (L618)` |
