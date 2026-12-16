@@ -22,6 +22,9 @@ import { StaticMap, StaticMapParams } from "./tools/maps/staticMap.js";
 import { BatchGeocode, BatchGeocodeParams } from "./tools/maps/batchGeocode.js";
 import { SearchAlongRoute, SearchAlongRouteParams } from "./tools/maps/searchAlongRoute.js";
 import { LocalRankTracker, LocalRankTrackerParams } from "./tools/maps/localRankTracker.js";
+import { Autocomplete, AutocompleteParams } from "./tools/maps/autocomplete.js";
+import { ValidateAddress, ValidateAddressParams } from "./tools/maps/validateAddress.js";
+import { AreaInsights, AreaInsightsParams } from "./tools/maps/areaInsights.js";
 
 // All Google Maps tools are read-only API queries
 const MAPS_TOOL_ANNOTATIONS = {
@@ -165,6 +168,27 @@ const serverConfigs: ServerInstanceConfig[] = [
         schema: LocalRankTracker.SCHEMA,
         annotations: MAPS_TOOL_ANNOTATIONS,
         action: (params: LocalRankTrackerParams) => LocalRankTracker.ACTION(params),
+      },
+      {
+        name: Autocomplete.NAME,
+        description: Autocomplete.DESCRIPTION,
+        schema: Autocomplete.SCHEMA,
+        annotations: MAPS_TOOL_ANNOTATIONS,
+        action: (params: AutocompleteParams) => Autocomplete.ACTION(params),
+      },
+      {
+        name: ValidateAddress.NAME,
+        description: ValidateAddress.DESCRIPTION,
+        schema: ValidateAddress.SCHEMA,
+        annotations: MAPS_TOOL_ANNOTATIONS,
+        action: (params: ValidateAddressParams) => ValidateAddress.ACTION(params),
+      },
+      {
+        name: AreaInsights.NAME,
+        description: AreaInsights.DESCRIPTION,
+        schema: AreaInsights.SCHEMA,
+        annotations: MAPS_TOOL_ANNOTATIONS,
+        action: (params: AreaInsightsParams) => AreaInsights.ACTION(params),
       },
     ],
   },

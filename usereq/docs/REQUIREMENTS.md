@@ -16,7 +16,7 @@ This document MUST follow these authoring rules (LLM-first, normative SRS):
   - Do NOT add YAML front matter or in-document revision history; use git history / CHANGELOG.md for change tracking.
 
 ### 1.2 Project Scope
-`mcp-google-api` (v0.0.0, GPL-3.0-only) is a Model Context Protocol (MCP) server exposing Google APIs to AI agents over stdio or Streamable HTTP (standalone or as a systemd user service); the currently implemented family is Google Maps with 18 tools (geocoding, Places API (New), Routes, Weather, Air Quality, Time Zone, Elevation, Static Maps), plus a standalone CLI (`doctor`, `exec`, `batch-geocode`, `snippet`, `auto-update <enable|disable|1|0>`, `tools <list|*>`, `host <host>`, `port <port>`, `api-key`, `service <install|uninstall|status|start|stop|restart|reload|unit>`, `start`/`run` with `--stdio` or `--service`) and a schema-driven configuration interface (`--print [Path]`, `--info [Path]`, `--print-raw`, `--get Path`, `--set Path Value`, `--unset Path`). Boundaries: read-only Google API queries only; no persistence beyond user-authorized settings/cache/systemd unit files, no caching layer, no user management, no write operations.
+`mcp-google-api` (v0.0.0, GPL-3.0-only) is a Model Context Protocol (MCP) server exposing Google APIs to AI agents over stdio or Streamable HTTP (standalone or as a systemd user service); the currently implemented family is Google Maps with 21 tools (geocoding, Places API (New), Address Validation, Area Insights, Routes, Weather, Air Quality, Time Zone, Elevation, Static Maps), plus a standalone CLI (`doctor`, `exec`, `batch-geocode`, `snippet`, `auto-update <enable|disable|1|0>`, `tools <list|*>`, `host <host>`, `port <port>`, `api-key`, `service <install|uninstall|status|start|stop|restart|reload|unit>`, `start`/`run` with `--stdio` or `--service`) and a schema-driven configuration interface (`--print [Path]`, `--info [Path]`, `--print-raw`, `--get Path`, `--set Path Value`, `--unset Path`). Boundaries: read-only Google API queries only; no persistence beyond user-authorized settings/cache/systemd unit files, no caching layer, no user management, no write operations.
 
 Project file/folder structure (evidence: repository tree):
 
@@ -35,12 +35,13 @@ mcp-google-api/
 │   ├── core/
 │   │   └── BaseMcpServer.ts     # MCP server: stdio + Streamable HTTP, per-session state
 │   ├── services/
+│   │   ├── MapsPlatformService.ts # Address Validation and Area Insights REST client
 │   │   ├── NewPlacesService.ts  # Places API (New) client + response transforms
-│   │   ├── PlacesSearcher.ts    # Facade: 18 operations incl. composite tools
+│   │   ├── PlacesSearcher.ts    # Facade: 21 operations incl. composite tools
 │   │   ├── RoutesService.ts     # Routes API REST client (fetch)
 │   │   └── toolclass.ts         # Legacy GoogleMapsTools client (other Maps APIs)
 │   ├── tools/
-│   │   └── maps/                # 18 MCP tool modules (NAME/DESCRIPTION/SCHEMA/ACTION)
+│   │   └── maps/                # 21 MCP tool modules (NAME/DESCRIPTION/SCHEMA/ACTION)
 │   └── utils/
 │       ├── apiKeyManager.ts     # ApiKeyManager singleton (key resolution priority)
 │       ├── autoUpdate.ts        # npm registry update check (stderr-only)
@@ -70,7 +71,7 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 ## 2. Project Requirements
 
 ### 2.1 Project Functions
-- **PRJ-001**: MUST expose 18 Google Maps MCP tools: maps_geocode, maps_reverse_geocode, maps_search_nearby, maps_search_places, maps_place_details, maps_directions, maps_distance_matrix, maps_elevation, maps_timezone, maps_weather, maps_explore_area, maps_plan_route, maps_compare_places, maps_air_quality, maps_static_map, maps_batch_geocode, maps_search_along_route, maps_local_rank_tracker.
+- **PRJ-001**: MUST expose 21 Google Maps MCP tools: maps_geocode, maps_reverse_geocode, maps_search_nearby, maps_search_places, maps_place_details, maps_directions, maps_distance_matrix, maps_elevation, maps_timezone, maps_weather, maps_explore_area, maps_plan_route, maps_compare_places, maps_air_quality, maps_static_map, maps_batch_geocode, maps_search_along_route, maps_local_rank_tracker, maps_autocomplete, maps_validate_address, maps_area_insights.
 - **PRJ-002**: MUST serve tool calls over both stdio transport and Streamable HTTP transport at endpoint path `/mcp`.
 - **PRJ-003**: MUST provide a standalone CLI with commands: `doctor`, `exec`, `batch-geocode`, `snippet`, `auto-update`, `tools`, `host`, `port`, `api-key`, `service`, `start`/`run`, and `--upgrade`/`--uninstall`/`--ver`/`--version`.
 - **PRJ-004**: MUST provide composite tools (explore-area, plan-route, compare-places, search-along-route, local-rank-tracker) that chain geocoding, search, details, and routing calls internally.
@@ -78,7 +79,7 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 - **PRJ-006**: MUST allow restricting exposed tools via the persisted `enabledTools` settings field configured through the `tools` CLI command and resolved through the central typed configuration.
 - **PRJ-007**: MUST provide CLI batch geocoding of address files or stdin with bounded concurrency and JSON summary output.
 - **PRJ-008**: MUST report machine-readable JSON on stdout and diagnostics on stderr in all CLI modes except human-readable `api-key`, `auto-update`, `tools`, `host`, `port`, and `service` operation reports.
-- **PRJ-009**: MUST provide machine-readable tool/API dependency profiles covering all 18 tools, including the tool dependencies of composite tools.
+- **PRJ-009**: MUST provide machine-readable tool/API dependency profiles covering all 21 tools, including the tool dependencies of composite tools.
 - **PRJ-010**: MUST provide a `snippet` CLI command that prints generic stdio and Streamable HTTP MCP-client JSON snippets without modifying any client configuration file.
 - **PRJ-016**: MUST identify the distribution package, bin, CLI script name, and user-facing messages as `mcp-google-api` with no references to the superseded `mcp-google-map` name.
 - **PRJ-017**: MUST scope the server to Google APIs at large, with Google Maps as the currently implemented API family (PRJ-001).
@@ -268,6 +269,8 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 - **DES-034**: MUST implement periodic service auto-update checks, global-install verification, and asynchronous non-blocking npm upgrades in a dedicated injectable module (`src/utils/serviceUpdater.ts`).
 - **DES-035**: MUST implement origin-side Cloudflare Access JWT (`Cf-Access-Jwt-Assertion`) verification in `src/utils/cloudflareAccess.ts` using Node.js `node:crypto` and cached JWKS fetch with zero external runtime dependencies.
 - **DES-036**: MUST support selectable stateful and stateless Streamable HTTP session modes in `BaseMcpServer`, creating and closing an isolated per-request `McpServer` and transport when stateless mode is enabled.
+- **DES-037**: MUST call Places REST `places:searchText` and `places:autocomplete` via `fetchWithRetry` with `X-Goog-Api-Key` and explicit `X-Goog-FieldMask` constants in `NewPlacesService`, mapping 403/429 errors per DES-011.
+- **DES-038**: MUST implement Address Validation and Area Insights REST clients in `src/services/MapsPlatformService.ts` using `fetchWithRetry`, `X-Goog-Api-Key`, DES-011 error mapping, and `PlacesSearcher` facade integration.
 
 ### 3.2 Functions
 
@@ -309,7 +312,7 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 - **REQ-026**: MUST apply `openNow` and `minRating` filters for `maps_search_nearby` client-side after the API response, not server-side (`PlacesSearcher.searchNearby`).
 - **REQ-027**: MUST forward `openNow`, `minRating`, `includedType`, `strictTypeFiltering`, and `priceLevels` as server-side Places Text Search filters for `maps_search_places`.
 - **REQ-028**: MUST apply location bias for `maps_search_places` as a circle with radius defaulting to 5000 m when unspecified.
-- **REQ-029**: MUST translate `pageSize` or `maxResultCount` (default 10) into the single request field `maxResultCount` clamped into 1-20 for `maps_search_places`, because the SDK proto lacks `pageSize`.
+- **REQ-029**: MUST execute `maps_search_places` via Places API (New) REST `places:searchText` forwarding clamped `pageSize` (1-20, default 10) and `pageToken` for up to 60 paginated results.
 - **REQ-030**: MUST attach `raw_place` per result and the full `raw_response` when `maps_search_places` runs with `includeRaw: true`.
 - **REQ-031**: MUST return place details with contact info, hours, price data, parking, accessibility, dining, serves, atmosphere, payment, review and generative summaries, reviews with attribution URIs, and photo metadata for `maps_place_details`.
 - **REQ-032**: MUST resolve at most `maxPhotos` photo URLs via Places photo media (maxWidthPx 800) for `maps_place_details`, silently skipping failed photos, and omit photos when `maxPhotos` is 0.
@@ -509,19 +512,30 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 - **REQ-222**: MUST validate `enabledTools` (`*` or registered tool names), `port` (integer 1..65535), `autoUpdateIntervalMinutes` (integer 1..1440), and `logLevel` (`debug|info|warn|error`).
 - **REQ-223**: MUST preserve the `tools`, `host`, `port`, `auto-update`, and `api-key` commands while sharing canonical schema defaults and validation.
 
+#### Places Autocomplete, Address Validation, Area Insights, and API Extensions
+- **REQ-271**: MUST expose `maps_autocomplete` calling `POST https://places.googleapis.com/v1/places:autocomplete` with `input`, optional `locationBias`/`locationRestriction`, `includedPrimaryTypes`, `includedRegionCodes`, `languageCode`, `regionCode`, `sessionToken`, and `includeQueryPredictions`.
+- **REQ-272**: MUST reject `maps_autocomplete` requests specifying both `locationBias` and `locationRestriction`, and MUST normalize place and query suggestions using explicit `autocompleteFieldMask`.
+- **REQ-273**: MUST expose `maps_validate_address` calling `POST https://addressvalidation.googleapis.com/v1:validateAddress` with `addressLines` and optional `regionCode`, `locality`, `postalCode`, `administrativeArea`, and `enableUspsCass`, returning verdict, standardized address, geocode, metadata, and optional `uspsData`.
+- **REQ-274**: MUST expose `maps_area_insights` calling `POST https://areainsights.googleapis.com/v1:computeInsights` with `insights` (`INSIGHT_COUNT`/`INSIGHT_PLACES`), `includedTypes`, optional `excludedTypes`, `operatingStatus`, `priceLevels`, `ratingFilter`, and exclusive `circle` or `polygon` location filter.
+- **REQ-275**: MUST reject `maps_area_insights` requests missing or combining `circle` and `polygon`, and MUST auto-close open polygon rings into `locationFilter.customArea.polygon.coordinates`.
+- **REQ-276**: MUST forward optional `languageCode`, `regionCode`, `rankPreference`, and rectangular `locationRestriction` on `maps_search_places`, rejecting requests that specify both `locationBias` and `locationRestriction`.
+- **REQ-277**: MUST forward optional `languageCode`, `regionCode`, and `rankPreference` (`POPULARITY`/`DISTANCE`) on `maps_search_nearby`, and optional `languageCode` and `regionCode` on `maps_place_details`, defaulting `languageCode` to `"en"`.
+- **REQ-278**: MUST support optional `computeAlternativeRoutes`, `avoid_ferries` (driving-only), `transitPreferences` (transit-only), and `includeTolls` on `maps_directions`, forwarding `extraComputations: ["TOLLS"]` and `routes.travelAdvisory.tollInfo` field mask when `includeTolls` is true.
+- **REQ-279**: MUST register `maps_autocomplete`, `maps_validate_address`, and `maps_area_insights` in `serverConfigs`, `EXEC_TOOLS`/`execTool`, and `TOOL_API_PROFILES` (`places-new`, `address-validation`, `places-aggregate`).
+
 ### 3.3 Known Limitations (True State)
 - **LIM-001**: `maps_search_nearby` MAY return fewer than 20 results when client-side `openNow`/`minRating` filters discard matches post-query.
 - **LIM-002**: `GoogleMapsTools.parseCoordinates` MUST validate numeric parsing only; geographic range rejection happens only in composite `resolveLocation` (`src/services/toolclass.ts`).
 - **LIM-004**: `maps_static_map` MAY pass `size` through without enforcing the documented 640x640 maximum; only the 16384-character URL limit MUST be enforced.
 - **LIM-005**: Transit routing MAY encounter regional coverage gaps; the server MUST surface Google's regional limitations (notably Japan and India) as errors or warnings rather than fallbacks.
 - **LIM-006**: Performance optimizations MAY remain limited to bounded concurrency batching (grid scan concurrency 5 in `scanKeywordGrid`; CLI semaphore clamp 1-50).
-- **LIM-007**: `maps_search_places` `pageToken` MAY have no server-side effect because `@googlemaps/places` SDK protos (verified up to v3.1.0) drop the field.
+- **LIM-007**: [DEPRECATED] Superseded by REQ-029 REST pagination via `places:searchText`.
 - **LIM-008**: Global git-ref installs MAY fail with `spawn sh ENOENT` during nested `prepare` reification; the develop channel MUST install the REQ-171 release tarball asset instead.
 
 ## 4. Test Requirements
 - **TST-001**: MUST verify REQ-073/REQ-074/REQ-075 by running `npm test` (`tests/cliExec.unit.test.ts`): injected runners assert stdout JSON on success, stderr JSON plus exit code 1 on failure responses, thrown errors, and canonical tool-name resolution; pass when all assertions hold.
 - **TST-002**: MUST verify REQ-070/REQ-071/REQ-072/REQ-089/REQ-090/REQ-091 by running `npm test` (`tests/cliExec.unit.test.ts`, `tests/doctorExt.unit.test.ts`): local mode makes zero API calls, engines floor enforced, settings-derived config diagnostics masked, tool profiles reported, probes selectable and independent; pass when reports match expectations.
-- **TST-003**: MUST verify REQ-024-REQ-030 and REQ-081 by running `npm test` (`tests/placesFilters.unit.test.ts`): mocked `PlacesClient` assertions confirm forwarded filters, field masks, priceRange preservation, `pageSize`→`maxResultCount` translation, `nextPageToken`, `pageToken` forwarding, raw payloads, and legacy array contract.
+- **TST-003**: MUST verify REQ-024-REQ-030 and REQ-081 via `npm test` (`tests/placesFilters.unit.test.ts`): mocked REST `fetch` and `PlacesClient` assertions cover filters, field masks, `priceRange`, `pageSize`/`pageToken`, `nextPageToken`, raw payloads, and array contract.
 - **TST-004**: MUST verify REQ-054/REQ-055/REQ-057 by running `npm test` (`tests/locationResolution.unit.test.ts`): mocked clients assert resolved waypoints, geocode→text-search fallback, thrown errors on unresolvable stops, and coordinate handling without API calls.
 - **TST-005**: MUST verify REQ-058 by running `npm test` (`tests/planRoute.unit.test.ts`): 2-4 stop scenarios assert optimization is applied or skipped per thresholds and ordering is preserved when disabled.
 - **TST-006**: MUST verify REQ-036-REQ-043 by running `npm test` (`tests/routesWaypoints.unit.test.ts`): mocked `fetch` asserts structured waypoint forwarding, two-intermediate optimization minimum, string compatibility, matrix rebuild, and waypoint-aware error labels.
@@ -531,7 +545,7 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 - **TST-010**: SHOULD verify end-to-end behavior against live Google APIs by running `npm run test:e2e` (`tests/smoke.test.ts`) with a real API key; pass requires all live tool calls to succeed. This test is excluded from `npm test`.
 - **TST-011**: MUST verify REQ-082/REQ-083/REQ-084/REQ-085 by running `npm test` (`tests/autoUpdate.unit.test.ts`): injected fetch and logger assert disabled short-circuit without fetch, newer-version stderr notice, and startup-failure tolerance.
 - **TST-012**: MUST verify REQ-089/DES-015/DES-016 by running `npm test` (`tests/configResolver.unit.test.ts`): typed resolution from persisted settings with per-field sources and masked secrets.
-- **TST-013**: MUST verify PRJ-009/REQ-090 by running `npm test` (`tests/toolProfiles.unit.test.ts`): all 18 tools mapped to Google APIs with composite tool dependencies included.
+- **TST-013**: MUST verify PRJ-009/REQ-090 by running `npm test` (`tests/toolProfiles.unit.test.ts`): all 21 tools mapped to Google APIs with composite tool dependencies included.
 - **TST-014**: MUST verify PRJ-010/REQ-092/REQ-093 by running `npm test` (`tests/snippet.unit.test.ts`): snippets parse as JSON, stdio entries carry command/args only with no key or env material, no file writes.
 - **TST-022**: MUST verify REQ-136/REQ-137/REQ-139/REQ-167/REQ-168/REQ-169 by running `npm test` (`tests/cliConfigCommands.unit.test.ts`): `api-key`, `tools`, `host`, and `port` persist validated settings with human-readable confirmations and reject invalid input without writes.
 - **TST-016**: MUST verify REQ-009/REQ-095/REQ-096/REQ-246/REQ-247 by running `npm test` (`tests/httpLifecycle.unit.test.ts`): invalid port fails startup, zero listening instances exit non-zero, and soft-shutdown rejects new requests with 503 while draining active requests.
@@ -561,3 +575,7 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 - **TST-045**: Unit tests (`tests/httpLifecycle.unit.test.ts`) MUST verify idle session TTL eviction, max-session 503 cap, SSE keep-alive/timeouts, redacted Cloudflare request logs, and stateless HTTP isolation (`REQ-263..REQ-266`, `REQ-269`).
 - **TST-046**: Unit tests (`tests/cloudflareAccess.unit.test.ts`) MUST verify `Cf-Access-Jwt-Assertion` RS256/ES256 verification, JWKS caching/rotation, 401 on `/mcp` with 200 on `/health`, `Origin`/`Host` 403, and strict CORS `OPTIONS` (`DES-035`, `REQ-267`, `REQ-268`).
 - **TST-047**: Unit tests (`tests/snippet.unit.test.ts`) MUST verify `snippet --transport http --url https://maps.example.com/mcp` rendering and invalid URL rejection (`REQ-270`).
+- **TST-048**: Unit tests (`tests/mapsPlatformApis.unit.test.ts`) MUST verify `maps_autocomplete` request fields, field mask, mutual-exclusion rejection, suggestion normalization, and 403/429 error mapping (`DES-037`, `REQ-271`, `REQ-272`).
+- **TST-049**: Unit tests (`tests/mapsPlatformApis.unit.test.ts`) MUST verify `maps_validate_address` and `maps_area_insights` payloads, polygon ring closure, location-filter mutual exclusion, response normalization, and 403/429 errors (`DES-038`, `REQ-273..REQ-275`).
+- **TST-050**: Unit tests (`tests/placesFilters.unit.test.ts`) MUST verify REST `searchText` `pageSize`/`pageToken`, `regionCode`, `rankPreference`, `locationRestriction` mutual exclusion, and `searchNearby`/`placeDetails` `languageCode`/`regionCode`/`rankPreference` forwarding (`REQ-029`, `REQ-276`, `REQ-277`).
+- **TST-051**: Unit tests (`tests/routesWaypoints.unit.test.ts`, `tests/toolProfiles.unit.test.ts`, `tests/cliExec.unit.test.ts`) MUST verify `computeAlternativeRoutes`, `avoid_ferries`, `transitPreferences`, `includeTolls` field mask/extraComputations, and 21-tool registry/exec/profile wiring (`REQ-278`, `REQ-279`).

@@ -6,6 +6,8 @@
 export type GoogleApiId =
   | "geocoding"
   | "places-new"
+  | "address-validation"
+  | "places-aggregate"
   | "routes"
   | "timezone"
   | "elevation"
@@ -17,10 +19,13 @@ export type GoogleApiId =
  * @brief Human-readable Google Cloud Console names for each `GoogleApiId`.
  * @details Matches the service display names in the Google Cloud Console so
  * diagnostics map one-to-one onto enablement screens. Complexity O(1); pure.
+ * @satisfies PRJ-009, REQ-279
  */
 export const GOOGLE_API_LABELS: Readonly<Record<GoogleApiId, string>> = {
   geocoding: "Geocoding API",
   "places-new": "Places API (New)",
+  "address-validation": "Address Validation API",
+  "places-aggregate": "Places Aggregate API",
   routes: "Routes API",
   timezone: "Time Zone API",
   elevation: "Maps Elevation API",
@@ -43,13 +48,13 @@ export interface ToolApiProfile {
 }
 
 /**
- * @brief Machine-readable tool -> Google API dependency registry (18 entries).
+ * @brief Machine-readable tool -> Google API dependency registry (21 entries).
  * @details Covers every tool of PRJ-001. Composite tools
  * (`maps_explore_area`, `maps_plan_route`, `maps_compare_places`,
  * `maps_search_along_route`, `maps_local_rank_tracker`, `maps_batch_geocode`)
  * list both the union of the Google APIs their chain can reach and the tool
  * names they compose. Complexity O(1); pure constant data.
- * @satisfies PRJ-009
+ * @satisfies PRJ-009, REQ-279
  */
 export const TOOL_API_PROFILES: Readonly<Record<string, ToolApiProfile>> = {
   maps_geocode: { tool: "maps_geocode", apis: ["geocoding"], dependsOnTools: [] },
@@ -94,6 +99,9 @@ export const TOOL_API_PROFILES: Readonly<Record<string, ToolApiProfile>> = {
     apis: ["places-new"],
     dependsOnTools: ["maps_place_details", "maps_search_places"],
   },
+  maps_autocomplete: { tool: "maps_autocomplete", apis: ["places-new"], dependsOnTools: [] },
+  maps_validate_address: { tool: "maps_validate_address", apis: ["address-validation"], dependsOnTools: [] },
+  maps_area_insights: { tool: "maps_area_insights", apis: ["places-aggregate"], dependsOnTools: [] },
 };
 
 /**

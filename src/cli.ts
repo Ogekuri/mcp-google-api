@@ -184,6 +184,10 @@ export function installShutdownHandlers(servers: readonly BaseMcpServer[]): void
 
 // --------------- Exec Mode ---------------
 
+/**
+ * @brief Canonical list of all 21 Google Maps MCP tools exposed via CLI `exec`.
+ * @satisfies PRJ-001, REQ-073, REQ-279
+ */
 export const EXEC_TOOLS = [
   "maps_geocode",
   "maps_reverse_geocode",
@@ -203,6 +207,9 @@ export const EXEC_TOOLS = [
   "maps_batch_geocode",
   "maps_search_along_route",
   "maps_local_rank_tracker",
+  "maps_autocomplete",
+  "maps_validate_address",
+  "maps_area_insights",
 ] as const;
 
 type ExecFailureResponse = {
@@ -272,6 +279,7 @@ export async function execTool(toolName: string, params: any, apiKey: string): P
       return searcher.searchText({
         query: params.query,
         locationBias: params.locationBias,
+        locationRestriction: params.locationRestriction,
         openNow: params.openNow,
         minRating: params.minRating,
         includedType: params.includedType,
@@ -280,11 +288,16 @@ export async function execTool(toolName: string, params: any, apiKey: string): P
         pageSize: params.pageSize,
         pageToken: params.pageToken,
         languageCode: params.languageCode,
+        regionCode: params.regionCode,
+        rankPreference: params.rankPreference,
         includeRaw: params.includeRaw,
       });
 
     case "maps_place_details":
-      return searcher.getPlaceDetails(params.placeId, params.maxPhotos || 0, params.includeRaw || false);
+      return searcher.getPlaceDetails(params.placeId, params.maxPhotos || 0, params.includeRaw || false, {
+        languageCode: params.languageCode,
+        regionCode: params.regionCode,
+      });
 
     case "maps_directions":
       return searcher.getDirections(
@@ -294,7 +307,13 @@ export async function execTool(toolName: string, params: any, apiKey: string): P
         params.departure_time,
         params.arrival_time,
         params.avoid_tolls,
-        params.avoid_highways
+        params.avoid_highways,
+        {
+          avoid_ferries: params.avoid_ferries,
+          computeAlternativeRoutes: params.computeAlternativeRoutes,
+          transitPreferences: params.transitPreferences,
+          includeTolls: params.includeTolls,
+        }
       );
 
     case "maps_distance_matrix":
@@ -365,6 +384,15 @@ export async function execTool(toolName: string, params: any, apiKey: string): P
 
     case "maps_local_rank_tracker":
       return searcher.localRankTracker(params);
+
+    case "maps_autocomplete":
+      return searcher.autocomplete(params);
+
+    case "maps_validate_address":
+      return searcher.validateAddress(params);
+
+    case "maps_area_insights":
+      return searcher.computeAreaInsights(params);
 
     default:
       throw new Error(`Unknown tool: ${toolName}. Available: ${EXEC_TOOLS.join(", ")}`);
@@ -1475,7 +1503,7 @@ if (isMainModule) {
       )
       .command(
         "tools <tools>",
-        "Set the enabled tools ('*' = all 18 tools)",
+        "Set the enabled tools ('*' = all 21 tools)",
         (yargs) =>
           yargs
             .positional("tools", {

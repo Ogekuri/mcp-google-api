@@ -1,5 +1,17 @@
 import { GoogleMapsTools } from "./toolclass.js";
-import { NewPlacesService } from "./NewPlacesService.js";
+import {
+  NewPlacesService,
+  type AutocompleteParams,
+  type AutocompleteSuggestion,
+  type LocationRectangle,
+} from "./NewPlacesService.js";
+import {
+  MapsPlatformService,
+  type AreaInsightsParams,
+  type AreaInsightsResult,
+  type ValidateAddressParams,
+  type ValidateAddressResult,
+} from "./MapsPlatformService.js";
 import {
   RoutesService,
   parseDuration,
@@ -7,6 +19,7 @@ import {
   formatDuration,
   COORDINATE_STRING_PATTERN,
   type RouteWaypoint,
+  type TransitPreferences,
 } from "./RoutesService.js";
 import { mapWithConcurrency } from "../utils/concurrency.js";
 
@@ -112,6 +125,27 @@ interface ElevationResponse {
   }>;
 }
 
+interface AutocompleteResponse {
+  success: boolean;
+  error?: string;
+  data?: {
+    suggestions: AutocompleteSuggestion[];
+    field_mask: string;
+  };
+}
+
+interface ValidateAddressResponse {
+  success: boolean;
+  error?: string;
+  data?: ValidateAddressResult;
+}
+
+interface AreaInsightsResponse {
+  success: boolean;
+  error?: string;
+  data?: AreaInsightsResult;
+}
+
 interface ResolvedLocation {
   originalName: string;
   address: string;
@@ -154,19 +188,33 @@ export class PlacesSearcher {
   private mapsTools: GoogleMapsTools;
   private newPlacesService: NewPlacesService;
   private routesService: RoutesService;
+  private mapsPlatformService: MapsPlatformService;
 
   constructor(apiKey?: string) {
     this.mapsTools = new GoogleMapsTools(apiKey);
     this.newPlacesService = new NewPlacesService(apiKey);
     this.routesService = new RoutesService(apiKey);
+    this.mapsPlatformService = new MapsPlatformService(apiKey);
   }
 
+  /**
+   * @brief Searches nearby places around an address or coordinate center with optional client-side filters.
+   * @details Resolves `center`, delegates to `NewPlacesService.searchNearby` forwarding optional
+   * `languageCode`, `regionCode`, and `rankPreference`, then applies `openNow` and `minRating`
+   * client-side per REQ-026. Complexity: O(places).
+   * @param params {object} Search center, optional type keyword, radius, client filters, and localization/ranking options.
+   * @return {Promise<SearchResponse>} Success envelope with resolved `location` and place list, or `{ success: false, error }`.
+   * @satisfies DES-007, REQ-024, REQ-025, REQ-026, REQ-277
+   */
   async searchNearby(params: {
     center: { value: string; isCoordinates: boolean };
     keyword?: string;
     radius?: number;
     openNow?: boolean;
     minRating?: number;
+    languageCode?: string;
+    regionCode?: string;
+    rankPreference?: "POPULARITY" | "DISTANCE";
   }): Promise<SearchResponse> {
     try {
       const location = await this.mapsTools.getLocation(params.center);
@@ -174,6 +222,9 @@ export class PlacesSearcher {
         location,
         keyword: params.keyword,
         radius: params.radius,
+        languageCode: params.languageCode,
+        regionCode: params.regionCode,
+        rankPreference: params.rankPreference,
       });
 
       let filteredPlaces = places;
@@ -207,9 +258,19 @@ export class PlacesSearcher {
     }
   }
 
+  /**
+   * @brief Searches places by free-text query with server-side filters, pagination, and area/localization controls.
+   * @details Delegates to `NewPlacesService.searchTextFull` forwarding `locationBias`, `locationRestriction`,
+   * `regionCode`, `rankPreference`, `pageSize`, `pageToken`, and `includeRaw`. Returns `{ success: false, error }`
+   * on error per DES-007. Complexity: O(places).
+   * @param params {object} Text query, area filter, server-side filters, pagination, and localization options.
+   * @return {Promise<SearchResponse>} Success envelope with normalized places, `nextPageToken`, `fieldMask`, and optional `raw_response`.
+   * @satisfies DES-007, REQ-027, REQ-028, REQ-029, REQ-030, REQ-081, REQ-276
+   */
   async searchText(params: {
     query: string;
     locationBias?: { latitude: number; longitude: number; radius?: number };
+    locationRestriction?: LocationRectangle;
     openNow?: boolean;
     minRating?: number;
     includedType?: string;
@@ -218,6 +279,8 @@ export class PlacesSearcher {
     pageSize?: number;
     pageToken?: string;
     languageCode?: string;
+    regionCode?: string;
+    rankPreference?: "RELEVANCE" | "DISTANCE";
     includeRaw?: boolean;
   }): Promise<SearchResponse> {
     try {
@@ -230,6 +293,7 @@ export class PlacesSearcher {
               radius: params.locationBias.radius,
             }
           : undefined,
+        locationRestriction: params.locationRestriction,
         openNow: params.openNow,
         minRating: params.minRating,
         includedType: params.includedType,
@@ -238,6 +302,8 @@ export class PlacesSearcher {
         pageSize: params.pageSize,
         pageToken: params.pageToken,
         languageCode: params.languageCode,
+        regionCode: params.regionCode,
+        rankPreference: params.rankPreference,
         includeRaw: params.includeRaw,
       });
 
@@ -273,13 +339,25 @@ export class PlacesSearcher {
     }
   }
 
+  /**
+   * @brief Retrieves place details and optional resolved photo URLs with localization controls.
+   * @details Preserves positional `(placeId, maxPhotos = 0, includeRaw = false)` arguments and forwards
+   * optional `languageCode` and `regionCode` to `NewPlacesService.getPlaceDetails`. Complexity: O(photos + reviews).
+   * @param placeId {string} Google Maps place ID.
+   * @param maxPhotos {number} Maximum number of photo URLs to resolve (default `0`).
+   * @param includeRaw {boolean} Attach raw API payload when true (default `false`).
+   * @param options {{ languageCode?: string; regionCode?: string } | undefined} Optional localization parameters.
+   * @return {Promise<PlaceDetailsResponse>} Success envelope with place details or `{ success: false, error }`.
+   * @satisfies DES-007, REQ-031, REQ-032, REQ-033, REQ-277
+   */
   async getPlaceDetails(
     placeId: string,
     maxPhotos: number = 0,
-    includeRaw: boolean = false
+    includeRaw: boolean = false,
+    options?: { languageCode?: string; regionCode?: string }
   ): Promise<PlaceDetailsResponse> {
     try {
-      const details = await this.newPlacesService.getPlaceDetails(placeId, includeRaw);
+      const details = await this.newPlacesService.getPlaceDetails(placeId, includeRaw, options);
 
       // Resolve photo URLs if requested
       let photos:
@@ -435,6 +513,22 @@ export class PlacesSearcher {
     }
   }
 
+  /**
+   * @brief Computes directions between origin and destination via Routes API.
+   * @details Preserves positional parameters while supporting optional `avoid_ferries`,
+   * `computeAlternativeRoutes`, `transitPreferences`, and `includeTolls` via `options`.
+   * Returns `{ success: false, error }` on failure per DES-007. Complexity: O(routes).
+   * @param origin {string} Starting address or coordinates.
+   * @param destination {string} Destination address or coordinates.
+   * @param mode {"driving" | "walking" | "bicycling" | "transit"} Travel mode (default `"driving"`).
+   * @param departure_time {string | undefined} Optional ISO departure timestamp.
+   * @param arrival_time {string | undefined} Optional ISO arrival timestamp.
+   * @param avoid_tolls {boolean | undefined} Driving-only toll avoidance flag.
+   * @param avoid_highways {boolean | undefined} Driving-only highway avoidance flag.
+   * @param options {object | undefined} Optional `avoid_ferries`, `computeAlternativeRoutes`, `transitPreferences`, and `includeTolls`.
+   * @return {Promise<DirectionsResponse>} Success envelope with computed route data or `{ success: false, error }`.
+   * @satisfies DES-007, REQ-036, REQ-037, REQ-038, REQ-039, REQ-040, REQ-278
+   */
   async getDirections(
     origin: string,
     destination: string,
@@ -442,7 +536,13 @@ export class PlacesSearcher {
     departure_time?: string,
     arrival_time?: string,
     avoid_tolls?: boolean,
-    avoid_highways?: boolean
+    avoid_highways?: boolean,
+    options?: {
+      avoid_ferries?: boolean;
+      computeAlternativeRoutes?: boolean;
+      transitPreferences?: TransitPreferences;
+      includeTolls?: boolean;
+    }
   ): Promise<DirectionsResponse> {
     try {
       const departureTime = departure_time ? new Date(departure_time) : undefined;
@@ -455,6 +555,12 @@ export class PlacesSearcher {
         ...(arrivalTime ? { arrivalTime } : {}),
         ...(avoid_tolls !== undefined ? { avoidTolls: avoid_tolls } : {}),
         ...(avoid_highways !== undefined ? { avoidHighways: avoid_highways } : {}),
+        ...(options?.avoid_ferries !== undefined ? { avoidFerries: options.avoid_ferries } : {}),
+        ...(options?.computeAlternativeRoutes !== undefined
+          ? { computeAlternativeRoutes: options.computeAlternativeRoutes }
+          : {}),
+        ...(options?.transitPreferences !== undefined ? { transitPreferences: options.transitPreferences } : {}),
+        ...(options?.includeTolls !== undefined ? { includeTolls: options.includeTolls } : {}),
       });
 
       return {
@@ -465,6 +571,78 @@ export class PlacesSearcher {
       return {
         success: false,
         error: error instanceof Error ? error.message : "An error occurred while getting directions",
+      };
+    }
+  }
+
+  /**
+   * @brief Autocompletes place names and search queries via Places API (New).
+   * @details Wraps `NewPlacesService.autocomplete` and returns `{ success: false, error }` on error per DES-007.
+   * Complexity: O(suggestions).
+   * @param params {AutocompleteParams} Input text and optional bias/restriction/type/region/session controls.
+   * @return {Promise<AutocompleteResponse>} Success envelope with `suggestions` and `field_mask`, or error envelope.
+   * @satisfies DES-007, DES-037, REQ-271, REQ-272
+   */
+  async autocomplete(params: AutocompleteParams): Promise<AutocompleteResponse> {
+    try {
+      const result = await this.newPlacesService.autocomplete(params);
+      return {
+        success: true,
+        data: {
+          suggestions: result.suggestions,
+          field_mask: result.fieldMask,
+        },
+      };
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : "An error occurred during autocomplete",
+      };
+    }
+  }
+
+  /**
+   * @brief Validates and standardizes a postal address via Google Address Validation API.
+   * @details Wraps `MapsPlatformService.validateAddress` and returns `{ success: false, error }` on error per DES-007.
+   * Complexity: O(components).
+   * @param params {ValidateAddressParams} Postal address lines and optional regional/USPS CASS options.
+   * @return {Promise<ValidateAddressResponse>} Success envelope with normalized validation data or error envelope.
+   * @satisfies DES-007, DES-038, REQ-273
+   */
+  async validateAddress(params: ValidateAddressParams): Promise<ValidateAddressResponse> {
+    try {
+      const result = await this.mapsPlatformService.validateAddress(params);
+      return {
+        success: true,
+        data: result,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : "An error occurred while validating address",
+      };
+    }
+  }
+
+  /**
+   * @brief Computes place counts or place resource IDs within a circle or polygon via Area Insights API.
+   * @details Wraps `MapsPlatformService.computeAreaInsights` and returns `{ success: false, error }` on error per DES-007.
+   * Complexity: O(places + vertices).
+   * @param params {AreaInsightsParams} Insights selection, type/status/price/rating filters, and circle/polygon area.
+   * @return {Promise<AreaInsightsResponse>} Success envelope with normalized insights or error envelope.
+   * @satisfies DES-007, DES-038, REQ-274, REQ-275
+   */
+  async computeAreaInsights(params: AreaInsightsParams): Promise<AreaInsightsResponse> {
+    try {
+      const result = await this.mapsPlatformService.computeAreaInsights(params);
+      return {
+        success: true,
+        data: result,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : "An error occurred while computing area insights",
       };
     }
   }

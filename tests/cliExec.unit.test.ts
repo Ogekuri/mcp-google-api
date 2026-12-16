@@ -1,3 +1,7 @@
+/**
+ * @fileoverview HDT unit suite for CLI exec mode, canonical 21-tool dispatch, and doctor readiness checks.
+ * @satisfies PRJ-001, REQ-073, REQ-074, REQ-075, REQ-279, TST-001, TST-002, TST-051
+ */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PlacesSearcher } from "../src/services/PlacesSearcher.js";
@@ -94,8 +98,8 @@ test("runExecCommand reports thrown errors on stderr", async () => {
   assert.deepEqual(JSON.parse(output.stderr), { error: "request timed out" });
 });
 
-test("exec mode exposes all 18 canonical tool names", () => {
-  assert.equal(EXEC_TOOLS.length, 18);
+test("exec mode exposes all 21 canonical tool names", () => {
+  assert.equal(EXEC_TOOLS.length, 21);
   assert.deepEqual(
     [...EXEC_TOOLS],
     [
@@ -117,6 +121,9 @@ test("exec mode exposes all 18 canonical tool names", () => {
       "maps_batch_geocode",
       "maps_search_along_route",
       "maps_local_rank_tracker",
+      "maps_autocomplete",
+      "maps_validate_address",
+      "maps_area_insights",
     ]
   );
 });
@@ -203,5 +210,45 @@ test("execTool accepts the canonical maps_search_nearby tool name", async () => 
     assert.equal(receivedKeyword, "restaurant");
   } finally {
     PlacesSearcher.prototype.searchNearby = originalSearchNearby;
+  }
+});
+
+test("execTool dispatches maps_autocomplete, maps_validate_address, and maps_area_insights", async () => {
+  // @satisfies REQ-279, TST-051
+  const originalAutocomplete = PlacesSearcher.prototype.autocomplete;
+  const originalValidateAddress = PlacesSearcher.prototype.validateAddress;
+  const originalAreaInsights = PlacesSearcher.prototype.computeAreaInsights;
+
+  const calls: string[] = [];
+  PlacesSearcher.prototype.autocomplete = async (params) => {
+    calls.push(`autocomplete:${params.input}`);
+    return { success: true, data: { suggestions: [], field_mask: "mask" } };
+  };
+  PlacesSearcher.prototype.validateAddress = async (params) => {
+    calls.push(`validate:${params.addressLines[0]}`);
+    return { success: true, data: { verdict: {}, address: null, geocode: null, metadata: null } };
+  };
+  PlacesSearcher.prototype.computeAreaInsights = async (params) => {
+    calls.push(`insights:${params.insights[0]}`);
+    return { success: true, data: { count: 7 } };
+  };
+
+  try {
+    const r1 = await execTool("maps_autocomplete", { input: "Torino" }, "test-api-key");
+    const r2 = await execTool("maps_validate_address", { addressLines: ["Via Roma 1"] }, "test-api-key");
+    const r3 = await execTool(
+      "maps_area_insights",
+      { insights: ["INSIGHT_COUNT"], includedTypes: ["cafe"], circle: { latitude: 45, longitude: 7, radius: 500 } },
+      "test-api-key"
+    );
+
+    assert.equal(r1.success, true);
+    assert.equal(r2.success, true);
+    assert.equal(r3.success, true);
+    assert.deepEqual(calls, ["autocomplete:Torino", "validate:Via Roma 1", "insights:INSIGHT_COUNT"]);
+  } finally {
+    PlacesSearcher.prototype.autocomplete = originalAutocomplete;
+    PlacesSearcher.prototype.validateAddress = originalValidateAddress;
+    PlacesSearcher.prototype.computeAreaInsights = originalAreaInsights;
   }
 });

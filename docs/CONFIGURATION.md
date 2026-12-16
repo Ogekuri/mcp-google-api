@@ -31,7 +31,7 @@ The persisted key is the only key source read at server startup (masked in every
 | `apiKey` | `mcp-google-api api-key <key>` | unset (`""`) |
 | `autoUpdate` | `mcp-google-api auto-update <enable\|disable\|1\|0>` | `true` (enabled) |
 | `autoUpdateIntervalMinutes` | `mcp-google-api --set Settings:autoUpdateIntervalMinutes <1-1440>` | `5` (minutes) |
-| `enabledTools` | `mcp-google-api tools <list\|*>` | `*` (all 18 tools) |
+| `enabledTools` | `mcp-google-api tools <list\|*>` | `*` (all 21 tools) |
 | `host` | `mcp-google-api host <host>` | `127.0.0.1` (loopback) |
 | `port` | `mcp-google-api port <port>` | `3000` |
 | `logLevel` | `mcp-google-api --set Settings:logLevel <debug\|info\|warn\|error>` | `"info"` |

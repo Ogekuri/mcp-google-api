@@ -100,7 +100,7 @@
   - `exec` handler: API-key guard (stderr JSON + exit 1); parses JSON params; delegates
     - `runExecCommand(toolName, params, apiKey, runner?, streams?)`: runs tool; classifies result; routes JSON to streams; returns exit code
       - `execTool(toolName, params, apiKey)`: default runner; instantiates facade; switch-dispatches tool aliases to one facade method; throws on unknown tool
-        - `new PlacesSearcher(apiKey)`: builds three API clients (TRACE-E) [`src/services/PlacesSearcher.ts`]
+        - `new PlacesSearcher(apiKey)`: builds four API clients (TRACE-E) [`src/services/PlacesSearcher.ts`]
         - facade call per tool name (see Tool→Facade Dispatch Map; shared subtrees below)
       - `isExecFailureResponse(result)`: true when result is `{ success: false }`
       - `getExecFailureMessage(toolName, result)`: normalizes failure error text
@@ -110,6 +110,7 @@
     - `new GoogleMapsTools(apiKey)`: legacy Maps client; throws "Google Maps API Key is required" when key empty [`src/services/toolclass.ts`]
     - `new NewPlacesService(apiKey)`: Places API (New) client acquiring an API-key-scoped `PlacesClient` from the module-level bounded LRU pool (`acquirePlacesClient`, max size 32, closing evicted gRPC channels); same empty-key throw before touching the pool [`src/services/NewPlacesService.ts`]
     - `new RoutesService(apiKey)`: Routes REST client; same empty-key throw [`src/services/RoutesService.ts`]
+    - `new MapsPlatformService(apiKey)`: Address Validation and Area Insights REST client; same empty-key throw [`src/services/MapsPlatformService.ts`]
 
   TRACE-F: tool ACTION dispatch (both transports) [`src/tools/maps/<tool>.ts`]
   - `ACTION(params)`: per-tool handler registered on the MCP server; uniform contract
@@ -119,7 +120,7 @@
     - result shaping: `{ success: false }` → `{ content: [text error], isError: true }`; success → `{ content: [text JSON], isError: false }`; thrown error → catch → `isError: true`
     - external: `JSON.stringify`
 
-  Tool→Facade Dispatch Map (18 tools; ACTION files all under `src/tools/maps/`):
+  Tool→Facade Dispatch Map (21 tools; ACTION files all under `src/tools/maps/`):
   | Tool NAME | Facade method | Backing service path |
   |---|---|---|
   | `maps_geocode` | `PlacesSearcher.geocode` | `GoogleMapsTools.geocode` |
@@ -140,6 +141,9 @@
   | `maps_plan_route` | `PlacesSearcher.planRoute` | `resolveLocation` + `RoutesService.computeRoutes` |
   | `maps_compare_places` | `PlacesSearcher.comparePlaces` | `searchText` + `getPlaceDetails` + `calculateDistanceMatrix` |
   | `maps_local_rank_tracker` | `PlacesSearcher.localRankTracker` | `getPlaceDetails` + `NewPlacesService.searchText` via `scanKeywordGrid` |
+  | `maps_autocomplete` | `PlacesSearcher.autocomplete` | `NewPlacesService.autocomplete` |
+  | `maps_validate_address` | `PlacesSearcher.validateAddress` | `MapsPlatformService.validateAddress` |
+  | `maps_area_insights` | `PlacesSearcher.computeAreaInsights` | `MapsPlatformService.computeAreaInsights` |
 
   Note: CLI `exec` accepts exactly the canonical `maps_`-prefixed tool names (PRJ-001) via the `EXEC_TOOLS` switch in `src/cli.ts`, resolving each to its facade method.
 
@@ -158,19 +162,36 @@
     - `GoogleMapsTools.getLocation(center)`: coordinates passthrough or geocode [`src/services/toolclass.ts`]
       - `parseCoordinates(coordString)`: split/parse two floats; throws on malformed input
       - `geocodeAddress(value)`: as above (external `Client.geocode`; `extractErrorMessage`)
-    - `NewPlacesService.searchNearby(params)`: circle-restricted nearby query, ≤20 results [`src/services/NewPlacesService.ts`]
+    - `NewPlacesService.searchNearby(params)`: circle-restricted nearby query, ≤20 results, optional `languageCode` (default `"en"`), `regionCode`, `rankPreference` (`POPULARITY`/`DISTANCE`) [`src/services/NewPlacesService.ts`]
       - external: `@googlemaps/places` `PlacesClient.searchNearby`
       - `transformSearchResult(place)`: snake_case result normalization; `extractLegacyPlaceId(place)`
         - `extractLegacyPlaceId(place)`: parse `places/{id}` resource name, fallback `id`
       - `extractErrorMessage(error)`: gRPC 7/403 → enable-API message; 8/429 → quota message
     - inline: `openNow` / `minRating` filtering and output mapping
-  - `PlacesSearcher.searchText(params)`: text search with full filter surface [`src/services/PlacesSearcher.ts`]
-    - `NewPlacesService.searchTextFull(params)`: request build (requested count translated to `maxResultCount` clamped 1-20 — SDK proto lacks `pageSize`; bias circle, server-side filters) + pagination token (`pageToken` forwarded but dropped by SDK protos) [`src/services/NewPlacesService.ts`]
-      - external: `PlacesClient.searchText`
-      - `transformSearchResult(place)` per result (as above); `extractErrorMessage(error)` on failure
+  - `PlacesSearcher.searchText(params)`: text search with full filter surface and REST pagination [`src/services/PlacesSearcher.ts`]
+    - `NewPlacesService.searchTextFull(params)`: validates mutual exclusion between `locationBias` and rectangular `locationRestriction`, builds REST payload with clamped `pageSize` (1-20, default 10), `pageToken`, `languageCode` (default `"en"`), `regionCode`, `rankPreference`, and server-side filters [`src/services/NewPlacesService.ts`]
+      - `fetchWithRetry(...)`: per-attempt timeout (10s) and bounded backoff retry [`src/utils/httpResilience.ts`]
+      - external: `fetch` → `https://places.googleapis.com/v1/places:searchText` with `X-Goog-Api-Key` and `searchTextFieldMask`
+      - `throwRestError(response)` + `extractErrorMessage(error)`: HTTP 403/429 DES-011 mapping
+      - `transformSearchResult(place)` per result (as above)
     - inline: output mapping incl. `nextPageToken`, `fieldMask`, optional `raw_response`
-  - `PlacesSearcher.getPlaceDetails(placeId, maxPhotos, includeRaw)`: details + optional photo URIs [`src/services/PlacesSearcher.ts`]
-    - `NewPlacesService.getPlaceDetails(placeId, includeRaw)`: masked getPlace + full transform [`src/services/NewPlacesService.ts`]
+  - `PlacesSearcher.autocomplete(params)`: Places Autocomplete (New) suggestions [`src/services/PlacesSearcher.ts`]
+    - `NewPlacesService.autocomplete(params)`: enforces mutual exclusion between `locationBias` and `locationRestriction`, serializes area filter via `serializeAutocompleteArea(...)`, sends `autocompleteFieldMask`, normalizes place and query suggestions [`src/services/NewPlacesService.ts`]
+      - `fetchWithRetry(...)`: per-attempt timeout (10s) and bounded backoff retry [`src/utils/httpResilience.ts`]
+      - external: `fetch` → `https://places.googleapis.com/v1/places:autocomplete` with `X-Goog-Api-Key` and `autocompleteFieldMask`
+      - `throwRestError(response)` + `extractErrorMessage(error)`: HTTP 403/429 DES-011 mapping
+  - `PlacesSearcher.validateAddress(params)`: postal address validation and standardization [`src/services/PlacesSearcher.ts`]
+    - `MapsPlatformService.validateAddress(params)`: builds postal address payload with optional regional hints and `enableUspsCass`, normalizes verdict, standardized address, geocode, metadata, and optional `uspsData` [`src/services/MapsPlatformService.ts`]
+      - `fetchWithRetry(...)`: per-attempt timeout (10s) and bounded backoff retry [`src/utils/httpResilience.ts`]
+      - external: `fetch` → `https://addressvalidation.googleapis.com/v1:validateAddress` with `X-Goog-Api-Key`
+      - `throwApiError(response, "Address Validation API")`: HTTP 403/429 DES-011 mapping
+  - `PlacesSearcher.computeAreaInsights(params)`: aggregate place counts and place IDs in a circle or polygon [`src/services/PlacesSearcher.ts`]
+    - `MapsPlatformService.computeAreaInsights(params)`: enforces exclusive `circle` or `polygon` location filter, auto-closes open polygon rings via `ensureClosedPolygonRing(...)` into `locationFilter.customArea.polygon.coordinates`, forwards type/status/price/rating filters, normalizes numeric `count` and `place_insights` [`src/services/MapsPlatformService.ts`]
+      - `fetchWithRetry(...)`: per-attempt timeout (10s) and bounded backoff retry [`src/utils/httpResilience.ts`]
+      - external: `fetch` → `https://areainsights.googleapis.com/v1:computeInsights` with `X-Goog-Api-Key`
+      - `throwApiError(response, "Places Aggregate API")`: HTTP 403/429 DES-011 mapping
+  - `PlacesSearcher.getPlaceDetails(placeId, maxPhotos, includeRaw, options?)`: details + optional photo URIs and localization [`src/services/PlacesSearcher.ts`]
+    - `NewPlacesService.getPlaceDetails(placeId, includeRaw, options?)`: masked getPlace with optional `languageCode` (default `"en"`) and `regionCode` + full transform [`src/services/NewPlacesService.ts`]
       - external: `PlacesClient.getPlace`
       - `transformPlaceResponse(place)`: builds parking/accessibility/dining/serves/atmosphere maps, hours, reviews, photos
         - `extractLegacyPlaceId(place)`
@@ -182,9 +203,9 @@
     - per photo when `maxPhotos > 0`: `mapWithConcurrency(..., 5, ...)` → `NewPlacesService.getPhotoUri(photoName)`: photo media URI (maxWidthPx 800); failed photos skipped silently, order preserved [`src/utils/concurrency.ts`, `src/services/NewPlacesService.ts`]
       - external: `PlacesClient.getPhotoMedia`; `extractErrorMessage` on failure
   - `PlacesSearcher.getDirections(...)`: directions via Routes API [`src/services/PlacesSearcher.ts`]
-    - `RoutesService.computeRoutes(params)`: waypoint build, modifiers, single POST via `fetchWithRetry`, totals [`src/services/RoutesService.ts`]
+    - `RoutesService.computeRoutes(params)`: waypoint build, driving-only modifiers (`avoidTolls`, `avoidHighways`, `avoidFerries`), optional `computeAlternativeRoutes`, transit-only `transitPreferences`, optional `includeTolls` (`extraComputations: ["TOLLS"]` + `COMPUTE_ROUTES_TOLLS_FIELD_MASK`), single POST via `fetchWithRetry`, totals [`src/services/RoutesService.ts`]
       - `toWaypoint(location)`: string coordinate / address / structured waypoint normalization
-      - `buildRouteModifiers(params, travelMode)`: avoid flags, DRIVE-only validation
+      - `buildRouteModifiers(params, travelMode)`: avoid flags (`avoidTolls`/`avoidHighways`/`avoidFerries`), DRIVE-only validation
       - `fetchWithRetry(...)`: per-attempt timeout (10s) and bounded backoff retry on transient HTTP/network failures [`src/utils/httpResilience.ts`]
       - external: `fetch` → `https://routes.googleapis.com/directions/v2:computeRoutes`
       - `parseDuration(duration)`: `"1234s"` → seconds
@@ -285,7 +306,7 @@
     - `runAutoUpdateCommand(state, { home?, streams? })`: missing or non-accepted value -> human-readable stderr error listing accepted values, exit 1, nothing persisted (REQ-151); success path saves atomically before printing (REQ-148, REQ-149, DES-024) and prints the human-readable confirmation on stdout (REQ-150) [`src/cli.ts`]
       - `loadCliSettings(home)` / `saveCliSettings(settings, home)` [`src/utils/cliSettings.ts`]
   - `tools <list|*>` / `host <host>` / `port <port>` handlers: persist the enabled-tool allowlist, HTTP bind host, and HTTP listen port into the settings file
-    - `runToolsCommand(raw, { home?, streams? })`: validates names against the registered 18-tool registry (`*` = full set); persists `enabledTools` atomically with a human-readable confirmation (REQ-167) [`src/cli.ts`]
+    - `runToolsCommand(raw, { home?, streams? })`: validates names against the registered 21-tool registry (`*` = full set); persists `enabledTools` atomically with a human-readable confirmation (REQ-167) [`src/cli.ts`]
     - `runHostCommand(raw, { home?, streams? })`: non-empty hostname check; persists `host` atomically with a human-readable confirmation (REQ-168) [`src/cli.ts`]
     - `runPortCommand(raw, { home?, streams? })`: integer 1-65535 check; persists `port` atomically with a human-readable confirmation (REQ-169) [`src/cli.ts`]
       - `loadCliSettings(home)` / `saveCliSettings(settings, home)` [`src/utils/cliSettings.ts`]
@@ -344,7 +365,7 @@
 - External Boundaries:
   - stdio: stdin/stdout JSON-RPC framing (stdio-server mode); stdout guard installed in `connect(...)`.
   - network (inbound): Express HTTP listener (`x-powered-by` disabled, `trust proxy` `"loopback"`, `keepAliveTimeout` 95s / `headersTimeout` 96s / `requestTimeout` 30s / socket inactivity timeout 0, SSE keep-alive 15s) serving `http://{host}:{port}/mcp` (POST/GET/DELETE plus strict matched-origin `OPTIONS` `204` when `--allowed-origins` is set; stateful idle TTL 30m + 1000 max-session 503 cap or `--stateless` per-request mode; optional Cloudflare Access JWT `401` and Host/Origin `403`; 400/404/405/500 JSON errors; HTTP 503 + `Connection: close` during soft-shutdown) and open `GET /health` (`Cache-Control: no-store`, 200 ok / 503 shutting_down).
-  - network (outbound): `https://routes.googleapis.com`, `https://registry.npmjs.org` (startup idle-gated check, service periodic check bypassing idle cache, `--ver`/`--version` packument probe, npm-channel `--upgrade` post-update probe), `https://api.github.com/repos/Ogekuri/mcp-google-api/releases/latest`, `https://<cf-access-team-domain>/cdn-cgi/access/certs` (optional cached JWKS fetch when `--cf-access-team-domain` and `--cf-access-aud` are enabled), `https://places.googleapis.com/v1/places:searchText`, `@googlemaps/places`, `@googlemaps/google-maps-services-js`, `https://weather.googleapis.com`, `https://airquality.googleapis.com`, `https://maps.googleapis.com/maps/api/staticmap`.
+  - network (outbound): `https://routes.googleapis.com`, `https://registry.npmjs.org` (startup idle-gated check, service periodic check bypassing idle cache, `--ver`/`--version` packument probe, npm-channel `--upgrade` post-update probe), `https://api.github.com/repos/Ogekuri/mcp-google-api/releases/latest`, `https://<cf-access-team-domain>/cdn-cgi/access/certs` (optional cached JWKS fetch when `--cf-access-team-domain` and `--cf-access-aud` are enabled), `https://places.googleapis.com/v1/places:searchText`, `https://places.googleapis.com/v1/places:autocomplete`, `https://addressvalidation.googleapis.com/v1:validateAddress`, `https://areainsights.googleapis.com/v1:computeInsights`, `@googlemaps/places`, `@googlemaps/google-maps-services-js`, `https://weather.googleapis.com`, `https://airquality.googleapis.com`, `https://maps.googleapis.com/maps/api/staticmap`.
   - child processes: `npm install -g mcp-google-api@latest` (synchronous in `--upgrade`, asynchronous non-blocking in `ServiceUpdater`), `npm install -g https://github.com/Ogekuri/mcp-google-api/releases/download/<tag>/mcp-google-api-<version>.tgz` (`--upgrade --develop`/`--dev`), `npm prefix -g`, `npm uninstall -g mcp-google-api` (`--uninstall`), `systemctl --user` (`service <action>`), and async `dist/cli.js` child launched by `bin/mcp-google-api.mjs` with `SIGINT`/`SIGTERM`/`SIGHUP` forwarding.
   - filesystem: `package.json` version read, batch-geocode input/output files, user settings read/validate/atomic write (`~/.config/mcp-google-api/config.json`), startup idle cache (`~/.cache/mcp-google-api/check_version_idle-time.json`), systemd user service unit (`~/.config/systemd/user/mcp-google-api.service`), and ENOENT recovery removal of the global package directory and `.mcp-google-api-*` siblings.
   - OS/runtime: OS signals (`SIGINT`, `SIGTERM`, `SIGHUP`), `JOURNAL_STREAM`, `process.exit`/`process.exitCode`, `process.stdout`/`process.stderr`, `randomUUID`, `AsyncLocalStorage`.

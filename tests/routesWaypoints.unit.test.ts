@@ -1,3 +1,7 @@
+/**
+ * @fileoverview HDT unit suite for RoutesService waypoints, modifiers, transitPreferences, tolls, and distance matrix.
+ * @satisfies REQ-036, REQ-037, REQ-038, REQ-039, REQ-040, REQ-041, REQ-042, REQ-043, REQ-278, TST-006, TST-051
+ */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { RoutesService } from "../src/services/RoutesService.js";
@@ -186,6 +190,85 @@ test("no-route error prefers caller-supplied labels over waypoints", async () =>
         assert.equal(err.message.includes("test-origin-123"), false);
         return true;
       }
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("computeRoutes forwards computeAlternativeRoutes, avoidFerries, transitPreferences, and includeTolls with tollInfo field mask", async () => {
+  // @satisfies REQ-278, TST-051
+  const originalFetch = globalThis.fetch;
+  const captured: Array<{ body: any; fieldMask: string }> = [];
+
+  globalThis.fetch = (async (_url: any, init: any) => {
+    const headers = init?.headers as Record<string, string>;
+    captured.push({
+      body: JSON.parse(init.body),
+      fieldMask: headers["X-Goog-FieldMask"],
+    });
+    return new Response(JSON.stringify(MOCK_ROUTES_RESPONSE), { status: 200 });
+  }) as typeof globalThis.fetch;
+
+  try {
+    const service = new RoutesService("test-api-key");
+
+    // Driving with alternatives, avoidFerries, and includeTolls
+    await service.computeRoutes({
+      origin: "Milan",
+      destination: "Turin",
+      mode: "driving",
+      computeAlternativeRoutes: true,
+      avoidFerries: true,
+      includeTolls: true,
+    });
+
+    assert.equal(captured[0].body.computeAlternativeRoutes, true);
+    assert.deepEqual(captured[0].body.routeModifiers, { avoidFerries: true });
+    assert.deepEqual(captured[0].body.extraComputations, ["TOLLS"]);
+    assert.ok(captured[0].fieldMask.includes("routes.travelAdvisory.tollInfo"));
+
+    // Transit with transitPreferences (and default computeAlternativeRoutes=false, no tollInfo)
+    await service.computeRoutes({
+      origin: "Milan",
+      destination: "Turin",
+      mode: "transit",
+      transitPreferences: {
+        allowedTravelModes: ["TRAIN", "SUBWAY"],
+        routingPreference: "FEWER_TRANSFERS",
+      },
+    });
+
+    assert.equal(captured[1].body.computeAlternativeRoutes, false);
+    assert.equal(captured[1].body.extraComputations, undefined);
+    assert.equal(captured[1].fieldMask.includes("routes.travelAdvisory.tollInfo"), false);
+    assert.deepEqual(captured[1].body.transitPreferences, {
+      allowedTravelModes: ["TRAIN", "SUBWAY"],
+      routingPreference: "FEWER_TRANSFERS",
+    });
+
+    // Reject avoidFerries for non-driving mode
+    await assert.rejects(
+      () =>
+        service.computeRoutes({
+          origin: "Milan",
+          destination: "Turin",
+          mode: "walking",
+          avoidFerries: true,
+        }),
+      /only supported with mode "driving"/
+    );
+
+    // Reject transitPreferences for non-transit mode
+    await assert.rejects(
+      () =>
+        service.computeRoutes({
+          origin: "Milan",
+          destination: "Turin",
+          mode: "driving",
+          transitPreferences: { routingPreference: "LESS_WALKING" },
+        }),
+      /only supported with mode "transit"/
     );
   } finally {
     globalThis.fetch = originalFetch;

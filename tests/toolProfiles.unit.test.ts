@@ -1,7 +1,12 @@
+/**
+ * @fileoverview HDT unit suite for tool-to-API dependency profiles across all 21 registered tools.
+ * @satisfies PRJ-001, PRJ-009, REQ-090, REQ-279, TST-013, TST-051
+ */
 import assert from "node:assert/strict";
 import test from "node:test";
 import serverConfigs from "../src/config.js";
 import {
+  GOOGLE_API_LABELS,
   TOOL_API_PROFILES,
   describeToolsProfile,
   getToolProfile,
@@ -18,14 +23,19 @@ const COMPOSITE_TOOLS = [
 
 const REGISTERED_TOOL_NAMES = serverConfigs[0].tools.map((tool) => tool.name);
 
-test("tool profiles cover all 18 registered tools", () => {
-  assert.equal(REGISTERED_TOOL_NAMES.length, 18);
+test("tool profiles cover all 21 registered tools", () => {
+  assert.equal(REGISTERED_TOOL_NAMES.length, 21);
   for (const name of REGISTERED_TOOL_NAMES) {
     const profile = getToolProfile(name);
     assert.notEqual(profile, undefined, `missing profile for ${name}`);
     assert.ok(profile!.apis.length > 0, `profile ${name} must list at least one API`);
   }
-  assert.equal(Object.keys(TOOL_API_PROFILES).length, 18);
+  assert.equal(Object.keys(TOOL_API_PROFILES).length, 21);
+  assert.deepEqual(getToolProfile("maps_autocomplete")?.apis, ["places-new"]);
+  assert.deepEqual(getToolProfile("maps_validate_address")?.apis, ["address-validation"]);
+  assert.deepEqual(getToolProfile("maps_area_insights")?.apis, ["places-aggregate"]);
+  assert.equal(GOOGLE_API_LABELS["address-validation"], "Address Validation API");
+  assert.equal(GOOGLE_API_LABELS["places-aggregate"], "Places Aggregate API");
 });
 
 test("composite tools declare their tool dependencies", () => {

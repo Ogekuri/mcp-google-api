@@ -21,6 +21,8 @@ const SCHEMA = {
     .describe(
       "Include the original Places API payload (raw_place) alongside the interpreted fields, for API-verified validation"
     ),
+  languageCode: z.string().optional().describe("Language code for place details (default: 'en')"),
+  regionCode: z.string().optional().describe("CLDR region code used to format responses (e.g., 'US', 'IT')"),
 };
 
 export type PlaceDetailsParams = z.infer<z.ZodObject<typeof SCHEMA>>;
@@ -29,7 +31,15 @@ async function ACTION(params: any): Promise<{ content: any[]; isError?: boolean 
   try {
     const apiKey = getCurrentApiKey();
     const placesSearcher = new PlacesSearcher(apiKey);
-    const result = await placesSearcher.getPlaceDetails(params.placeId, params.maxPhotos || 0, params.includeRaw || false);
+    const result = await placesSearcher.getPlaceDetails(
+      params.placeId,
+      params.maxPhotos || 0,
+      params.includeRaw || false,
+      {
+        languageCode: params.languageCode,
+        regionCode: params.regionCode,
+      }
+    );
 
     if (!result.success) {
       return {

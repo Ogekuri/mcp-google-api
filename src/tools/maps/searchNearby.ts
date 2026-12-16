@@ -20,6 +20,12 @@ const SCHEMA = {
   radius: z.number().default(1000).describe("Search radius in meters"),
   openNow: z.boolean().default(false).describe("Only show places that are currently open"),
   minRating: z.number().min(0).max(5).optional().describe("Minimum rating requirement (0-5)"),
+  languageCode: z.string().optional().describe("Language code for results (default: 'en')"),
+  regionCode: z.string().optional().describe("CLDR region code used to format responses (e.g., 'US', 'IT')"),
+  rankPreference: z
+    .enum(["POPULARITY", "DISTANCE"])
+    .optional()
+    .describe("How to rank nearby results: POPULARITY (default) or DISTANCE"),
 };
 
 export type SearchNearbyParams = z.infer<z.ZodObject<typeof SCHEMA>>;

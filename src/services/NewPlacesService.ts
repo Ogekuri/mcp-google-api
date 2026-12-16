@@ -1,5 +1,67 @@
 import { PlacesClient } from "@googlemaps/places";
 import { Logger } from "../index.js";
+import { fetchWithRetry } from "../utils/httpResilience.js";
+
+const PLACES_REST_BASE = "https://places.googleapis.com/v1";
+
+/**
+ * @brief Rectangular geographic bounds used by Places API (New) `locationRestriction` and autocomplete filters.
+ * @satisfies REQ-271, REQ-276
+ */
+export interface LocationRectangle {
+  low: { latitude: number; longitude: number };
+  high: { latitude: number; longitude: number };
+}
+
+/**
+ * @brief Circular geographic area used by Places Autocomplete `locationBias` or `locationRestriction`.
+ * @satisfies REQ-271
+ */
+export interface LocationCircle {
+  latitude: number;
+  longitude: number;
+  radius: number;
+}
+
+/**
+ * @brief Exclusive circular or rectangular area filter for Places Autocomplete.
+ * @satisfies REQ-271, REQ-272
+ */
+export interface AutocompleteLocationFilter {
+  circle?: LocationCircle;
+  rectangle?: LocationRectangle;
+}
+
+/**
+ * @brief Request parameters for Places API (New) Autocomplete (`maps_autocomplete`).
+ * @satisfies REQ-271, REQ-272
+ */
+export interface AutocompleteParams {
+  input: string;
+  locationBias?: AutocompleteLocationFilter;
+  locationRestriction?: AutocompleteLocationFilter;
+  includedPrimaryTypes?: string[];
+  includedRegionCodes?: string[];
+  languageCode?: string;
+  regionCode?: string;
+  sessionToken?: string;
+  includeQueryPredictions?: boolean;
+}
+
+/**
+ * @brief Normalized place or query prediction item returned by `NewPlacesService.autocomplete`.
+ * @satisfies REQ-272
+ */
+export interface AutocompleteSuggestion {
+  type: "place" | "query";
+  place_id?: string;
+  place_resource?: string;
+  text: string;
+  main_text?: string;
+  secondary_text?: string;
+  types?: string[];
+  distance_meters?: number;
+}
 
 /**
  * @brief Default maximum number of distinct API-key-scoped `PlacesClient` instances cached in the LRU pool.
@@ -268,6 +330,22 @@ export class NewPlacesService {
     "places.currentOpeningHours.weekdayDescriptions",
     "nextPageToken",
   ].join(",");
+
+  /**
+   * FieldMask for Places Autocomplete (New) covering both placePrediction and queryPrediction fields.
+   */
+  private readonly autocompleteFieldMask: string = [
+    "suggestions.placePrediction.place",
+    "suggestions.placePrediction.placeId",
+    "suggestions.placePrediction.text.text",
+    "suggestions.placePrediction.structuredFormat.mainText.text",
+    "suggestions.placePrediction.structuredFormat.secondaryText.text",
+    "suggestions.placePrediction.types",
+    "suggestions.placePrediction.distanceMeters",
+    "suggestions.queryPrediction.text.text",
+    "suggestions.queryPrediction.structuredFormat.mainText.text",
+    "suggestions.queryPrediction.structuredFormat.secondaryText.text",
+  ].join(",");
   /**
    * @brief Constructs a Google Places API (New) client bound to an explicit API key.
    * @details Validates that `apiKey` is non-empty before acquiring a pooled `PlacesClient` so
@@ -287,11 +365,24 @@ export class NewPlacesService {
     this.client = acquirePlacesClient(this.apiKey);
   }
 
+  /**
+   * @brief Searches nearby places inside a circular restriction using Places API (New).
+   * @details Forwards optional `languageCode` (default `"en"`), `regionCode`, and `rankPreference`
+   * (`POPULARITY`/`DISTANCE`) alongside circle restriction and capped `maxResultCount` (<= 20).
+   * Complexity: O(places). Side effects: outbound Places API gRPC request.
+   * @param params {object} Center coordinates, optional type keyword, radius, count cap, and localization/ranking options.
+   * @return {Promise<any[]>} Normalized nearby place list.
+   * @throws {Error} When the Places API `searchNearby` call fails.
+   * @satisfies DES-010, DES-011, REQ-024, REQ-025, REQ-277
+   */
   async searchNearby(params: {
     location: { lat: number; lng: number };
     keyword?: string;
     radius?: number;
     maxResultCount?: number;
+    languageCode?: string;
+    regionCode?: string;
+    rankPreference?: "POPULARITY" | "DISTANCE";
   }): Promise<any[]> {
     try {
       const request: any = {
@@ -305,11 +396,19 @@ export class NewPlacesService {
           },
         },
         maxResultCount: Math.min(params.maxResultCount || 20, 20),
-        languageCode: this.defaultLanguage,
+        languageCode: params.languageCode || this.defaultLanguage,
       };
 
       if (params.keyword) {
         request.includedTypes = [params.keyword];
+      }
+
+      if (params.regionCode) {
+        request.regionCode = params.regionCode;
+      }
+
+      if (params.rankPreference) {
+        request.rankPreference = params.rankPreference;
       }
 
       const [response] = await this.client.searchNearby(request, {
@@ -328,12 +427,17 @@ export class NewPlacesService {
   }
 
   /**
-   * Backward-compatible Text Search (New) returning only the transformed
-   * places array.
+   * @brief Backward-compatible Text Search (New) returning only the transformed places array.
+   * @details Delegates to `searchTextFull` and unwraps `.places`. Complexity: O(places).
+   * @param params {object} Text query, filters, pagination, localization, and area options.
+   * @return {Promise<any[]>} Array of normalized place results.
+   * @throws {Error} When validation or the REST Text Search request fails.
+   * @satisfies DES-037, REQ-027, REQ-028, REQ-029, REQ-276
    */
   async searchText(params: {
     textQuery: string;
     locationBias?: { lat: number; lng: number; radius?: number };
+    locationRestriction?: LocationRectangle;
     openNow?: boolean;
     minRating?: number;
     includedType?: string;
@@ -342,6 +446,8 @@ export class NewPlacesService {
     pageSize?: number;
     pageToken?: string;
     languageCode?: string;
+    regionCode?: string;
+    rankPreference?: "RELEVANCE" | "DISTANCE";
     maxResultCount?: number;
   }): Promise<any[]> {
     const result = await this.searchTextFull(params);
@@ -349,18 +455,21 @@ export class NewPlacesService {
   }
 
   /**
-   * @brief Executes Places API (New) Text Search with the full server-side filter surface.
-   * @details Translates `pageSize`/`maxResultCount` into clamped `maxResultCount` (1-20), forwards
-   * `pageToken` once, sends the validation field mask, and optionally attaches raw API payloads.
-   * Complexity O(places).
-   * @param params {object} Search query, server-side filters, pagination controls, and `includeRaw` flag.
+   * @brief Executes Places API (New) Text Search over REST `places:searchText` with pagination and filters.
+   * @details Calls `POST https://places.googleapis.com/v1/places:searchText` via `fetchWithRetry` with
+   * `X-Goog-Api-Key` and `X-Goog-FieldMask`, forwarding clamped `pageSize` (1-20, default 10), `pageToken`,
+   * `languageCode` (default `"en"`), `regionCode`, `rankPreference`, exclusive `locationBias` or rectangular
+   * `locationRestriction`, and server-side filters. Maps HTTP 403/429 per DES-011. Complexity: O(places).
+   * Side effects: outbound HTTPS POST.
+   * @param params {object} Search query, server-side filters, pagination, area, localization, and `includeRaw` options.
    * @return {Promise<{ places: any[]; nextPageToken?: string; fieldMask: string; raw?: any }>} Normalized places, optional `nextPageToken`, active field mask, and optional raw response.
-   * @throws {Error} When the Places API Text Search call fails.
-   * @satisfies REQ-029, REQ-081, LIM-007
+   * @throws {Error} When both `locationBias` and `locationRestriction` are supplied or the REST request fails.
+   * @satisfies DES-010, DES-011, DES-037, REQ-027, REQ-028, REQ-029, REQ-030, REQ-081, REQ-276
    */
   async searchTextFull(params: {
     textQuery: string;
     locationBias?: { lat: number; lng: number; radius?: number };
+    locationRestriction?: LocationRectangle;
     openNow?: boolean;
     minRating?: number;
     includedType?: string;
@@ -369,6 +478,8 @@ export class NewPlacesService {
     pageSize?: number;
     pageToken?: string;
     languageCode?: string;
+    regionCode?: string;
+    rankPreference?: "RELEVANCE" | "DISTANCE";
     maxResultCount?: number;
     includeRaw?: boolean;
   }): Promise<{
@@ -377,22 +488,28 @@ export class NewPlacesService {
     fieldMask: string;
     raw?: any;
   }> {
+    if (params.locationBias && params.locationRestriction) {
+      throw new Error("Cannot specify both locationBias and locationRestriction in maps_search_places");
+    }
+
     try {
-      const request: any = {
+      const request: Record<string, any> = {
         textQuery: params.textQuery,
         languageCode: params.languageCode || this.defaultLanguage,
       };
 
-      // NOTE ON PAGINATION: the SearchTextRequest proto shipped with
-      // @googlemaps/places (verified up to v3.1.0) does not include
-      // page_size/page_token, so those fields are silently dropped during
-      // protobuf serialization. maxResultCount (1-20) is the effective result
-      // limiter available with the official SDK; pageSize is accepted as an
-      // alias and translated to maxResultCount.
       const requestedCount = params.pageSize ?? params.maxResultCount ?? 10;
-      request.maxResultCount = Math.min(Math.max(1, Math.round(requestedCount)), 20);
+      request.pageSize = Math.min(Math.max(1, Math.round(requestedCount)), 20);
       if (params.pageToken) {
-        request.pageToken = params.pageToken; // forwarded; dropped by current SDK protos
+        request.pageToken = params.pageToken;
+      }
+
+      if (params.regionCode) {
+        request.regionCode = params.regionCode;
+      }
+
+      if (params.rankPreference) {
+        request.rankPreference = params.rankPreference;
       }
 
       if (params.locationBias) {
@@ -403,6 +520,21 @@ export class NewPlacesService {
               longitude: params.locationBias.lng,
             },
             radius: params.locationBias.radius || 5000,
+          },
+        };
+      }
+
+      if (params.locationRestriction) {
+        request.locationRestriction = {
+          rectangle: {
+            low: {
+              latitude: params.locationRestriction.low.latitude,
+              longitude: params.locationRestriction.low.longitude,
+            },
+            high: {
+              latitude: params.locationRestriction.high.latitude,
+              longitude: params.locationRestriction.high.longitude,
+            },
           },
         };
       }
@@ -427,34 +559,199 @@ export class NewPlacesService {
         request.priceLevels = params.priceLevels;
       }
 
-      const [response] = await this.client.searchText(request, {
-        otherArgs: {
-          headers: {
-            "X-Goog-FieldMask": this.searchTextFieldMask,
-          },
+      const response = await fetchWithRetry(`${PLACES_REST_BASE}/places:searchText`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Goog-Api-Key": this.apiKey,
+          "X-Goog-FieldMask": this.searchTextFieldMask,
         },
+        body: JSON.stringify(request),
       });
 
-      const places = (response.places || []).map((place: any) => {
+      if (!response.ok) {
+        await this.throwRestError(response);
+      }
+
+      const data = (await response.json()) as any;
+      const places = (data.places || []).map((place: any) => {
         const transformed = this.transformSearchResult(place);
         return params.includeRaw ? { ...transformed, raw_place: place } : transformed;
       });
 
-      // ISearchTextResponse typings in @googlemaps/places@2.x predate Text Search
-      // pagination, but the REST API does return nextPageToken when requested in
-      // the field mask — read it through an any-typed view of the response.
-      const paginated = response as any;
-
       return {
         places,
-        ...(paginated.nextPageToken ? { nextPageToken: paginated.nextPageToken } : {}),
+        ...(data.nextPageToken ? { nextPageToken: data.nextPageToken } : {}),
         fieldMask: this.searchTextFieldMask,
-        ...(params.includeRaw ? { raw: response } : {}),
+        ...(params.includeRaw ? { raw: data } : {}),
       };
     } catch (error: any) {
       Logger.error("Error in searchText (New API):", error);
       throw new Error(`Failed to search places: ${this.extractErrorMessage(error)}`);
     }
+  }
+
+  /**
+   * @brief Serializes an autocomplete circle or rectangle area filter into Places REST shape.
+   * @details Rejects filters that specify both or neither of `circle` and `rectangle`. Complexity: O(1).
+   * @param area {AutocompleteLocationFilter} Circle or rectangle area specification.
+   * @return {Record<string, any>} Places API (New) `locationBias`/`locationRestriction` object.
+   * @throws {Error} When both or neither of `circle` and `rectangle` are provided.
+   * @satisfies REQ-271, REQ-272
+   */
+  private serializeAutocompleteArea(area: AutocompleteLocationFilter): Record<string, any> {
+    const hasCircle = area.circle !== undefined;
+    const hasRectangle = area.rectangle !== undefined;
+    if (hasCircle === hasRectangle) {
+      throw new Error("Location filter must specify exactly one of circle or rectangle");
+    }
+    if (area.circle) {
+      return {
+        circle: {
+          center: {
+            latitude: area.circle.latitude,
+            longitude: area.circle.longitude,
+          },
+          radius: area.circle.radius,
+        },
+      };
+    }
+    return {
+      rectangle: {
+        low: {
+          latitude: area.rectangle!.low.latitude,
+          longitude: area.rectangle!.low.longitude,
+        },
+        high: {
+          latitude: area.rectangle!.high.latitude,
+          longitude: area.rectangle!.high.longitude,
+        },
+      },
+    };
+  }
+
+  /**
+   * @brief Executes Places API (New) Autocomplete over REST `places:autocomplete`.
+   * @details Rejects requests specifying both `locationBias` and `locationRestriction`, sends
+   * `X-Goog-Api-Key` and `autocompleteFieldMask` via `fetchWithRetry`, maps HTTP 403/429 errors per
+   * DES-011, and normalizes place and query suggestions. Complexity: O(suggestions). Side effects: outbound HTTPS POST.
+   * @param params {AutocompleteParams} Input text and optional area, type, region, language, session, and query prediction controls.
+   * @return {Promise<{ suggestions: AutocompleteSuggestion[]; fieldMask: string }>} Normalized suggestions and applied field mask.
+   * @throws {Error} When mutual exclusion is violated or the Places Autocomplete API fails.
+   * @satisfies DES-010, DES-011, DES-037, REQ-271, REQ-272
+   */
+  async autocomplete(
+    params: AutocompleteParams
+  ): Promise<{ suggestions: AutocompleteSuggestion[]; fieldMask: string }> {
+    if (params.locationBias && params.locationRestriction) {
+      throw new Error("Cannot specify both locationBias and locationRestriction in maps_autocomplete");
+    }
+
+    const request: Record<string, any> = {
+      input: params.input,
+    };
+
+    if (params.locationBias) {
+      request.locationBias = this.serializeAutocompleteArea(params.locationBias);
+    }
+    if (params.locationRestriction) {
+      request.locationRestriction = this.serializeAutocompleteArea(params.locationRestriction);
+    }
+    if (params.includedPrimaryTypes?.length) {
+      request.includedPrimaryTypes = params.includedPrimaryTypes;
+    }
+    if (params.includedRegionCodes?.length) {
+      request.includedRegionCodes = params.includedRegionCodes;
+    }
+    if (params.languageCode) {
+      request.languageCode = params.languageCode;
+    }
+    if (params.regionCode) {
+      request.regionCode = params.regionCode;
+    }
+    if (params.sessionToken) {
+      request.sessionToken = params.sessionToken;
+    }
+    if (params.includeQueryPredictions !== undefined) {
+      request.includeQueryPredictions = params.includeQueryPredictions;
+    }
+
+    try {
+      const response = await fetchWithRetry(`${PLACES_REST_BASE}/places:autocomplete`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Goog-Api-Key": this.apiKey,
+          "X-Goog-FieldMask": this.autocompleteFieldMask,
+        },
+        body: JSON.stringify(request),
+      });
+
+      if (!response.ok) {
+        await this.throwRestError(response);
+      }
+
+      const data = (await response.json()) as any;
+      const suggestions: AutocompleteSuggestion[] = [];
+
+      for (const item of data.suggestions || []) {
+        if (item.placePrediction) {
+          const p = item.placePrediction;
+          const placeId =
+            p.placeId ||
+            (typeof p.place === "string" && p.place.startsWith("places/")
+              ? p.place.slice("places/".length)
+              : "");
+          suggestions.push({
+            type: "place",
+            place_id: placeId,
+            ...(p.place ? { place_resource: p.place } : {}),
+            text: p.text?.text || "",
+            ...(p.structuredFormat?.mainText?.text ? { main_text: p.structuredFormat.mainText.text } : {}),
+            ...(p.structuredFormat?.secondaryText?.text
+              ? { secondary_text: p.structuredFormat.secondaryText.text }
+              : {}),
+            ...(Array.isArray(p.types) ? { types: p.types } : {}),
+            ...(typeof p.distanceMeters === "number" ? { distance_meters: p.distanceMeters } : {}),
+          });
+        } else if (item.queryPrediction) {
+          const q = item.queryPrediction;
+          suggestions.push({
+            type: "query",
+            text: q.text?.text || "",
+            ...(q.structuredFormat?.mainText?.text ? { main_text: q.structuredFormat.mainText.text } : {}),
+            ...(q.structuredFormat?.secondaryText?.text
+              ? { secondary_text: q.structuredFormat.secondaryText.text }
+              : {}),
+          });
+        }
+      }
+
+      return {
+        suggestions,
+        fieldMask: this.autocompleteFieldMask,
+      };
+    } catch (error: any) {
+      Logger.error("Error in autocomplete (New API):", error);
+      throw new Error(`Failed to autocomplete places: ${this.extractErrorMessage(error)}`);
+    }
+  }
+
+  /**
+   * @brief Parses a non-OK Places REST HTTP response into an error carrying HTTP status `code`.
+   * @details Enables `extractErrorMessage` to apply uniform DES-011 403/429 mapping across REST and gRPC.
+   * Complexity: O(1).
+   * @param response {Response} Failed HTTP response object.
+   * @return {Promise<never>} Always throws an Error with `.code` set to `response.status`.
+   * @throws {Error} Structured error with HTTP status `code`.
+   * @satisfies DES-011, DES-037
+   */
+  private async throwRestError(response: Response): Promise<never> {
+    const errorData = (await response.json().catch(() => ({}))) as { error?: { message?: string } };
+    const msg = errorData?.error?.message || `HTTP ${response.status}`;
+    const err = new Error(msg) as Error & { code?: number };
+    err.code = response.status;
+    throw err;
   }
 
   async getPhotoUri(photoName: string, maxWidthPx: number = 800): Promise<string> {
@@ -471,23 +768,40 @@ export class NewPlacesService {
     }
   }
 
-  async getPlaceDetails(placeId: string, includeRaw: boolean = false): Promise<any> {
+  /**
+   * @brief Retrieves full place details using Places API (New) `getPlace`.
+   * @details Preserves positional `(placeId, includeRaw = false)` signature while supporting optional
+   * `languageCode` (default `"en"`) and `regionCode` localization controls. Complexity: O(reviews + photos).
+   * Side effects: outbound Places API gRPC request.
+   * @param placeId {string} Google Maps place ID.
+   * @param includeRaw {boolean} Attach raw API payload and field mask when true (default `false`).
+   * @param options {{ languageCode?: string; regionCode?: string } | undefined} Optional localization parameters.
+   * @return {Promise<any>} Normalized place details object.
+   * @throws {Error} When the Places API `getPlace` call fails.
+   * @satisfies DES-010, DES-011, REQ-031, REQ-033, REQ-277
+   */
+  async getPlaceDetails(
+    placeId: string,
+    includeRaw: boolean = false,
+    options?: { languageCode?: string; regionCode?: string }
+  ): Promise<any> {
     try {
       const placeName = `places/${placeId}`;
+      const request: any = {
+        name: placeName,
+        languageCode: options?.languageCode || this.defaultLanguage,
+      };
+      if (options?.regionCode) {
+        request.regionCode = options.regionCode;
+      }
 
-      const [place] = await this.client.getPlace(
-        {
-          name: placeName,
-          languageCode: this.defaultLanguage,
-        },
-        {
-          otherArgs: {
-            headers: {
-              "X-Goog-FieldMask": this.placeFieldMask,
-            },
+      const [place] = await this.client.getPlace(request, {
+        otherArgs: {
+          headers: {
+            "X-Goog-FieldMask": this.placeFieldMask,
           },
-        }
-      );
+        },
+      });
 
       // Use only Places (New) reviews: the legacy reviews endpoint does not
       // provide the per-review Google Maps source link required for display.

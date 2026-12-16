@@ -31,8 +31,20 @@ const COMPUTE_ROUTES_FIELD_MASK = [
   "routes.optimizedIntermediateWaypointIndex",
 ].join(",");
 
+/** FieldMask for computeRoutes when toll computation is requested */
+const COMPUTE_ROUTES_TOLLS_FIELD_MASK = `${COMPUTE_ROUTES_FIELD_MASK},routes.travelAdvisory.tollInfo`;
+
 /** FieldMask for computeRouteMatrix */
 const COMPUTE_ROUTE_MATRIX_FIELD_MASK = "originIndex,destinationIndex,distanceMeters,duration,status,condition";
+
+/**
+ * @brief Transit routing preferences supported by Routes API `computeRoutes` in TRANSIT mode.
+ * @satisfies REQ-278
+ */
+export interface TransitPreferences {
+  allowedTravelModes?: Array<"BUS" | "SUBWAY" | "TRAIN" | "LIGHT_RAIL" | "RAIL">;
+  routingPreference?: "LESS_WALKING" | "FEWER_TRANSFERS";
+}
 
 /**
  * Parse Routes API duration string ("1234s") to seconds.
@@ -111,7 +123,20 @@ function toWaypoint(location: WaypointInput): any {
   return { address: location };
 }
 
-function buildRouteModifiers(params: { avoidTolls?: boolean; avoidHighways?: boolean }, travelMode: string): any {
+/**
+ * @brief Builds driving-only Routes API `routeModifiers` from caller avoidance flags.
+ * @details Validates that `avoidTolls`, `avoidHighways`, and `avoidFerries` are only used in
+ * `DRIVE` mode (REQ-038, REQ-278). Complexity: O(1).
+ * @param params {{ avoidTolls?: boolean; avoidHighways?: boolean; avoidFerries?: boolean }} Route avoidance flags.
+ * @param travelMode {string} Normalized Routes API travel mode.
+ * @return {Record<string, boolean> | undefined} Route modifiers object or `undefined` when empty.
+ * @throws {Error} When any avoidance flag is requested for a non-driving travel mode.
+ * @satisfies REQ-038, REQ-278
+ */
+function buildRouteModifiers(
+  params: { avoidTolls?: boolean; avoidHighways?: boolean; avoidFerries?: boolean },
+  travelMode: string
+): any {
   const routeModifiers: Record<string, boolean> = {};
 
   if (params.avoidTolls) {
@@ -120,13 +145,18 @@ function buildRouteModifiers(params: { avoidTolls?: boolean; avoidHighways?: boo
   if (params.avoidHighways) {
     routeModifiers.avoidHighways = true;
   }
+  if (params.avoidFerries) {
+    routeModifiers.avoidFerries = true;
+  }
 
   if (Object.keys(routeModifiers).length === 0) {
     return undefined;
   }
 
   if (travelMode !== "DRIVE") {
-    throw new Error('Route modifiers "avoid_tolls" and "avoid_highways" are only supported with mode "driving".');
+    throw new Error(
+      'Route modifiers "avoid_tolls", "avoid_highways", and "avoid_ferries" are only supported with mode "driving".'
+    );
   }
 
   return routeModifiers;
@@ -150,8 +180,15 @@ export class RoutesService {
   }
 
   /**
-   * Compute routes using Routes API.
-   * Returns response compatible with existing DirectionsResponse.data interface.
+   * @brief Computes routes via Google Routes API `directions/v2:computeRoutes`.
+   * @details Supports waypoints, driving-only avoidance modifiers (`avoidTolls`, `avoidHighways`,
+   * `avoidFerries`), `computeAlternativeRoutes` (default `false`), transit-only `transitPreferences`,
+   * and `includeTolls` (`extraComputations: ["TOLLS"]` + `routes.travelAdvisory.tollInfo` field mask).
+   * Complexity: O(routes + intermediates). Side effects: outbound HTTPS POST.
+   * @param params {object} Origin, destination, travel mode, times, intermediates, modifiers, transit preferences, and toll options.
+   * @return {Promise<object>} Normalized routes response with summary, totals, and optional waypoint index.
+   * @throws {Error} On invalid mode-specific options, HTTP error, or zero routes found.
+   * @satisfies DES-009, DES-010, DES-012, REQ-036, REQ-037, REQ-038, REQ-039, REQ-040, REQ-278
    */
   async computeRoutes(params: {
     origin: WaypointInput;
@@ -163,6 +200,10 @@ export class RoutesService {
     optimizeWaypointOrder?: boolean;
     avoidTolls?: boolean;
     avoidHighways?: boolean;
+    avoidFerries?: boolean;
+    computeAlternativeRoutes?: boolean;
+    transitPreferences?: TransitPreferences;
+    includeTolls?: boolean;
     /** What to call the endpoints in error messages. Defaults to the waypoints themselves. */
     originLabel?: string;
     destinationLabel?: string;
@@ -181,7 +222,7 @@ export class RoutesService {
       origin: toWaypoint(params.origin),
       destination: toWaypoint(params.destination),
       travelMode,
-      computeAlternativeRoutes: false,
+      computeAlternativeRoutes: params.computeAlternativeRoutes ?? false,
     };
 
     // routingPreference only valid for DRIVE mode
@@ -192,6 +233,26 @@ export class RoutesService {
     const routeModifiers = buildRouteModifiers(params, travelMode);
     if (routeModifiers) {
       requestBody.routeModifiers = routeModifiers;
+    }
+
+    if (params.transitPreferences) {
+      if (travelMode !== "TRANSIT") {
+        throw new Error('Option "transitPreferences" is only supported with mode "transit".');
+      }
+      const transitPrefs: Record<string, any> = {};
+      if (params.transitPreferences.allowedTravelModes?.length) {
+        transitPrefs.allowedTravelModes = params.transitPreferences.allowedTravelModes;
+      }
+      if (params.transitPreferences.routingPreference) {
+        transitPrefs.routingPreference = params.transitPreferences.routingPreference;
+      }
+      if (Object.keys(transitPrefs).length > 0) {
+        requestBody.transitPreferences = transitPrefs;
+      }
+    }
+
+    if (params.includeTolls) {
+      requestBody.extraComputations = ["TOLLS"];
     }
 
     // Departure/arrival time (only set if explicitly provided — Routes API rejects past timestamps)
@@ -216,12 +277,14 @@ export class RoutesService {
       requestBody.optimizeWaypointOrder = true;
     }
 
+    const fieldMask = params.includeTolls ? COMPUTE_ROUTES_TOLLS_FIELD_MASK : COMPUTE_ROUTES_FIELD_MASK;
+
     const response = await fetchWithRetry(`${ROUTES_API_BASE}/directions/v2:computeRoutes`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "X-Goog-Api-Key": this.apiKey,
-        "X-Goog-FieldMask": COMPUTE_ROUTES_FIELD_MASK,
+        "X-Goog-FieldMask": fieldMask,
       },
       body: JSON.stringify(requestBody),
     });

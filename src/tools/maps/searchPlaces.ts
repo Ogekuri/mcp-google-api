@@ -4,7 +4,7 @@ import { getCurrentApiKey } from "../../utils/requestContext.js";
 
 const NAME = "maps_search_places";
 const DESCRIPTION =
-  "Search for places using a free-text query like 'sushi restaurants in Tokyo' or 'best coffee shops near Central Park'. More flexible than search_nearby — supports natural language queries, optional location bias, server-side rating and cumulative price-level filters (Places API Text Search priceLevels enum), strict type filtering, and open-now filtering. Returns place details including priceRange (raw Money structure), types, businessStatus, rating, userRatingCount and opening hours. Supports pageSize/pageToken pagination (up to 20 per page) and an optional includeRaw mode that attaches the original Places API payload for API-verified validation.";
+  "Search for places using a free-text query like 'sushi restaurants in Tokyo' or 'best coffee shops near Central Park'. More flexible than search_nearby — supports natural language queries, optional locationBias or rectangular locationRestriction (mutually exclusive), regionCode, rankPreference, server-side rating and cumulative price-level filters (Places API Text Search priceLevels enum), strict type filtering, and open-now filtering. Returns place details including priceRange (raw Money structure), types, businessStatus, rating, userRatingCount and opening hours. Supports REST pageSize/pageToken pagination (up to 20 per page, up to 60 total) and an optional includeRaw mode that attaches the original Places API payload for API-verified validation.";
 
 const PRICE_LEVELS = [
   "PRICE_LEVEL_FREE",
@@ -23,7 +23,24 @@ const SCHEMA = {
       radius: z.number().optional().describe("Bias radius in meters (default: 5000)"),
     })
     .optional()
-    .describe("Optional location to bias results toward"),
+    .describe("Optional circular location to bias results toward (mutually exclusive with locationRestriction)"),
+  locationRestriction: z
+    .object({
+      low: z
+        .object({
+          latitude: z.number().describe("Southwest corner latitude"),
+          longitude: z.number().describe("Southwest corner longitude"),
+        })
+        .describe("Southwest bounding corner"),
+      high: z
+        .object({
+          latitude: z.number().describe("Northeast corner latitude"),
+          longitude: z.number().describe("Northeast corner longitude"),
+        })
+        .describe("Northeast bounding corner"),
+    })
+    .optional()
+    .describe("Optional rectangular viewport to strictly restrict results (mutually exclusive with locationBias)"),
   openNow: z.boolean().optional().describe("Only return places that are currently open (server-side filter)"),
   minRating: z.number().optional().describe("Minimum rating filter (1.0 - 5.0), applied server-side by the API"),
   includedType: z
@@ -56,6 +73,11 @@ const SCHEMA = {
     .optional()
     .describe("nextPageToken returned by a previous maps_search_places call, to retrieve the next page of results"),
   languageCode: z.string().optional().describe("Language code for results (e.g., 'en', 'it', 'ja')"),
+  regionCode: z.string().optional().describe("CLDR region code used to format responses (e.g., 'US', 'IT')"),
+  rankPreference: z
+    .enum(["RELEVANCE", "DISTANCE"])
+    .optional()
+    .describe("How to rank results: RELEVANCE (default) or DISTANCE"),
   includeRaw: z
     .boolean()
     .optional()
@@ -73,6 +95,7 @@ async function ACTION(params: any): Promise<{ content: any[]; isError?: boolean 
     const result = await placesSearcher.searchText({
       query: params.query,
       locationBias: params.locationBias,
+      locationRestriction: params.locationRestriction,
       openNow: params.openNow,
       minRating: params.minRating,
       includedType: params.includedType,
@@ -81,6 +104,8 @@ async function ACTION(params: any): Promise<{ content: any[]; isError?: boolean 
       pageSize: params.pageSize,
       pageToken: params.pageToken,
       languageCode: params.languageCode,
+      regionCode: params.regionCode,
+      rankPreference: params.rankPreference,
       includeRaw: params.includeRaw,
     });
 
