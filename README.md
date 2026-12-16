@@ -45,6 +45,7 @@ One configuration file holds every setting; run locally over stdio, share over S
 
 - **21 Google Maps tools** — geocoding, Places API (New) paginated REST text search (`pageSize`/`pageToken`, `locationRestriction`, `rankPreference`, `regionCode`), autocomplete (`maps_autocomplete`), nearby search (`languageCode`, `regionCode`, `rankPreference`), and place details (`languageCode`, `regionCode`), Address Validation (`maps_validate_address`), Places Aggregate / Area Insights (`maps_area_insights`), directions (`avoid_ferries`, `computeAlternativeRoutes`, `transitPreferences`, `includeTolls`), distance matrix, weather, air quality, timezone, elevation, static maps, batch geocode, plus composite tools that chain geocoding, search, details, and routing (full catalog: [docs/TOOLS.md](https://github.com/Ogekuri/mcp-google-api/blob/main/docs/TOOLS.md)).
 - **Two transports** — stdio for locally registered MCP clients and Streamable HTTP at `/mcp` with stateful per-session isolation (or `--stateless` mode) and built-in Cloudflare Tunnel and Cloudflare Access hardening.
+- **MCP identity, discovery, and icons** — advertises canonical `mcp-google-api` (`Google API MCP Server`) metadata with inline PNG icons and concise `instructions` on `initialize` across all transports, serves public MCP Server Card, Web App Manifest, and embedded icon endpoints on HTTP, and ships an MCP Registry manifest ([server.json](https://github.com/Ogekuri/mcp-google-api/blob/main/server.json)).
 - **Linux systemd user service** — `mcp-google-api service` manages `~/.config/systemd/user/mcp-google-api.service` running `start --service`, with `SIGHUP` live configuration reload, `SIGTERM`/`SIGINT` soft-shutdown, `journalctl`-compatible syslog-prefixed logging, and transparent periodic auto-updates (default every 5 minutes).
 - **Single-file configuration** — the Google Maps API key, exposed tools, HTTP host and port, log level, and update settings live in `~/.config/mcp-google-api/config.json`, managed through dedicated commands or the configuration interface; no environment variables.
 - **Per-request credentials** — HTTP requests may override the configured key with the `X-Google-Maps-API-Key` header; sessions that supply it keep their own key, while `Authorization: Bearer` headers are ignored so OAuth 2.1 and reverse-proxy tokens (such as Cloudflare Access Managed OAuth) never collide with or override the Google Maps API key.
@@ -246,6 +247,30 @@ mcp-google-api start \
 - **Session lifecycle and auto-recovery**: idle stateful sessions expire after 30 minutes, concurrent stateful sessions are capped at `1000` (returning HTTP `503` JSON-RPC `-32000` when saturated), and unknown or expired `mcp-session-id` headers return HTTP `404` (JSON-RPC `-32001`, `"Session not found"`), signaling remote MCP clients to automatically reinitialize a fresh session after service restarts or periodic auto-updates.
 - **OAuth 2.1 token isolation and redacted request logs**: `Authorization: Bearer` tokens and Cloudflare Access JWTs are ignored during Google Maps API key resolution and redacted from stderr logs; every `/mcp` request logs a redacted stderr summary (`CF-Ray`, client IP, Access email, status, session ID, duration).
 
+## MCP identity, discovery, and manifest
+
+Across stdio, stateful Streamable HTTP, and `--stateless` HTTP, the server identifies itself as `mcp-google-api` (`Google API MCP Server`). On MCP `initialize`, it returns:
+
+- **`serverInfo`**: `name` (`"mcp-google-api"`), `title` (`"Google API MCP Server"`), `description`, runtime `version`, `websiteUrl`, and inline base64 PNG `icons` (`48x48` and `128x128` `data:image/png;base64,...` URIs) so clients can render icons without extra HTTP fetches or filesystem reads.
+- **`instructions`**: a concise summary of the read-only Google Maps Platform tools exposed by the server.
+
+### Public HTTP discovery and icon endpoints
+
+The Streamable HTTP listener registers public discovery and embedded icon routes ahead of `/mcp` Cloudflare Access JWT verification and `--allowed-origins` / `--allowed-hosts` middleware, so MCP clients, reverse proxies, and browsers can inspect metadata and load icons without authentication:
+
+| Endpoint | Content type & caching | Purpose |
+| --- | --- | --- |
+| `GET /.well-known/mcp/server-card.json` | `application/json`, `public, max-age=3600`, `Vary: Host, X-Forwarded-Proto` | SEP-1649 / SEP-2127 MCP Server Card advertising `serverInfo`, supported MCP protocol versions, `instructions`, Streamable HTTP `/mcp` transport/remotes, `capabilities`, HTTP PNG icon URLs (`48x48`, `128x128`, `192x192`, `512x512`), and advisory `authentication` state |
+| `GET /.well-known/mcp.json` | `application/json`, `public, max-age=3600`, `Vary: Host, X-Forwarded-Proto` | Compatibility alias returning the same MCP Server Card payload |
+| `GET /manifest.webmanifest` | `application/manifest+json`, `public, max-age=3600` | W3C Web App Manifest (`name`: `"Google API MCP Server"`, `short_name`: `"mcp-google-api"`, `start_url: "/mcp"`, `display: "standalone"`, PNG and WebP icons under `/icons/...`) |
+| `GET /favicon.ico` | `image/x-icon`, `public, max-age=86400`, `nosniff` | Multi-resolution favicon (`16x16`, `32x32`, `48x48`) |
+| `GET /apple-touch-icon.png` | `image/png`, `public, max-age=86400`, `nosniff` | Apple touch icon (`180x180`) |
+| `GET /icons/:filename` | `image/png` or `image/webp`, `public, max-age=86400`, `nosniff` | Embedded runtime icons (`icon-{16,32,48,64,96,128,192,256,512}x*.png`, `icon-{192,512}x*.webp`); unknown filenames return HTTP `404` JSON with `Cache-Control: no-store` |
+
+- **Safe URL derivation and advisory auth**: Server Card `transport.url`, `remotes[0].url`, and icon URLs are derived from the sanitized `Host` header and request protocol (falling back to relative paths such as `/mcp` when `Host` is absent or invalid). When Cloudflare Access JWT verification is active on `/mcp`, `authentication` reports `required: true`, `schemes: ["cloudflare-access"]`, and `header: "Cf-Access-Jwt-Assertion"`; otherwise `required: false` and `schemes: []`. Discovery responses never include API keys or secrets.
+- **Self-contained runtime icons**: all 13 runtime icon variants are embedded in the server bundle and served from memory without filesystem reads. Source icons (including the `1024x1024` master) live in `images/icons/`.
+- **MCP Registry manifest (`server.json`)**: the repository root includes [server.json](https://github.com/Ogekuri/mcp-google-api/blob/main/server.json) declaring the MCP Registry entry `io.github.ogekuri/mcp-google-api` (`Google API MCP Server`), PNG icon URLs pointing to `images/icons/`, the `mcp-google-api` npm `npx` stdio package descriptor, and the default local Streamable HTTP remote (`http://127.0.0.1:3000/mcp`).
+
 ## Per-request API keys
 
 On the HTTP transport each request may supply its own Google Maps API key with top priority via the `X-Google-Maps-API-Key` header. Sessions (`mcp-session-id`) that supply `X-Google-Maps-API-Key` keep their session key, while keyless sessions fall back to the configured `apiKey` setting (inheriting live `SIGHUP` reloads). Concurrent clients can therefore use isolated credentials against one server.
@@ -311,6 +336,7 @@ mcp-google-api --uninstall                  # npm uninstall -g mcp-google-api
 
 - [docs/TOOLS.md](https://github.com/Ogekuri/mcp-google-api/blob/main/docs/TOOLS.md) — catalog and parameters of the 21 exposed tools.
 - [docs/CONFIGURATION.md](https://github.com/Ogekuri/mcp-google-api/blob/main/docs/CONFIGURATION.md) — configuration reference: settings file, commands, transports, systemd user service, per-request keys.
+- [server.json](https://github.com/Ogekuri/mcp-google-api/blob/main/server.json) — MCP Registry server manifest (`io.github.ogekuri/mcp-google-api`).
 
 ## Data locations
 
