@@ -22,7 +22,7 @@
 <p align="center">
   <strong>MCP Google API server — Google APIs for AI agents over the <a href="https://modelcontextprotocol.io">Model Context Protocol</a></strong>
   <br>
-  The server exposes Google API families to AI agents over stdio or Streamable HTTP. The currently implemented family is <strong>Google Maps</strong>, providing 18 read-only tools: geocoding and reverse geocoding, Places API (New) text search with server-side filters (<code>priceLevels</code>, <code>minRating</code>, <code>strictTypeFiltering</code>), nearby search with client-side <code>openNow</code> and <code>minRating</code> post-filters, place details, directions, distance matrix, timezone, elevation, weather, air quality, static maps, batch geocode, and the composite tools explore-area, plan-route, compare-places, search-along-route, and local-rank-tracker. Tools are declared read-only, non-destructive, idempotent, and open-world via MCP annotations. On Linux, the server also runs unattended as a <code>systemd --user</code> HTTP service with live configuration reload and transparent periodic auto-updates.
+  The server exposes Google API families to AI agents over stdio or Streamable HTTP. The currently implemented family is <strong>Google Maps</strong>, providing 21 read-only tools: geocoding and reverse geocoding, Places API (New) text search over REST with <code>pageSize</code>/<code>pageToken</code> pagination and server-side filters (<code>priceLevels</code>, <code>minRating</code>, <code>strictTypeFiltering</code>, <code>locationRestriction</code>, <code>rankPreference</code>, <code>regionCode</code>), autocomplete (<code>maps_autocomplete</code>), nearby search (with <code>languageCode</code>, <code>regionCode</code>, <code>rankPreference</code>, plus client-side <code>openNow</code> and <code>minRating</code> post-filters), place details (with <code>languageCode</code> and <code>regionCode</code>), address validation (<code>maps_validate_address</code>), area insights (<code>maps_area_insights</code>), directions (with <code>avoid_ferries</code>, <code>computeAlternativeRoutes</code>, <code>transitPreferences</code>, and <code>includeTolls</code>), distance matrix, timezone, elevation, weather, air quality, static maps, batch geocode, and the composite tools explore-area, plan-route, compare-places, search-along-route, and local-rank-tracker. Tools are declared read-only, non-destructive, idempotent, and open-world via MCP annotations. On Linux, the server also runs unattended as a <code>systemd --user</code> HTTP service with live configuration reload and transparent periodic auto-updates.
 </p>
 
 <p align="center">
@@ -43,7 +43,7 @@
 
 One configuration file holds every setting; run locally over stdio, share over Streamable HTTP, or deploy unattended as a Linux `systemd --user` service.
 
-- **18 Google Maps tools** — geocoding, Places API (New) search and details, directions, distance matrix, weather, air quality, timezone, elevation, static maps, batch geocode, plus composite tools that chain geocoding, search, details, and routing (full catalog: [docs/TOOLS.md](https://github.com/Ogekuri/mcp-google-api/blob/main/docs/TOOLS.md)).
+- **21 Google Maps tools** — geocoding, Places API (New) paginated REST text search (`pageSize`/`pageToken`, `locationRestriction`, `rankPreference`, `regionCode`), autocomplete (`maps_autocomplete`), nearby search (`languageCode`, `regionCode`, `rankPreference`), and place details (`languageCode`, `regionCode`), Address Validation (`maps_validate_address`), Places Aggregate / Area Insights (`maps_area_insights`), directions (`avoid_ferries`, `computeAlternativeRoutes`, `transitPreferences`, `includeTolls`), distance matrix, weather, air quality, timezone, elevation, static maps, batch geocode, plus composite tools that chain geocoding, search, details, and routing (full catalog: [docs/TOOLS.md](https://github.com/Ogekuri/mcp-google-api/blob/main/docs/TOOLS.md)).
 - **Two transports** — stdio for locally registered MCP clients and Streamable HTTP at `/mcp` with stateful per-session isolation (or `--stateless` mode) and built-in Cloudflare Tunnel and Cloudflare Access hardening.
 - **Linux systemd user service** — `mcp-google-api service` manages `~/.config/systemd/user/mcp-google-api.service` running `start --service`, with `SIGHUP` live configuration reload, `SIGTERM`/`SIGINT` soft-shutdown, `journalctl`-compatible syslog-prefixed logging, and transparent periodic auto-updates (default every 5 minutes).
 - **Single-file configuration** — the Google Maps API key, exposed tools, HTTP host and port, log level, and update settings live in `~/.config/mcp-google-api/config.json`, managed through dedicated commands or the configuration interface; no environment variables.
@@ -85,9 +85,11 @@ mcp-google-api snippet                          # print a generic stdio MCP regi
 
 | API to enable | Needed for |
 | --- | --- |
-| **Places API (New)** | Place search and details tools, and the composite tools that use them |
+| **Places API (New)** | `maps_search_places`, `maps_autocomplete`, `maps_search_nearby`, `maps_place_details`, and the composite tools that use them |
+| **Address Validation API** | `maps_validate_address` |
+| **Places Aggregate API** | `maps_area_insights` |
 | **Geocoding API** | `maps_geocode`, `maps_reverse_geocode`, `maps_batch_geocode`, and address resolution |
-| **Routes API** | `maps_directions`, `maps_distance_matrix`, `maps_plan_route`, `maps_search_along_route` |
+| **Routes API** | `maps_directions`, `maps_distance_matrix`, `maps_plan_route`, `maps_compare_places`, `maps_search_along_route` |
 | **Time Zone API** | `maps_timezone` |
 | **Maps Elevation API** | `maps_elevation` |
 | **Maps Static API** | `maps_static_map` |
@@ -120,7 +122,7 @@ Every setting is persisted in `~/.config/mcp-google-api/config.json` through ded
 | Command | Field | Purpose |
 | --- | --- | --- |
 | `mcp-google-api api-key <key>` | `apiKey` | Validate (20-50 characters: letters, digits, hyphens, underscores) and persist the Google Maps API key; masked in every report and log line |
-| `mcp-google-api tools <names\|*>` | `enabledTools` | Restrict the exposed tools with a comma-separated list, e.g. `maps_geocode,maps_search_places`; `*` exposes all 18 tools; unknown names are rejected; a persisted list matching zero tools falls back to the full set with an error log |
+| `mcp-google-api tools <names\|*>` | `enabledTools` | Restrict the exposed tools with a comma-separated list, e.g. `maps_geocode,maps_search_places`; `*` exposes all 21 tools; unknown names are rejected; a persisted list matching zero tools falls back to the full set with an error log |
 | `mcp-google-api host <host>` | `host` | HTTP bind host (default `127.0.0.1` loopback; `0.0.0.0` for all interfaces) |
 | `mcp-google-api port <port>` | `port` | HTTP listen port, integer 1-65535 (default `3000`) |
 | `mcp-google-api auto-update <enable\|disable\|1\|0>` | `autoUpdate` | Enable or disable startup update checks and periodic `--service` auto-updates (default `true`) |
@@ -181,7 +183,7 @@ mcp-google-api run --stdio                      # alias of start
 | API key | resolved once at startup from the persisted `apiKey` setting; startup fails without one | per-request `X-Google-Maps-API-Key` header, then the session key, then the configured setting (`Authorization: Bearer` headers are ignored for OAuth 2.1 / reverse-proxy compatibility); startup only warns without one |
 | Typical use | locally registered MCP clients launching the server directly | remote, multi-client, or unattended background (`--service`) access to one shared server, isolated per `mcp-session-id` or per request (`--stateless`) |
 
-Use **stdio** when a local MCP client launches the server from its own configuration. Use **Streamable HTTP** when several clients, local or remote, share one server instance. Both transports expose the same 18 tools.
+Use **stdio** when a local MCP client launches the server from its own configuration. Use **Streamable HTTP** when several clients, local or remote, share one server instance. Both transports expose the same 21 tools.
 
 ## Systemd user service (Linux)
 
@@ -307,7 +309,7 @@ mcp-google-api --uninstall                  # npm uninstall -g mcp-google-api
 
 ## Reference documents
 
-- [docs/TOOLS.md](https://github.com/Ogekuri/mcp-google-api/blob/main/docs/TOOLS.md) — catalog and parameters of the 18 exposed tools.
+- [docs/TOOLS.md](https://github.com/Ogekuri/mcp-google-api/blob/main/docs/TOOLS.md) — catalog and parameters of the 21 exposed tools.
 - [docs/CONFIGURATION.md](https://github.com/Ogekuri/mcp-google-api/blob/main/docs/CONFIGURATION.md) — configuration reference: settings file, commands, transports, systemd user service, per-request keys.
 
 ## Data locations
@@ -322,7 +324,6 @@ mcp-google-api --uninstall                  # npm uninstall -g mcp-google-api
 - `maps_search_nearby` may return fewer than 20 results when the client-side `openNow` and `minRating` filters discard matches after the query.
 - `maps_static_map` does not enforce the documented 640x640 maximum size; only the 16384-character URL limit is enforced.
 - Transit routing has regional coverage gaps (notably Japan and India), surfaced as errors or warnings rather than fallbacks.
-- `maps_search_places` forwards `pageToken`, but the Places SDK silently drops it, so pagination has no server-side effect. `nextPageToken` is still returned when the API provides it.
 
 # License
 
