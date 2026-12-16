@@ -47,7 +47,7 @@ One configuration file holds every setting; run locally over stdio, share over S
 - **Two transports** — stdio for locally registered MCP clients and Streamable HTTP at `/mcp` with per-session isolation.
 - **Linux systemd user service** — `mcp-google-api service` manages `~/.config/systemd/user/mcp-google-api.service` running `start --service`, with `SIGHUP` live configuration reload, `SIGTERM`/`SIGINT` soft-shutdown, `journalctl`-compatible syslog-prefixed logging, and transparent periodic auto-updates (default every 5 minutes).
 - **Single-file configuration** — the Google Maps API key, exposed tools, HTTP host and port, log level, and update settings live in `~/.config/mcp-google-api/config.json`, managed through dedicated commands or the configuration interface; no environment variables.
-- **Per-request credentials** — HTTP requests may override the configured key with the `X-Google-Maps-API-Key` or `Authorization: Bearer` header; each session keeps its own key.
+- **Per-request credentials** — HTTP requests may override the configured key with the `X-Google-Maps-API-Key` header; sessions that supply it keep their own key, while `Authorization: Bearer` headers are ignored so OAuth 2.1 and reverse-proxy tokens (such as Cloudflare Access Managed OAuth) never collide with or override the Google Maps API key.
 - **Standalone CLI** — `doctor` self-checks, `exec` one-shot tool calls, `batch-geocode` with bounded concurrency, and generic `snippet` registration JSON (stdio or Streamable HTTP).
 - **Automatic updates** — compares the running version against the npm registry at startup (stderr only, never blocks startup, on by default), polls periodically in `--service` mode for transparent self-updates, plus `--ver`, `--upgrade`, and `--uninstall` management commands.
 
@@ -177,7 +177,7 @@ mcp-google-api run --stdio                      # alias of start
 |---|---|---|
 | Launch | `mcp-google-api start --stdio` (or `run --stdio`) | `mcp-google-api start` (or `run`), with optional `--host`, `--port`, or `--service` |
 | Channel | JSON-RPC 2.0 frames over stdin and stdout; stdout carries only protocol traffic, diagnostics go to stderr | HTTP POST, GET, and DELETE on `http://<host>:<port>/mcp`; GET serves SSE for server-to-client notifications |
-| API key | resolved once at startup from the persisted `apiKey` setting; startup fails without one | per-request `X-Google-Maps-API-Key` or `Authorization: Bearer` header, then the session key, then the configured setting; startup only warns without one |
+| API key | resolved once at startup from the persisted `apiKey` setting; startup fails without one | per-request `X-Google-Maps-API-Key` header, then the session key, then the configured setting (`Authorization: Bearer` headers are ignored for OAuth 2.1 / reverse-proxy compatibility); startup only warns without one |
 | Typical use | locally registered MCP clients launching the server directly | remote, multi-client, or unattended background (`--service`) access to one shared server, each client isolated by its `mcp-session-id` |
 
 Use **stdio** when a local MCP client launches the server from its own configuration. Use **Streamable HTTP** when several clients, local or remote, share one server instance. Both transports expose the same 18 tools.
@@ -217,9 +217,21 @@ journalctl --user -u mcp-google-api -f
 - **Journald logging**: all diagnostics write to stderr with secret masking and ANSI codes stripped. Under systemd (`JOURNAL_STREAM` set), log lines carry syslog severity prefixes (`<7>` debug, `<6>` info, `<4>` warn, `<3>` error) so `journalctl` classifies severities accurately; outside journald, lines carry UTC ISO-8601 timestamps.
 - **Transparent periodic auto-update**: in `--service` mode, when `autoUpdate` is `true` (default), the service checks the npm registry every `autoUpdateIntervalMinutes` minutes (default `5`, configurable `1-1440`), bypassing the 24-hour startup idle cache. When running from a global npm install and a newer version is published, it runs `npm install -g mcp-google-api@latest` asynchronously without blocking active HTTP requests, logs the version transition, and performs a soft-shutdown exiting `0` so systemd (`Restart=always`) starts the newly installed version automatically. Local source checkouts skip self-installation with a warning; network or npm failures are logged while the current service continues serving uninterrupted.
 
+### Reverse proxy and Cloudflare Tunnel (OAuth 2.1)
+
+The Streamable HTTP listener is ready to sit behind a local reverse proxy such as `cloudflared` (Cloudflare Tunnel) with Cloudflare Access Managed OAuth (OAuth 2.1):
+
+- **Loopback bind and ingress**: keep the default `127.0.0.1` loopback bind so only the local tunnel daemon reaches the server directly, and point tunnel ingress to `http://127.0.0.1:<port>` (for example `http://127.0.0.1:3000`). Express disables `x-powered-by`, trusts loopback proxy headers (`trust proxy = "loopback"`), and accepts the external `Host` header forwarded by `cloudflared`.
+- **Origin health probes**: `GET /health` responds with `Cache-Control: no-store`, returning HTTP `200` (`{"status":"ok"}`) while serving and HTTP `503` (`{"status":"shutting_down"}` with `Connection: close`) during soft-shutdown.
+- **Keep-alive and SSE streaming**: the HTTP server sets `keepAliveTimeout` (`95s`) and `headersTimeout` (`96s`) above Cloudflare Tunnel's default 90-second origin keep-alive timeout to avoid keep-alive race HTTP 502 errors, while `GET /mcp` SSE streams use built-in keep-alive streaming with `Cache-Control: no-cache, no-transform` and `X-Accel-Buffering: no`.
+- **Session auto-recovery**: unknown or expired `mcp-session-id` headers return HTTP `404` (JSON-RPC `-32001`, `"Session not found"`), signaling remote MCP clients to automatically reinitialize a fresh session after service restarts or periodic auto-updates.
+- **OAuth 2.1 token isolation**: `Authorization: Bearer` tokens and Cloudflare Access JWTs are ignored during Google Maps API key resolution and redacted from stderr logs.
+
 ## Per-request API keys
 
-On the HTTP transport each request may supply its own key with top priority: the `X-Google-Maps-API-Key` header, or an `Authorization: Bearer <key>` header. Each session (`mcp-session-id`) keeps its session key; the configured `apiKey` setting is the fallback. Concurrent clients can therefore use isolated credentials against one server.
+On the HTTP transport each request may supply its own Google Maps API key with top priority via the `X-Google-Maps-API-Key` header. Sessions (`mcp-session-id`) that supply `X-Google-Maps-API-Key` keep their session key, while keyless sessions fall back to the configured `apiKey` setting (inheriting live `SIGHUP` reloads). Concurrent clients can therefore use isolated credentials against one server.
+
+HTTP `Authorization` headers (including `Authorization: Bearer <token>`) are intentionally ignored during Google Maps API key resolution and redacted from stderr logs, so OAuth 2.1 or reverse-proxy authentication tokens (such as Cloudflare Access Managed OAuth) never collide with or override the configured Google Maps API key.
 
 ## Diagnostics
 
