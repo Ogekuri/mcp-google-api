@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.30.0](https://github.com/Ogekuri/mcp-google-api/compare/v0.29.0..v0.30.0) - 2026-12-16
+### 🚜  Changes
+- BREAKING CHANGE: harden Streamable HTTP for reverse proxy and OAuth 2.1 [useReq] *(http)*
+
+### 📚  Documentation
+- document Cloudflare Tunnel and OAuth 2.1 HTTP updates [useReq] *(readme)*
+
 ## [0.29.0](https://github.com/Ogekuri/mcp-google-api/compare/v0.28.0..v0.29.0) - 2026-12-16
 ### ⛰️  Features
 - Add .usereq.conf file.
@@ -792,6 +799,7 @@
 - \[0.27.0\]: https://github.com/Ogekuri/mcp-google-api/releases/tag/v0.27.0
 - \[0.28.0\]: https://github.com/Ogekuri/mcp-google-api/releases/tag/v0.28.0
 - \[0.29.0\]: https://github.com/Ogekuri/mcp-google-api/releases/tag/v0.29.0
+- \[0.30.0\]: https://github.com/Ogekuri/mcp-google-api/releases/tag/v0.30.0
 
 [0.2.0]: https://github.com/Ogekuri/mcp-google-api/releases/tag/v0.2.0
 [0.3.0]: https://github.com/Ogekuri/mcp-google-api/compare/v0.2.0..v0.3.0
@@ -820,3 +828,4 @@
 [0.27.0]: https://github.com/Ogekuri/mcp-google-api/compare/v0.26.0..v0.27.0
 [0.28.0]: https://github.com/Ogekuri/mcp-google-api/compare/v0.27.0..v0.28.0
 [0.29.0]: https://github.com/Ogekuri/mcp-google-api/compare/v0.28.0..v0.29.0
+[0.30.0]: https://github.com/Ogekuri/mcp-google-api/compare/v0.29.0..v0.30.0
