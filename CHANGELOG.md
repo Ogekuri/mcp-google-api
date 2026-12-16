@@ -1,16 +1,23 @@
 # Changelog
 
-## [0.28.1](https://github.com/Ogekuri/mcp-google-api/compare/v0.28.0..v0.28.1) - 2026-12-16
+## [0.29.0](https://github.com/Ogekuri/mcp-google-api/compare/v0.28.0..v0.29.0) - 2026-12-16
 ### ⛰️  Features
 - Add .usereq.conf file.
 
 ### 🚜  Changes
+- BREAKING CHANGE: drop CLI installers and add systemd service and auto-update [useReq] *(cli)*
+  Remove CLI-agent registration targets (antigravity, claude, codex, copilot, openclaw, opencode, pi), commands (enable, disable, install, uninstall, show), settings.enabled, and post-upgrade CLI install refresh with no backward-compatibility shims.
+  Add systemd user service management (service install/uninstall/status/start/stop/restart/reload/unit), unattended service runtime (start --service, soft-shutdown, SIGHUP live config reload, journald-compatible Logger, signal-forwarding bin launcher), and periodic non-blocking service auto-update (default 5 min).
+  Fix pre-existing srs-lint errors, update REQUIREMENTS.md, WORKFLOW.md, REFERENCES.md, docs/CONFIGURATION.md, release tarball, and unit tests.
 - write the OpenCode V2 mcp.servers entry [useReq] *(cliTargets)*
   Defect: mcp-google-api <= 0.28.0 registered opencode under the JSON mcp map without type, which OpenCode V2 rejects, so the server was never exposed.
   Requirements: REQ-112/REQ-114/REQ-115/REQ-232/REQ-237/REQ-238/REQ-241, LIM-010, and TST-036 updated with stable IDs; the other six targets are unchanged.
   Source: install writes mcp.servers.mcp-google-api as { "type": "local", "command": [...] } with absolute paths and no other key, removes the matching legacy mcp entry surgically, and uninstall removes both positions; show decodes both stored shapes and marks a legacy-position entry STALE.
   Tests: registrationBinding suite 18/18, npm test 237/237; the six other targets are byte-identical to the previous sources.
   Docs: README.md, docs/CONFIGURATION.md, CHANGELOG.md, WORKFLOW.md, and REFERENCES.md refreshed.
+
+### 📚  Documentation
+- align README with systemd service and generic snippets [useReq] *(readme)*
 
 ## [0.28.0](https://github.com/Ogekuri/mcp-google-api/compare/v0.27.0..v0.28.0) - 2026-12-11
 ### 🚜  Changes
@@ -784,7 +791,7 @@
 - \[0.26.0\]: https://github.com/Ogekuri/mcp-google-api/releases/tag/v0.26.0
 - \[0.27.0\]: https://github.com/Ogekuri/mcp-google-api/releases/tag/v0.27.0
 - \[0.28.0\]: https://github.com/Ogekuri/mcp-google-api/releases/tag/v0.28.0
-- \[0.28.1\]: https://github.com/Ogekuri/mcp-google-api/releases/tag/v0.28.1
+- \[0.29.0\]: https://github.com/Ogekuri/mcp-google-api/releases/tag/v0.29.0
 
 [0.2.0]: https://github.com/Ogekuri/mcp-google-api/releases/tag/v0.2.0
 [0.3.0]: https://github.com/Ogekuri/mcp-google-api/compare/v0.2.0..v0.3.0
@@ -812,4 +819,4 @@
 [0.26.0]: https://github.com/Ogekuri/mcp-google-api/compare/v0.25.0..v0.26.0
 [0.27.0]: https://github.com/Ogekuri/mcp-google-api/compare/v0.26.0..v0.27.0
 [0.28.0]: https://github.com/Ogekuri/mcp-google-api/compare/v0.27.0..v0.28.0
-[0.28.1]: https://github.com/Ogekuri/mcp-google-api/compare/v0.28.0..v0.28.1
+[0.29.0]: https://github.com/Ogekuri/mcp-google-api/compare/v0.28.0..v0.29.0
