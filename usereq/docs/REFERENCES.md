@@ -35,23 +35,23 @@
     └── utils
         ├── apiKeyManager.ts
         ├── autoUpdate.ts
-        ├── cliInstaller.ts
         ├── cliSettings.ts
-        ├── cliShow.ts
-        ├── cliTargets.ts
         ├── clientSnippets.ts
         ├── configCli.ts
         ├── configRenderer.ts
         ├── configResolver.ts
         ├── configSchema.ts
         ├── configView.ts
-        ├── installedLauncher.ts
+        ├── logger.ts
         ├── requestContext.ts
+        ├── serviceManager.ts
+        ├── serviceRuntime.ts
+        ├── serviceUpdater.ts
         ├── toolProfiles.ts
         └── upgradeManager.ts
 ```
 
-# cli.ts | TypeScript | 1977L | 42 symbols | 22 imports | 74 comments
+# cli.ts | TypeScript | 1720L | 37 symbols | 20 imports | 65 comments
 > Path: `src/cli.ts`
 
 ## Imports
@@ -70,25 +70,23 @@ import { createInterface } from "readline";
 import { checkVersionIdle, parseManagementCommand, parseUpgradeChannel, parseUpgradeForce, runManagementCommand } from "./utils/upgradeManager.js";
 import {
 import { describeToolsProfile } from "./utils/toolProfiles.js";
-import { renderClientSnippet, type SnippetClient, type SnippetOptions } from "./utils/clientSnippets.js";
+import { renderClientSnippet, type SnippetOptions } from "./utils/clientSnippets.js";
 import { ApiKeyManager } from "./utils/apiKeyManager.js";
 import { loadCliSettings, loadConfiguredApiKey, saveCliSettings } from "./utils/cliSettings.js";
-import { resolveCliTarget, supportedCliNames, type McpServerRegistration } from "./utils/cliTargets.js";
-import {
-import {
-import { buildCliShowReport } from "./utils/cliShow.js";
 import { CONFIG_CLI_USAGE, runConfigCommandIfMatched } from "./utils/configCli.js";
+import { SERVICE_ACTIONS, runServiceCommand, type ServiceAction } from "./utils/serviceManager.js";
+import { startServiceRuntime } from "./utils/serviceRuntime.js";
 ```
 
 ## Definitions
 
-### iface `export interface ServerStartupOutcome` (L52-56)
+### iface `export interface ServerStartupOutcome` (L42-46)
 - @brief Aggregated HTTP startup result across all configured server instances.
 - @details `started`/`failed` count per instance; `servers` holds only the
 instances that are listening, so a zero-length array with `started === 0`
 is the reliable-failure signal consumed by the default command (REQ-095).
 
-### fn `export async function startServer(port: number, apiKey?: string, host: string = "127.0.0.1"): Promise<ServerStartupOutcome>` (L76-133)
+### fn `export async function startServer(port: number, apiKey?: string, host: string = "127.0.0.1"): Promise<ServerStartupOutcome>` (L66-123)
 - @brief Starts every configured HTTP MCP server instance and reports the outcome.
 - @details Validates the requested listen port (integer 1-65535), skips the
 invalid instance with remediation guidance while marking it failed
@@ -106,9 +104,9 @@ diagnostics identify the application as `MCP Google API server`
 - @see installShutdownHandlers
 - @satisfies REQ-008, REQ-009, REQ-096, REQ-165
 
-- type `export type ShutdownExitHook = (code: number) => void;` (L136)
+- type `export type ShutdownExitHook = (code: number) => void;` (L126)
 - @brief Exit hook signature used by the shutdown handler.
-### fn `export function createShutdownHandler(servers: readonly BaseMcpServer[], exitHook: ShutdownExitHook = (code) => process.exit(code)): (signal: string) => Promise<void>` (L150-164)
+### fn `export function createShutdownHandler(servers: readonly BaseMcpServer[], exitHook: ShutdownExitHook = (code) => process.exit(code)): (signal: string) => Promise<void>` (L140-154)
 - @brief Builds a one-shot orderly shutdown handler for HTTP server instances.
 - @details On first invocation it stops every given server via
 `stopHttpServer()` (transport close + socket close, errors tolerated) and
@@ -120,7 +118,7 @@ signals never double-stop. Complexity O(servers).
 - @see stopHttpServer
 - @satisfies REQ-096
 
-### fn `export function installShutdownHandlers(servers: readonly BaseMcpServer[]): void` (L176-180)
+### fn `export function installShutdownHandlers(servers: readonly BaseMcpServer[]): void` (L166-170)
 - @brief Registers SIGINT/SIGTERM handlers that orderly-stop the given servers.
 - @details Wraps `createShutdownHandler` and attaches it to both signals so
 Ctrl-C and terminate requests close all HTTP sessions and the listening
@@ -130,32 +128,32 @@ socket before process exit (REQ-096). Complexity O(1).
 - @see createShutdownHandler
 - @satisfies REQ-096
 
-- type `type ExecFailureResponse = {` (L205)
-### iface `interface ExecOutput` (L210-212)
+- type `type ExecFailureResponse = {` (L195)
+### iface `interface ExecOutput` (L200-202)
 
-### iface `interface ExecStreams` (L214-217)
+### iface `interface ExecStreams` (L204-207)
 
-- type `type ExecToolRunner = (toolName: string, params: any, apiKey: string) => Promise<unknown>;` (L219)
-- type `export type DoctorCheck = {` (L221)
-- type `export type DoctorReport = {` (L227)
-- type `type DoctorToolRunner = (toolName: string, params: any, apiKey: string) => Promise<unknown>;` (L234)
-### fn `function isExecFailureResponse(result: unknown): result is ExecFailureResponse` (L236-243)
+- type `type ExecToolRunner = (toolName: string, params: any, apiKey: string) => Promise<unknown>;` (L209)
+- type `export type DoctorCheck = {` (L211)
+- type `export type DoctorReport = {` (L217)
+- type `type DoctorToolRunner = (toolName: string, params: any, apiKey: string) => Promise<unknown>;` (L224)
+### fn `function isExecFailureResponse(result: unknown): result is ExecFailureResponse` (L226-233)
 
-### fn `function getExecFailureMessage(toolName: string, result: ExecFailureResponse): string` (L245-253)
+### fn `function getExecFailureMessage(toolName: string, result: ExecFailureResponse): string` (L235-243)
 
-### fn `export async function execTool(toolName: string, params: any, apiKey: string): Promise<any>` (L255-369)
+### fn `export async function execTool(toolName: string, params: any, apiKey: string): Promise<any>` (L245-359)
 
-### fn `export async function runExecCommand(toolName: string, params: any, apiKey: string, runner: ExecToolRunner = execTool, streams: ExecStreams = { stdout: process.stdout, stderr: process.stderr }` (L379-384)
+### fn `export async function runExecCommand(toolName: string, params: any, apiKey: string, runner: ExecToolRunner = execTool, streams: ExecStreams = { stdout: process.stdout, stderr: process.stderr }` (L369-374)
 
-- type `export type DoctorProbeId = "geocoding" | "places-new" | "routes";` (L404)
+- type `export type DoctorProbeId = "geocoding" | "places-new" | "routes";` (L394)
 - @brief Selectable live-probe identifier used by `doctor --live --probes`.
-### iface `export interface DoctorLiveProbe` (L407-412)
+### iface `export interface DoctorLiveProbe` (L397-402)
 - @brief Static definition of one billable live probe executed by doctor.
 
-### iface `export interface DoctorProbesParseResult` (L444-447)
+### iface `export interface DoctorProbesParseResult` (L434-437)
 - @brief Parsed `--probes` CLI value: either valid probe ids or an error.
 
-### fn `export function parseDoctorProbes(raw: string | undefined): DoctorProbesParseResult` (L459-481)
+### fn `export function parseDoctorProbes(raw: string | undefined): DoctorProbesParseResult` (L449-471)
 - @brief Parses the raw `--probes` CLI string into validated probe ids.
 - @details `undefined` input -> `{ probes: undefined }` (probe all three,
 legacy `--live` behavior). Splits on commas, trims, lowercases, maps through
@@ -165,13 +163,13 @@ with a remediation error. Complexity O(n) in items; pure.
 - @return {DoctorProbesParseResult} Validated ids, or `error` describing the invalid input.
 - @satisfies REQ-091
 
-### iface `export interface DoctorOptions` (L489-494)
+### iface `export interface DoctorOptions` (L479-484)
 - @brief Injectable doctor dependencies for deterministic testing.
 - @details `nodeVersion` overrides `process.versions.node`; `config` overrides
 environment-derived runtime configuration; `allToolNames` overrides the
 registered tool-name registry used by the profile check.
 
-### fn `export async function runDoctor(packageVersion: string, apiKey: string | undefined, live = false, runner: DoctorToolRunner = execTool, options: DoctorOptions = {}` (L518-523)
+### fn `export async function runDoctor(packageVersion: string, apiKey: string | undefined, live = false, runner: DoctorToolRunner = execTool, options: DoctorOptions = {}` (L508-513)
 - @brief Runs the readiness self-check decoupled from server startup.
 - @details Local checks (zero network calls): Node major >=
 `NODE_ENGINE_FLOOR` (24, aligned with `package.json` `engines`, REQ-070),
@@ -193,7 +191,7 @@ to the exit code.
 - @see describeToolsProfile
 - @satisfies REQ-070, REQ-071, REQ-072, REQ-089, REQ-090, REQ-091
 
-### fn `export function runSnippetCommand(options: SnippetOptions, streams: ExecStreams = { stdout: process.stdout, stderr: process.stderr }` (L633-635)
+### fn `export function runSnippetCommand(options: SnippetOptions, streams: ExecStreams = { stdout: process.stdout, stderr: process.stderr }` (L623-625)
 - @brief Renders a client registration snippet and routes output per PRJ-008.
 - @details Delegates JSON construction to `renderClientSnippet`, writes the
 snippet JSON to `stdout` and each guidance note to `stderr` so stdout stays
@@ -205,43 +203,22 @@ JSON stderr error with exit code 1. Complexity O(1).
 - @see renderClientSnippet
 - @satisfies PRJ-010, REQ-092, REQ-093
 
-### fn `export function runEnableDisableCliCommand(name: string, enable: boolean, options: { home?: string; streams?: ExecStreams } = {}` (L670-673)
-- @brief Enables or disables one supported CLI in the persisted settings.
-- @details Resolves the CLI adapter case-insensitively; unsupported names
-exit 2 with a JSON stderr error listing supported names (REQ-110).
-Idempotent: enabling an enabled CLI and disabling a disabled CLI succeed
-without rewriting the settings file (REQ-111). Success prints a
-human-readable stdout confirmation naming the resolved CLI and the
-resulting enabled state (REQ-184, human-readable exception to PRJ-008).
-- @param name {string} CLI name from the command line.
-- @param enable {boolean} True to enable; false to disable.
-- @param options {object} `{ home?, streams? }`; streams default to process streams.
-- @return {number} Exit code: 0 on success, 2 for an unsupported CLI.
-- @see loadCliSettings
-- @see saveCliSettings
-- @satisfies REQ-110, REQ-111, REQ-184
-
-### fn `export function runApiKeyCommand(key: string | undefined, options: { home?: string; streams?: ExecStreams; launcher?: McpServerRegistration; absoluteLauncher?: McpServerRegistration; }` (L717-724)
-- @brief Saves the Google Maps API key in the persisted settings and refreshes enabled-CLI registrations.
+### fn `export function runApiKeyCommand(key: string | undefined, options: { home?: string; streams?: ExecStreams; } = {}` (L659-664)
+- @brief Saves the Google Maps API key in the persisted settings file.
 - @details Validates the key first (REQ-020 format via `ApiKeyManager`),
 rejecting empty, whitespace-only, or malformed input with a human-readable
 stderr error and non-zero exit before any write (REQ-137); persists the key
-as the settings `apiKey` field atomically (REQ-136, DES-023); then runs the
-install operation for every enabled CLI with REQ-116 and REQ-119 semantics
-(REQ-138). Prints a human-readable
-operation report on stdout (REQ-139,
-human-readable exception to PRJ-008): the configured-key confirmation with
-the DES-016 masked key, then one line per processed CLI with its install
-result, or the enable hint when zero CLIs are enabled.
+as the settings `apiKey` field atomically (REQ-136, DES-023); then prints a
+human-readable confirmation stating the DES-016 masked key on stdout (REQ-139,
+human-readable exception to PRJ-008).
 - @param key {string | undefined} Raw key argument from the command line.
-- @param options {object} `{ home?, streams?, launcher?, absoluteLauncher? }`; streams default to process streams.
-- @return {number} Exit code: 0 on success or zero enabled CLIs, 1 on validation, persistence, or install failure.
+- @param options {object} `{ home?, streams? }`; streams default to process streams.
+- @return {number} Exit code: 0 on success, 1 on validation or persistence failure.
 - @see loadCliSettings
 - @see saveCliSettings
-- @see installEnabledCliResources
-- @satisfies REQ-136, REQ-137, REQ-138, REQ-139
+- @satisfies REQ-136, REQ-137, REQ-139
 
-### fn `export function runAutoUpdateCommand(rawState: string | undefined, options: { home?: string; streams?: ExecStreams } = {}` (L787-789)
+### fn `export function runAutoUpdateCommand(rawState: string | undefined, options: { home?: string; streams?: ExecStreams } = {}` (L703-705)
 - @brief Enables or disables the automatic update check in the persisted settings.
 - @details Accepts `enable`, `disable`, `1`, `0` case-insensitively (REQ-148)
 and persists the resolved boolean into the settings `autoUpdate` field
@@ -256,7 +233,7 @@ error listing the accepted values and persists nothing (REQ-151).
 - @see saveCliSettings
 - @satisfies REQ-148, REQ-149, REQ-150, REQ-151
 
-### fn `export function runToolsCommand(raw: string | undefined, options: { home?: string; streams?: ExecStreams } = {}` (L832-834)
+### fn `export function runToolsCommand(raw: string | undefined, options: { home?: string; streams?: ExecStreams } = {}` (L748-750)
 - @brief Persists the enabled-tool allowlist via the `tools` command.
 - @details Accepts a comma-separated tool-name list or the literal `*`
 (full set). Unknown names, empty items only, or a missing value print a
@@ -271,7 +248,7 @@ confirmation is printed. Complexity O(n + m).
 - @see saveCliSettings
 - @satisfies REQ-167
 
-### fn `export function runHostCommand(raw: string | undefined, options: { home?: string; streams?: ExecStreams } = {}` (L889-891)
+### fn `export function runHostCommand(raw: string | undefined, options: { home?: string; streams?: ExecStreams } = {}` (L805-807)
 - @brief Persists the HTTP bind host via the `host` command.
 - @details Rejects missing or whitespace-only values with a human-readable
 stderr error, persisting nothing (REQ-168); a valid non-empty hostname is
@@ -284,7 +261,7 @@ human-readable stdout confirmation is printed. Complexity O(1).
 - @see saveCliSettings
 - @satisfies REQ-168
 
-### fn `export function runPortCommand(raw: string | undefined, options: { home?: string; streams?: ExecStreams } = {}` (L925-927)
+### fn `export function runPortCommand(raw: string | undefined, options: { home?: string; streams?: ExecStreams } = {}` (L841-843)
 - @brief Persists the HTTP listen port via the `port` command.
 - @details Rejects missing or non-integer values outside 1..65535 with a
 human-readable stderr error, persisting nothing (REQ-169); a valid port is
@@ -297,59 +274,7 @@ human-readable stdout confirmation is printed. Complexity O(1).
 - @see saveCliSettings
 - @satisfies REQ-169
 
-### fn `function resolveGlobalInstallLauncher():` (L965-979)
-- @brief Resolve the global launcher required by install-kind commands.
-- @details Runs `resolveInstalledLauncher` and then classifies the running
-package root (`<module dir>/..`) through `describeEntrypointBinding`: a
-source checkout or an npm `_npx` cache copy refuses registration
-(REQ-235), and an unresolvable or absent global root refuses as well
-(REQ-236). Every refusal names `npm install -g mcp-google-api@latest`. The
-resolved launcher is returned in both path forms so the opencode entry
-keeps absolute paths whatever `--home` overrides the configuration root
-(REQ-238).
-- @return {{ launcher?: McpServerRegistration; absoluteLauncher?: McpServerRegistration; error?: string }} Launcher in both path forms or refusal diagnostic.
-- @note Complexity O(1) plus one child round-trip. Pure decision logic.
-- @see resolveInstalledLauncher
-- @see describeEntrypointBinding
-- @satisfies REQ-235, REQ-236, REQ-238
-
-### fn `function reportLauncherRefusal(error: string): number` (L991-994)
-- @brief Report an install-kind launcher refusal on stderr.
-- @details Writes exactly one JSON object carrying the diagnostic and the
-global-refresh remediation command, reserving stdout for the normal report,
-and returns exit code 1 (REQ-235, REQ-236).
-- @param error {string} Refusal diagnostic produced by the launcher resolution.
-- @return {number} Exit code 1.
-- @note Complexity O(n) in message length.
-- @satisfies REQ-235, REQ-236
-
-### fn `export function runInstallUninstallCommand(operation: "install" | "uninstall", options: { home?: string; streams?: ExecStreams; launcher?: McpServerRegistration; absoluteLauncher?: McpServerRegistration; }` (L1012-1019)
-- @brief Shared handler for the `install` and `uninstall` commands.
-- @details Runs the requested operation over every enabled CLI and prints a
-human-readable per-CLI activity report on stdout (REQ-166): one header
-line `mcp-google-api <operation> report:`, one indented line per processed
-CLI stating the server registration outcome, and an `Errors:` block
-listing every collected diagnostic; exits 1 when any per-CLI failure was
-collected (REQ-116). With zero enabled CLIs prints the enable hint and
-exits 0 (REQ-119).
-- @param operation {"install" | "uninstall"} Requested reciprocal operation.
-- @param options {object} `{ home?, streams?, launcher?, absoluteLauncher? }`.
-- @return {number} Exit code: 0 on success or zero enabled CLIs, 1 on failures.
-- @see installEnabledCliResources
-- @see uninstallEnabledCliResources
-- @satisfies REQ-114, REQ-115, REQ-116, REQ-119, REQ-166
-
-### fn `export function runShowCommand(options: { home?: string; streams?: ExecStreams; launcher?: McpServerRegistration }` (L1067-1068)
-- @brief Prints the CLI Configuration and Installation Status tables.
-- @details Delegates rendering to `buildCliShowReport` and writes the report
-text to stdout (human-readable exception to PRJ-008). Render failures
-surface as a JSON stderr error with exit code 1.
-- @param options {object} `{ home?, streams? }`.
-- @return {number} Exit code: 0 on success, 1 on a report failure.
-- @see buildCliShowReport
-- @satisfies REQ-117, REQ-118, REQ-119
-
-### fn `function isEntryMainModule(): boolean` (L1104-1114)
+### fn `function isEntryMainModule(): boolean` (L887-897)
 - @brief Detects whether this module is the process main module.
 - @details Compares the REAL paths of both sides after symlink resolution:
 `realpathSync(process.argv[1])` versus the real path of this module
@@ -368,10 +293,9 @@ metadata lookups; no side effects.
 - @return {boolean} True when this module was launched as the main module.
 - @satisfies PRJ-003
 
-### fn `export function describeUndispatchedServerStart(args: readonly string[]): string | undefined` (L1132-1143)
+### fn `export function describeUndispatchedServerStart(args: readonly string[]): string | undefined` (L914-925)
 - @brief Detects a stdio server-start argv shape that the entry gate skipped.
-- @details Matches the registered MCP-client stdio launch shape (REQ-114
-launcher `npx -y mcp-google-api start --stdio`): the post-entry argument
+- @details Matches the MCP-client stdio launch shape: the post-entry argument
 vector contains the `start` or `run` command token (REQ-079) together with
 the `--stdio` flag. This shape reaching the skipped-dispatch branch means
 the running artifact is not the current entrypoint — the stale-build
@@ -384,7 +308,7 @@ naming the local rebuild and the global-refresh commands; undefined for
 any other argv shape (plain module imports, unrelated commands).
 - @satisfies REQ-094
 
-### fn `export function handleUndispatchedEntry(args: readonly string[], streams: { stderr: { write: (text: string) => unknown } } = process` (L1160-1162)
+### fn `export function handleUndispatchedEntry(args: readonly string[], streams: { stderr: { write: (text: string) => unknown } } = process` (L942-944)
 - @brief Reports an undispatched server-start launch on stderr and exits non-zero.
 - @details Detects the server-start argv shape via
 `describeUndispatchedServerStart`; when present, writes exactly one JSON
@@ -399,7 +323,7 @@ code is returned, never exited inline.
 - @return {number} 1 when the remediation diagnostic was emitted; 0 otherwise.
 - @satisfies REQ-094, REQ-015, CTN-003
 
-### fn `function wrapHelpText(text: string, width: number): string` (L1209-1236)
+### fn `function wrapHelpText(text: string, width: number): string` (L991-1018)
 - @brief Wraps one logical help-text block at word boundaries, preserving indentation.
 - @details Extracts each line's leading whitespace as its indentation, then greedily packs
 whitespace-separated tokens so every emitted line stays within `width` characters;
@@ -411,7 +335,7 @@ as hard breaks. Pure; complexity O(n) in token count.
 - @return {string} Wrapped block joined with `\n`.
 - @satisfies REQ-224
 
-### fn `function formatHelpEntry(label: string, description: string): string[]` (L1249-1269)
+### fn `function formatHelpEntry(label: string, description: string): string[]` (L1031-1051)
 - @brief Renders one epilog entry with a hanging indent at word boundaries.
 - @details Emits the padded label plus the first wrapped description line, then pads every
 continuation line to `HELP_EPILOG_LABEL_WIDTH`, so the description column stays aligned while
@@ -422,81 +346,72 @@ complexity O(n) in description length.
 - @return {string[]} Rendered lines in output order.
 - @satisfies REQ-224
 
-### fn `const buildServerCommandOptions = (yargs: Argv) =>` (L1334-1359)
+### fn `const buildServerCommandOptions = (yargs: Argv) =>` (L1116-1147)
 - @brief Applies the shared server-start options to a yargs builder.
-- @details Declares `--port`, `--host`, and `--stdio` with defaults taken
-from the persisted settings (DES-015) plus the server-mode examples.
+- @details Declares `--port`, `--host`, `--stdio`, and `--service` with defaults
+taken from the persisted settings (DES-015) plus the server-mode examples.
 Shared verbatim by the `start` and `run` commands so both expose an
 identical option surface (PRJ-003). Complexity O(1).
 - @param yargs {Argv} Builder of the command being configured.
 - @return {Argv} The same builder instance with the typed server options attached.
-- @satisfies REQ-079, REQ-008
+- @satisfies REQ-079, REQ-008, REQ-248
 
-- type `type ServerCommandArgs = BuilderArguments<typeof buildServerCommandOptions>;` (L1362)
-### fn `const runServerCommand = async (argv: ServerCommandArgs): Promise<void> =>` (L1381-1440)
+- type `type ServerCommandArgs = BuilderArguments<typeof buildServerCommandOptions>;` (L1150)
+### fn `const runServerCommand = async (argv: ServerCommandArgs): Promise<void> =>` (L1165-1263)
 - @brief Server-start handler shared by the `start` and `run` commands.
 - @details Resolves the effective API key exclusively from the persisted
-settings key (REQ-142) and injects it into `ApiKeyManager` (DES-006);
-fires the idle-gated automatic update check fire-and-forget only when
-the persisted `autoUpdate` setting enables it (REQ-082, REQ-083,
-DES-024; never blocks startup), then starts stdio mode when `--stdio`
-is passed — exiting 1 with a stderr JSON error naming the `api-key`
-command when no key resolves (REQ-143) — otherwise HTTP mode via
-`startServer` with the flag-or-settings host and port (REQ-008),
-exiting 1 when zero instances listen (REQ-095). The HTTP banner
-identifies the application as `MCP Google API server` (REQ-165).
-HTTP mode without an API key logs a warning and still starts (REQ-080).
-- @param argv {ServerCommandArgs} Parsed options: `--port`, `--host`, `--stdio`.
-- @return {Promise<void>} Resolves when stdio mode stops; HTTP mode persists.
-- @satisfies REQ-079, REQ-080, REQ-082, REQ-095, REQ-142, REQ-143, REQ-165
+settings key (REQ-142) and injects it into `ApiKeyManager` (DES-006).
+Rejects `--service --stdio` with exit code 1 (REQ-248). In `--service`
+mode, launches `startServiceRuntime` (HTTP soft-shutdown, SIGHUP reload,
+periodic auto-update, journald logging). In non-service mode, fires the
+idle-gated update check fire-and-forget when `autoUpdate` is true
+(REQ-082, REQ-083) and starts either stdio or foreground HTTP serving.
+- @param argv {ServerCommandArgs} Parsed options: `--port`, `--host`, `--stdio`, `--service`.
+- @return {Promise<void>} Resolves when stdio mode stops; HTTP/service mode persists.
+- @satisfies REQ-079, REQ-080, REQ-082, REQ-095, REQ-142, REQ-143, REQ-165, REQ-248
 
-### fn `const semaphore = async (tasks: (() => Promise<void>)[], limit: number) =>` (L1900-1912)
+### fn `const semaphore = async (tasks: (() => Promise<void>)[], limit: number) =>` (L1643-1655)
 
 ## Symbol Index
 |Symbol|Kind|Vis|Lines|Sig|
 |---|---|---|---|---|
-|`ServerStartupOutcome`|iface||52-56|export interface ServerStartupOutcome|
-|`startServer`|fn||76-133|export async function startServer(port: number, apiKey?: ...|
-|`ShutdownExitHook`|type||136||
-|`createShutdownHandler`|fn||150-164|export function createShutdownHandler(servers: readonly B...|
-|`installShutdownHandlers`|fn||176-180|export function installShutdownHandlers(servers: readonly...|
-|`ExecFailureResponse`|type||205||
-|`ExecOutput`|iface||210-212|interface ExecOutput|
-|`ExecStreams`|iface||214-217|interface ExecStreams|
-|`ExecToolRunner`|type||219||
-|`DoctorCheck`|type||221||
-|`DoctorReport`|type||227||
-|`DoctorToolRunner`|type||234||
-|`isExecFailureResponse`|fn||236-243|function isExecFailureResponse(result: unknown): result i...|
-|`getExecFailureMessage`|fn||245-253|function getExecFailureMessage(toolName: string, result: ...|
-|`execTool`|fn||255-369|export async function execTool(toolName: string, params: ...|
-|`runExecCommand`|fn||379-384|export async function runExecCommand(toolName: string, pa...|
-|`DoctorProbeId`|type||404||
-|`DoctorLiveProbe`|iface||407-412|export interface DoctorLiveProbe|
-|`DoctorProbesParseResult`|iface||444-447|export interface DoctorProbesParseResult|
-|`parseDoctorProbes`|fn||459-481|export function parseDoctorProbes(raw: string | undefined...|
-|`DoctorOptions`|iface||489-494|export interface DoctorOptions|
-|`runDoctor`|fn||518-523|export async function runDoctor(packageVersion: string, a...|
-|`runSnippetCommand`|fn||633-635|export function runSnippetCommand(options: SnippetOptions...|
-|`runEnableDisableCliCommand`|fn||670-673|export function runEnableDisableCliCommand(name: string, ...|
-|`runApiKeyCommand`|fn||717-724|export function runApiKeyCommand(key: string | undefined,...|
-|`runAutoUpdateCommand`|fn||787-789|export function runAutoUpdateCommand(rawState: string | u...|
-|`runToolsCommand`|fn||832-834|export function runToolsCommand(raw: string | undefined, ...|
-|`runHostCommand`|fn||889-891|export function runHostCommand(raw: string | undefined, o...|
-|`runPortCommand`|fn||925-927|export function runPortCommand(raw: string | undefined, o...|
-|`resolveGlobalInstallLauncher`|fn||965-979|function resolveGlobalInstallLauncher():|
-|`reportLauncherRefusal`|fn||991-994|function reportLauncherRefusal(error: string): number|
-|`runInstallUninstallCommand`|fn||1012-1019|export function runInstallUninstallCommand(operation: "in...|
-|`runShowCommand`|fn||1067-1068|export function runShowCommand(options: { home?: string; ...|
-|`isEntryMainModule`|fn||1104-1114|function isEntryMainModule(): boolean|
-|`describeUndispatchedServerStart`|fn||1132-1143|export function describeUndispatchedServerStart(args: rea...|
-|`handleUndispatchedEntry`|fn||1160-1162|export function handleUndispatchedEntry(args: readonly st...|
-|`wrapHelpText`|fn||1209-1236|function wrapHelpText(text: string, width: number): string|
-|`formatHelpEntry`|fn||1249-1269|function formatHelpEntry(label: string, description: stri...|
-|`buildServerCommandOptions`|fn||1334-1359|const buildServerCommandOptions = (yargs: Argv) =>|
-|`ServerCommandArgs`|type||1362||
-|`runServerCommand`|fn||1381-1440|const runServerCommand = async (argv: ServerCommandArgs):...|
-|`semaphore`|fn||1900-1912|const semaphore = async (tasks: (() => Promise<void>)[], ...|
+|`ServerStartupOutcome`|iface||42-46|export interface ServerStartupOutcome|
+|`startServer`|fn||66-123|export async function startServer(port: number, apiKey?: ...|
+|`ShutdownExitHook`|type||126||
+|`createShutdownHandler`|fn||140-154|export function createShutdownHandler(servers: readonly B...|
+|`installShutdownHandlers`|fn||166-170|export function installShutdownHandlers(servers: readonly...|
+|`ExecFailureResponse`|type||195||
+|`ExecOutput`|iface||200-202|interface ExecOutput|
+|`ExecStreams`|iface||204-207|interface ExecStreams|
+|`ExecToolRunner`|type||209||
+|`DoctorCheck`|type||211||
+|`DoctorReport`|type||217||
+|`DoctorToolRunner`|type||224||
+|`isExecFailureResponse`|fn||226-233|function isExecFailureResponse(result: unknown): result i...|
+|`getExecFailureMessage`|fn||235-243|function getExecFailureMessage(toolName: string, result: ...|
+|`execTool`|fn||245-359|export async function execTool(toolName: string, params: ...|
+|`runExecCommand`|fn||369-374|export async function runExecCommand(toolName: string, pa...|
+|`DoctorProbeId`|type||394||
+|`DoctorLiveProbe`|iface||397-402|export interface DoctorLiveProbe|
+|`DoctorProbesParseResult`|iface||434-437|export interface DoctorProbesParseResult|
+|`parseDoctorProbes`|fn||449-471|export function parseDoctorProbes(raw: string | undefined...|
+|`DoctorOptions`|iface||479-484|export interface DoctorOptions|
+|`runDoctor`|fn||508-513|export async function runDoctor(packageVersion: string, a...|
+|`runSnippetCommand`|fn||623-625|export function runSnippetCommand(options: SnippetOptions...|
+|`runApiKeyCommand`|fn||659-664|export function runApiKeyCommand(key: string | undefined,...|
+|`runAutoUpdateCommand`|fn||703-705|export function runAutoUpdateCommand(rawState: string | u...|
+|`runToolsCommand`|fn||748-750|export function runToolsCommand(raw: string | undefined, ...|
+|`runHostCommand`|fn||805-807|export function runHostCommand(raw: string | undefined, o...|
+|`runPortCommand`|fn||841-843|export function runPortCommand(raw: string | undefined, o...|
+|`isEntryMainModule`|fn||887-897|function isEntryMainModule(): boolean|
+|`describeUndispatchedServerStart`|fn||914-925|export function describeUndispatchedServerStart(args: rea...|
+|`handleUndispatchedEntry`|fn||942-944|export function handleUndispatchedEntry(args: readonly st...|
+|`wrapHelpText`|fn||991-1018|function wrapHelpText(text: string, width: number): string|
+|`formatHelpEntry`|fn||1031-1051|function formatHelpEntry(label: string, description: stri...|
+|`buildServerCommandOptions`|fn||1116-1147|const buildServerCommandOptions = (yargs: Argv) =>|
+|`ServerCommandArgs`|type||1150||
+|`runServerCommand`|fn||1165-1263|const runServerCommand = async (argv: ServerCommandArgs):...|
+|`semaphore`|fn||1643-1655|const semaphore = async (tasks: (() => Promise<void>)[], ...|
 
 
 ---
@@ -557,7 +472,7 @@ selected, preserving legacy output. Complexity O(n + m).
 
 ---
 
-# BaseMcpServer.ts | TypeScript | 245L | 10 symbols | 12 imports | 22 comments
+# BaseMcpServer.ts | TypeScript | 408L | 19 symbols | 12 imports | 33 comments
 > Path: `src/core/BaseMcpServer.ts`
 
 ## Imports
@@ -567,7 +482,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { isInitializeRequest, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
-import express, { Request, Response } from "express";
+import express, { NextFunction, Request, Response } from "express";
 import { Server } from "http";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -578,64 +493,106 @@ import { runWithContext } from "../utils/requestContext.js";
 
 ## Definitions
 
-### iface `export interface ToolConfig` (L17-23)
+### iface `export interface StopHttpServerOptions` (L20-23)
+- @brief Options controlling bounded HTTP soft-shutdown.
 
-### iface `export interface SessionContext` (L25-28)
+### iface `export interface ToolConfig` (L26-32)
 
-### class `export class BaseMcpServer` (L30-245)
-- fn `constructor(name: string, tools: ToolConfig[])` (L37-41)
-- fn `private createMcpServer(): McpServer` (L43-60)
-- fn `async connect(transport: Transport): Promise<void>` (L62-75)
-- fn `async startHttpServer(port: number, host: string = "127.0.0.1"): Promise<void>` (L90-199)
+### iface `export interface SessionContext` (L34-37)
+
+### class `export class BaseMcpServer` (L39-408)
+- fn `constructor(name: string, tools: ToolConfig[])` (L50-54)
+- fn `updateTools(tools: ToolConfig[]): void` (L65-68)
+  - @brief Replaces the active tool set for subsequent MCP sessions and stdio connections.
+  - @details Used by service-mode `SIGHUP` live configuration reload so newly initialized
+HTTP sessions expose the updated `enabledTools` allowlist without restarting the process
+(REQ-251). Complexity O(n) in tool count.
+  - @param tools {ToolConfig[]} New filtered tool configuration list.
+  - @return {void}
+  - @satisfies REQ-251
+- fn `getTools(): readonly ToolConfig[]` (L74-76)
+  - @brief Returns the active tool definitions currently registered on this server.
+  - @return {readonly ToolConfig[]} Active tool definitions.
+- fn `getBoundAddress(): { host: string; port: number } | null` (L82-88)
+  - @brief Returns the currently bound HTTP host and port when listening.
+  - @return {{ host: string; port: number } | null} Bound address, or null if not listening.
+- fn `private createMcpServer(): McpServer` (L90-107)
+- fn `async connect(transport: Transport): Promise<void>` (L109-122)
+- fn `private notifyDrainIfIdle(): void` (L128-135)
+  - @brief Signals any waiters blocked on in-flight request drain once count hits zero.
+  - @return {void}
+- fn `private waitForRequestDrain(timeoutMs: number): Promise<boolean>` (L145-170)
+  - @brief Waits until all in-flight non-SSE HTTP requests complete or `timeoutMs` elapses.
+  - @details Bounded by a timer with `.unref()` so a hung request never blocks shutdown
+indefinitely (REQ-247).
+  - @param timeoutMs {number} Maximum drain wait in milliseconds.
+  - @return {Promise<boolean>} True if drained cleanly; false if timed out.
+  - @satisfies REQ-247
+- fn `const onDrained = () =>` (L152-157)
+- fn `async startHttpServer(port: number, host: string = "127.0.0.1"): Promise<void>` (L185-328)
   - @brief Starts the Streamable HTTP listener and resolves once it is accepting connections.
-  - @details Builds the Express app with the `/mcp` POST/GET/DELETE handlers,
-then wraps `app.listen` in a Promise that resolves from the listen callback
-and rejects on the server `error` event (e.g. EADDRINUSE), so callers get
-a reliable startup outcome instead of an unhandled error. Default host is
-loopback `127.0.0.1` (REQ-008); pass `0.0.0.0` to bind all interfaces.
-  - @param port {number} TCP port to listen on (1-65535).
+  - @details Builds the Express app with soft-shutdown admission control (HTTP 503 +
+`Connection: close` while shutting down, REQ-246) and `/mcp` POST/GET/DELETE handlers,
+then wraps `app.listen` in a Promise that resolves from the listen callback and rejects
+on the server `error` event (e.g. EADDRINUSE). Default host is loopback `127.0.0.1`
+(REQ-008); pass `0.0.0.0` to bind all interfaces.
+  - @param port {number} TCP port to listen on (1-65535; 0 for ephemeral in tests).
   - @param host {string} Bind address; defaults to `127.0.0.1`.
   - @return {Promise<void>} Resolves when listening; rejects with the listen error.
   - @throws {Error} Rejects when the HTTP listener emits an error (port in use, permission denied).
-  - @satisfies REQ-008, REQ-095
-- fn `const handleSessionRequest = async (req: Request, res: Response) =>` (L162-182)
-- fn `async startStdio(): Promise<void>` (L201-204)
-- fn `async stopHttpServer(): Promise<void>` (L217-244)
-  - @brief Stops the HTTP listener and closes every session transport in order.
-  - @details Idempotent: when no listener exists it logs and resolves. Otherwise
-it detaches the server reference, clears the session map, awaits
-`transport.close()` for every session (errors tolerated via allSettled),
-calls `closeAllConnections` when available, and finally closes the socket.
-Wired to SIGINT/SIGTERM through `installShutdownHandlers` (REQ-096).
-  - @return {Promise<void>} Resolves after the socket closes; rejects when `server.close` errors.
+  - @satisfies REQ-008, REQ-095, REQ-246, REQ-247
+- fn `const onDone = () =>` (L211-216)
+- fn `const handleSessionRequest = async (req: Request, res: Response) =>` (L289-309)
+- fn `async startStdio(): Promise<void>` (L330-333)
+- fn `async stopHttpServer(options: StopHttpServerOptions = {}): Promise<void>` (L349-407)
+  - @brief Performs bounded HTTP soft-shutdown: reject new traffic, drain active requests, close transports and sockets.
+  - @details Idempotent: concurrent or repeated invocations share the active shutdown promise
+or return immediately when already stopped. Sequence (REQ-096, REQ-246, REQ-247):
+1. Mark `shuttingDown = true` so new `/mcp` requests receive HTTP 503 with `Connection: close`.
+2. Stop accepting new TCP connections (`server.close`) and close idle keep-alive sockets (`closeIdleConnections`).
+3. Wait for in-flight HTTP requests to drain up to `timeoutMs` (default 10s).
+4. Close all active MCP session transports (`transport.close()`).
+5. Force-close any remaining open sockets (`closeAllConnections`) and await socket close.
+  - @param options {StopHttpServerOptions} Optional bounded drain timeout override.
+  - @return {Promise<void>} Resolves once the listener has closed; rejects when `server.close` errors.
   - @throws {Error} Rejects with the `server.close` error.
-  - @satisfies REQ-096
+  - @satisfies REQ-096, REQ-246, REQ-247
+- fn `const runShutdown = async (): Promise<void> =>` (L362-403)
 
 ## Symbol Index
 |Symbol|Kind|Vis|Lines|Sig|
 |---|---|---|---|---|
-|`ToolConfig`|iface||17-23|export interface ToolConfig|
-|`SessionContext`|iface||25-28|export interface SessionContext|
-|`BaseMcpServer`|class||30-245|export class BaseMcpServer|
-|`BaseMcpServer.constructor`|fn||37-41|constructor(name: string, tools: ToolConfig[])|
-|`BaseMcpServer.createMcpServer`|fn||43-60|private createMcpServer(): McpServer|
-|`BaseMcpServer.connect`|fn||62-75|async connect(transport: Transport): Promise<void>|
-|`BaseMcpServer.startHttpServer`|fn||90-199|async startHttpServer(port: number, host: string = "127.0...|
-|`BaseMcpServer.handleSessionRequest`|fn||162-182|const handleSessionRequest = async (req: Request, res: Re...|
-|`BaseMcpServer.startStdio`|fn||201-204|async startStdio(): Promise<void>|
-|`BaseMcpServer.stopHttpServer`|fn||217-244|async stopHttpServer(): Promise<void>|
+|`StopHttpServerOptions`|iface||20-23|export interface StopHttpServerOptions|
+|`ToolConfig`|iface||26-32|export interface ToolConfig|
+|`SessionContext`|iface||34-37|export interface SessionContext|
+|`BaseMcpServer`|class||39-408|export class BaseMcpServer|
+|`BaseMcpServer.constructor`|fn||50-54|constructor(name: string, tools: ToolConfig[])|
+|`BaseMcpServer.updateTools`|fn||65-68|updateTools(tools: ToolConfig[]): void|
+|`BaseMcpServer.getTools`|fn||74-76|getTools(): readonly ToolConfig[]|
+|`BaseMcpServer.getBoundAddress`|fn||82-88|getBoundAddress(): { host: string; port: number } | null|
+|`BaseMcpServer.createMcpServer`|fn||90-107|private createMcpServer(): McpServer|
+|`BaseMcpServer.connect`|fn||109-122|async connect(transport: Transport): Promise<void>|
+|`BaseMcpServer.notifyDrainIfIdle`|fn||128-135|private notifyDrainIfIdle(): void|
+|`BaseMcpServer.waitForRequestDrain`|fn||145-170|private waitForRequestDrain(timeoutMs: number): Promise<b...|
+|`BaseMcpServer.onDrained`|fn||152-157|const onDrained = () =>|
+|`BaseMcpServer.startHttpServer`|fn||185-328|async startHttpServer(port: number, host: string = "127.0...|
+|`BaseMcpServer.onDone`|fn||211-216|const onDone = () =>|
+|`BaseMcpServer.handleSessionRequest`|fn||289-309|const handleSessionRequest = async (req: Request, res: Re...|
+|`BaseMcpServer.startStdio`|fn||330-333|async startStdio(): Promise<void>|
+|`BaseMcpServer.stopHttpServer`|fn||349-407|async stopHttpServer(options: StopHttpServerOptions = {})...|
+|`BaseMcpServer.runShutdown`|fn||362-403|const runShutdown = async (): Promise<void> =>|
 
 
 ---
 
-# index.ts | TypeScript | 20L | 0 symbols | 0 imports | 1 comments
+# index.ts | TypeScript | 21L | 0 symbols | 0 imports | 1 comments
 > Path: `src/index.ts`
 - @brief Internal shared module: stderr `Logger` plus the facade re-exports used by module tests.
 - @details Not a package entry point: `package.json` declares no `main` or `exports` map, so the
 published artifact is the single CLI bundle `dist/cli.js` (PKG-035, PKG-129). This module
 exists only for in-repository imports: `Logger` is consumed by most modules and
 `PlacesSearcher`/`NewPlacesService` by the unit suites.
-- @satisfies PKG-035, PKG-129, REQ-015
+- @satisfies PKG-035, PKG-129, REQ-015, REQ-245
 
 
 ---
@@ -1543,165 +1500,58 @@ never throws.
 
 ---
 
-# cliInstaller.ts | TypeScript | 192L | 8 symbols | 3 imports | 11 comments
-> Path: `src/utils/cliInstaller.ts`
-- @brief Orchestrate MCP-server registration for enabled CLIs.
-- @details Loads the enabled-CLI settings and, for each enabled CLI, registers
-the stdio `mcp-google-api` entry in that CLI's MCP configuration: the
-home-referenced launcher for the six clients that expand `~/`, and the
-absolute launcher for opencode, whose OpenCode V2 configuration passes
-command elements verbatim (REQ-238, LIM-010). Uninstallation is the exact
-reciprocal operation. Per-CLI failures are collected without stopping the
-remaining CLIs.
-- @satisfies PRJ-015, REQ-114, REQ-115, REQ-116, REQ-238
-
-## Imports
-```
-import { loadCliSettings, MCP_SERVER_NAME } from "./cliSettings.js";
-import {
-import {
-```
-
-## Definitions
-
-### iface `export interface CliOperationSummary` (L34-37)
-- @brief Per-CLI outcome of one install or uninstall run.
-- @details `server` counts the MCP registration written (1) or removed (0)
-for that CLI.
-- @satisfies REQ-116, REQ-166
-
-### iface `export interface CliOperationResult` (L43-46)
-- @brief Aggregate outcome of one install or uninstall run.
-- @details Both lists are empty when no CLI is enabled (REQ-116, REQ-119).
-
-### iface `export interface ServerRegistrationEntry` (L54-59)
-- @brief Resolved stdio registration entry in both path forms.
-- @details Both forms launch the same Node.js executable plus the same
-global launcher with `start --stdio` and carry no `env` payload (REQ-114).
-- @satisfies REQ-114, REQ-238
-
-### iface `export interface ServerRegistrationOptions` (L67-72)
-- @brief Injection surface of one install run.
-- @details `launcher` and `absoluteLauncher` are pre-resolved entries; the
-resolver runs only when `launcher` is omitted. `home` is the injectable
-home root of the CLI configurations.
-
-### fn `export function buildServerRegistration(options: ServerRegistrationOptions = {}): ServerRegistrationEntry` (L93-106)
-- @brief Build the stdio MCP-server registration entry in both path forms.
-- @details Returns the injected entries when supplied; an injected
-home-referenced `launcher` without its `absoluteLauncher` twin is expanded
-against the effective home. Otherwise resolves the global installation
-through `resolveInstalledLauncher` (DES-030). The entries carry no `env`
-payload: the registered server reads its API key from its own
-configuration file at startup (REQ-142), so CLI registrations never embed
-keys or environment setup (REQ-114). Resolution failures propagate the
-remediation diagnostic so no name-only spec is ever persisted (REQ-234,
-REQ-236). Complexity O(1) plus one `npm prefix -g` child round-trip when
-the launcher is not injected.
-- @param options {ServerRegistrationOptions} Optional launcher, absolute launcher, home, and resolver dependency overrides.
-- @return {ServerRegistrationEntry} Home-referenced and absolute stdio registration entries.
-- @throws {Error} When the global launcher cannot be resolved (REQ-236).
-- @see resolveInstalledLauncher
-- @see toAbsoluteRegistration
-- @satisfies REQ-114, REQ-232, REQ-234, REQ-236, REQ-238
-
-### fn `export function entryForTarget(target: CliTarget, registration: ServerRegistrationEntry): McpServerRegistration` (L119-126)
-- @brief Select the registration entry matching the launcher path style of a CLI target.
-- @details Targets that pass command elements verbatim, such as OpenCode V2,
-receive the absolute entry because they never expand `~/` (LIM-010); every
-other target receives the home-referenced entry (REQ-238, REQ-239).
-- @param target {CliTarget} CLI adapter.
-- @param registration {ServerRegistrationEntry} Resolved registration entry in both path forms.
-- @return {McpServerRegistration} Entry to write for the target.
-- @note Complexity O(1). Pure; no side effects.
-- @satisfies REQ-238, LIM-010
-
-### fn `export function installEnabledCliResources(options: ServerRegistrationOptions = {}): CliOperationResult` (L145-162)
-- @brief Install the MCP server entry per enabled CLI.
-- @details For each enabled CLI in settings order: registers the stdio entry
-via `applyServerRegistration` (no key or environment payload; the server
-reads its configuration file at startup, REQ-142), rewriting any legacy
-entry with the resolved launcher (REQ-232) and, for opencode, removing the
-deprecated `mcp.<name>` entry written by earlier versions. Failures are
-collected per CLI and remaining CLIs still run. Complexity O(C) over the
-enabled CLI set with one configuration read-modify-write per CLI.
-- @param options {ServerRegistrationOptions} `{ home?, launcher?, absoluteLauncher?, launcherResolutionDeps? }`.
-- @return {CliOperationResult} Per-CLI summaries and failure diagnostics.
-- @throws {Error} When the global launcher cannot be resolved (REQ-236).
-- @see buildServerRegistration
-- @see entryForTarget
-- @see applyServerRegistration
-- @satisfies REQ-114, REQ-116, REQ-232, REQ-234, REQ-236, REQ-238
-
-### fn `export function uninstallEnabledCliResources(options: { home?: string }): CliOperationResult` (L176-192)
-- @brief Remove the MCP server entry per enabled CLI.
-- @details Reciprocal of `installEnabledCliResources`: removes the managed
-server entry from every enabled CLI, including both opencode positions
-(REQ-115). Missing entries count as removed without failure; per-CLI
-failures are collected and remaining CLIs still run. Complexity O(C) over
-the enabled CLI set with one configuration read-modify-write per CLI.
-- @param options {object} `{ home? }`.
-- @return {CliOperationResult} Per-CLI summaries and failure diagnostics.
-- @see applyServerRegistration
-- @satisfies REQ-115, REQ-116
-
-## Symbol Index
-|Symbol|Kind|Vis|Lines|Sig|
-|---|---|---|---|---|
-|`CliOperationSummary`|iface||34-37|export interface CliOperationSummary|
-|`CliOperationResult`|iface||43-46|export interface CliOperationResult|
-|`ServerRegistrationEntry`|iface||54-59|export interface ServerRegistrationEntry|
-|`ServerRegistrationOptions`|iface||67-72|export interface ServerRegistrationOptions|
-|`buildServerRegistration`|fn||93-106|export function buildServerRegistration(options: ServerRe...|
-|`entryForTarget`|fn||119-126|export function entryForTarget(target: CliTarget, registr...|
-|`installEnabledCliResources`|fn||145-162|export function installEnabledCliResources(options: Serve...|
-|`uninstallEnabledCliResources`|fn||176-192|export function uninstallEnabledCliResources(options: { h...|
-
-
----
-
-# cliSettings.ts | TypeScript | 340L | 13 symbols | 3 imports | 20 comments
+# cliSettings.ts | TypeScript | 359L | 15 symbols | 5 imports | 21 comments
 > Path: `src/utils/cliSettings.ts`
-- @brief Persist the program configuration file for the CLI configuration-management commands.
-- @details Stores `{"enabled": ["<cli>", ...], "apiKey": "<key>", "autoUpdate": true, "enabledTools": "*", "host": "127.0.0.1", "port": 3000}` at
-`<home>/.config/<SETTINGS_PROGRAM_NAME>/config.json`. The settings directory
+- @brief Persist the program configuration file for the CLI and service runtime.
+- @details Stores `{"apiKey": "", "autoUpdate": true, "autoUpdateIntervalMinutes": 5, "enabledTools": "*", "host": "127.0.0.1", "port": 3000, "logLevel": "info"}`
+at `<home>/.config/<SETTINGS_PROGRAM_NAME>/config.json`. The settings directory
 segment is the distribution program name `mcp-google-api` (DES-021):
 program-owned, never a shared or generic directory such as `skills`.
 Loading tolerates missing, unreadable, non-object, or malformed content by
 returning normalized defaults; saving serializes with two-space
 indentation plus a trailing newline, writes a sibling temporary file,
-and replaces the target atomically.
-- @satisfies DES-018, DES-021, DES-023, DES-024, DES-026, REQ-167, REQ-168, REQ-169
+fsyncs, and replaces the target atomically (DES-026).
+- @satisfies DES-018, DES-021, DES-023, DES-024, DES-026, DES-031, REQ-167, REQ-168, REQ-169
 
 ## Imports
 ```
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { CONFIG_DEFAULTS, CONFIG_SECTION, type ConfigDocument } from "./configSchema.js";
+import { isLogLevel, type LogLevel } from "./logger.js";
 ```
 
 ## Definitions
 
-- iface `export interface CliSettings extends ConfigDocument {}` (L55)
-- @brief Program configuration shape loaded at bootstrap and persisted by the configuration commands.
-- @details `enabled` lists canonical CLI names in persistence order; `apiKey`
-is the Google Maps API key (DES-023) and defaults to the empty string;
-`autoUpdate` gates the automatic update check (DES-024) and defaults to
-true; `enabledTools` is the tool allowlist (`*` = full set, REQ-167);
-`host` is the HTTP bind address (REQ-168); `port` is the HTTP port
-(REQ-169). The configuration file is the only configuration source
-(CTN-002, DES-015, REQ-083, REQ-142).
+- type `export type CliSettings = ConfigDocument;` (L49)
+- @brief Program configuration shape loaded at bootstrap and persisted by configuration commands.
+- @details `apiKey` is the Google Maps API key (DES-023, default `""`);
+`autoUpdate` gates automatic update checks (DES-024, default `true`);
+`autoUpdateIntervalMinutes` sets the service periodic update interval (1..1440,
+default 5); `enabledTools` is the tool allowlist (`*` = full set, REQ-167);
+`host` is the HTTP bind address (REQ-168); `port` is the HTTP port (REQ-169);
+`logLevel` sets the stderr log verbosity (`debug|info|warn|error`, default `"info"`).
 - @satisfies DES-018, DES-023, DES-024, DES-025, REQ-167, REQ-168, REQ-169, REQ-193
-### fn `export function resolveCliSettingsPath(home?: string): string` (L66-69)
-- @brief Resolve the user settings file path for a home root.
-- @details Joins the effective home directory with
-`.config/<SETTINGS_PROGRAM_NAME>/config.json` — the program-owned path
-derived from the distribution name, never a shared directory (DES-021).
-- @param home {string | undefined} Home-directory override; defaults to `os.homedir()`.
-- @return {string} Absolute settings file path.
-- @satisfies DES-018, DES-021
+### fn `export function resolveUserHome(home?: string): string` (L60-64)
+- @brief Resolves the user home root used by settings, cache, and systemd unit paths.
+- @details Priority: explicit non-empty override -> `HOME` environment variable ->
+`os.homedir()`. Strips trailing path separators so path joins stay clean (DES-031).
+- @param home {string | undefined} Optional home-directory override.
+- @return {string} Home root without a trailing separator.
+- @note Complexity O(1). Pure; no filesystem access.
+- @satisfies DES-031
 
-### fn `function normalizeEnabledTools(value: unknown): string` (L79-85)
+### fn `export function resolveCliSettingsPath(home?: string): string` (L75-77)
+- @brief Resolve the user settings file path for a home root.
+- @details Joins the effective home directory (`resolveUserHome`) with
+`.config/<SETTINGS_PROGRAM_NAME>/config.json` — the program-owned path
+derived from the distribution name, never a shared directory (DES-021, DES-031).
+- @param home {string | undefined} Home-directory override; defaults to `resolveUserHome()`.
+- @return {string} Absolute settings file path.
+- @satisfies DES-018, DES-021, DES-031
+
+### fn `function normalizeEnabledTools(value: unknown): string` (L87-93)
 - @brief Normalize an arbitrary parsed `enabledTools` value.
 - @details Accepts only strings; trims surrounding whitespace; collapses an
 empty result to the `"*"` full-set default so hand-edited files never
@@ -1709,7 +1559,7 @@ disable every tool by omission (DES-018, REQ-167). Pure; complexity O(n).
 - @param value {unknown} Candidate JSON value.
 - @return {string} Normalized allowlist string.
 
-### fn `function normalizeHost(value: unknown): string` (L95-101)
+### fn `function normalizeHost(value: unknown): string` (L103-109)
 - @brief Normalize an arbitrary parsed `host` value.
 - @details Accepts only non-empty strings after trimming; any other value
 (missing, empty, non-string) yields the loopback default (DES-018,
@@ -1717,7 +1567,7 @@ REQ-168). Pure; complexity O(n).
 - @param value {unknown} Candidate JSON value.
 - @return {string} Normalized bind hostname.
 
-### fn `function normalizePort(value: unknown): number` (L111-116)
+### fn `function normalizePort(value: unknown): number` (L119-124)
 - @brief Normalize an arbitrary parsed `port` value.
 - @details Accepts finite integers in 1..65535; any other value (missing,
 fractional, out-of-range, non-number) yields the default port 3000
@@ -1725,26 +1575,39 @@ fractional, out-of-range, non-number) yields the default port 3000
 - @param value {unknown} Candidate JSON value.
 - @return {number} Normalized HTTP port.
 
-### fn `function defaultSettings(): CliSettings` (L124-133)
+### fn `function normalizeAutoUpdateIntervalMinutes(value: unknown): number` (L133-138)
+- @brief Normalize an arbitrary parsed `autoUpdateIntervalMinutes` value.
+- @details Accepts finite integers in 1..1440; any other value yields the
+default 5-minute interval (DES-018, DES-024). Pure; complexity O(1).
+- @param value {unknown} Candidate JSON value.
+- @return {number} Normalized interval in minutes.
+
+### fn `function normalizeLogLevel(value: unknown): LogLevel` (L147-153)
+- @brief Normalize an arbitrary parsed `logLevel` value.
+- @details Accepts case-insensitive `debug`, `info`, `warn`, `error`; any other
+value yields the default `"info"` (DES-018, REQ-222). Pure; complexity O(1).
+- @param value {unknown} Candidate JSON value.
+- @return {LogLevel} Normalized log level.
+
+### fn `function defaultSettings(): CliSettings` (L161-171)
 - @brief Build the normalized default configuration.
 - @details Single source of the load-time defaults shared by every error and
 miss path of `loadCliSettings` (DES-018). Complexity O(1); pure.
 - @return {CliSettings} Default settings object.
 
-### fn `export function readCliSettingsDocument(home?: string): { readonly ok: true; readonly document: Record<string, unknown>; readonly exists: boolean } | { readonly ok: false; readonly error: string }` (L148-173)
+### fn `export function readCliSettingsDocument(home?: string): { readonly ok: true; readonly document: Record<string, unknown>; readonly exists: boolean } | { readonly ok: false; readonly error: string }` (L185-210)
 - @brief Read the persisted settings document without normalizing it.
-- @details Returns the parsed JSON object so configuration mutations can
-validate the whole document strictly before writing (REQ-204, REQ-206). A
-missing file yields an empty object with `exists: false`; unreadable or
-malformed content yields a diagnostic instead of silent defaults, so a
-`--set`/`--unset` never rewrites a file it could not parse.
+- @details Returns the parsed JSON object so configuration mutations and SIGHUP
+reloads can validate the whole document strictly (REQ-204, REQ-206, REQ-250).
+A missing file yields an empty object with `exists: false`; unreadable or
+malformed content yields a diagnostic instead of silent defaults.
 - @param home {string | undefined} Home-directory override.
 - @return {{ ok: true; document: Record<string, unknown>; exists: boolean } | { ok: false; error: string }} Parsed document or diagnostic.
 - @note Complexity O(file size).
 - @see validateConfigDocument
-- @satisfies DES-018, DES-025, REQ-206
+- @satisfies DES-018, DES-025, REQ-206, REQ-250
 
-### fn `export function bootstrapCliSettings(home?: string): string` (L186-192)
+### fn `export function bootstrapCliSettings(home?: string): string` (L223-229)
 - @brief Initialize the settings file from schema defaults when it is missing.
 - @details Creates the program-owned directory and writes the canonical
 default document only when the file does not exist, so an existing user file
@@ -1755,7 +1618,7 @@ command calls this first.
 - @throws {Error} When the default document cannot be persisted.
 - @satisfies DES-018, REQ-199
 
-### fn `export function isUnsetApiKey(value: string | undefined | null): boolean` (L202-204)
+### fn `export function isUnsetApiKey(value: string | undefined | null): boolean` (L239-241)
 - @brief Classify a candidate API key value as unset.
 - @details True for undefined/null and empty or whitespace-only strings
 (REQ-142). Pure; complexity O(1).
@@ -1763,24 +1626,15 @@ command calls this first.
 - @return {boolean} True when the value must be treated as no key.
 - @satisfies REQ-142
 
-### fn `function uniqueStrings(value: unknown): string[]` (L211-220)
-- @brief Normalize an arbitrary parsed value into unique non-empty strings.
-- @param value {unknown} Candidate JSON value.
-- @return {string[]} Unique strings in first-seen order; empty for non-lists.
-
-### fn `export function loadCliSettings(home?: string): CliSettings` (L234-252)
+### fn `export function loadCliSettings(home?: string): CliSettings` (L251-270)
 - @brief Load the program configuration with normalized defaults.
 - @details Reads JSON from `resolveCliSettingsPath`; missing, unreadable,
-malformed, or non-object content yields the normalized defaults. `apiKey`
-is accepted only as a string, defaulting to the empty string
-(DES-023); `autoUpdate` is accepted only as a boolean, defaulting to true
-(DES-024); `enabledTools`, `host`, and `port` are normalized per their
-dedicated helpers (REQ-167, REQ-168, REQ-169). Never throws.
+malformed, or non-object content yields the normalized defaults. Never throws.
 - @param home {string | undefined} Home-directory override.
 - @return {CliSettings} Normalized configuration object.
 - @satisfies DES-018, DES-021, DES-023, DES-024, REQ-167, REQ-168, REQ-169
 
-### fn `export function loadConfiguredApiKey(home?: string): string | undefined` (L264-267)
+### fn `export function loadConfiguredApiKey(home?: string): string | undefined` (L282-285)
 - @brief Load the user-configured API key from the persisted configuration.
 - @details Reads `loadCliSettings().apiKey` and normalizes empty values to
 undefined so callers receive only a usable key (DES-023, REQ-142).
@@ -1790,7 +1644,7 @@ Tolerates any malformed configuration content by delegation.
 - @see isUnsetApiKey
 - @satisfies DES-023, REQ-142
 
-### fn `export function saveCliSettings(settings: CliSettings, home?: string): string` (L286-340)
+### fn `export function saveCliSettings(settings: CliSettings, home?: string): string` (L304-359)
 - @brief Persist the program configuration to the configuration file atomically.
 - @details Creates parent directories, serializes the schema fields in
 declaration order with two-space indentation plus a trailing newline, writes a
@@ -1810,574 +1664,51 @@ flushing, or replacement fails; the temporary file is best-effort removed.
 ## Symbol Index
 |Symbol|Kind|Vis|Lines|Sig|
 |---|---|---|---|---|
-|`CliSettings`|iface||55|export interface CliSettings extends ConfigDocument {}|
-|`resolveCliSettingsPath`|fn||66-69|export function resolveCliSettingsPath(home?: string): st...|
-|`normalizeEnabledTools`|fn||79-85|function normalizeEnabledTools(value: unknown): string|
-|`normalizeHost`|fn||95-101|function normalizeHost(value: unknown): string|
-|`normalizePort`|fn||111-116|function normalizePort(value: unknown): number|
-|`defaultSettings`|fn||124-133|function defaultSettings(): CliSettings|
-|`readCliSettingsDocument`|fn||148-173|export function readCliSettingsDocument(home?: string): {...|
-|`bootstrapCliSettings`|fn||186-192|export function bootstrapCliSettings(home?: string): string|
-|`isUnsetApiKey`|fn||202-204|export function isUnsetApiKey(value: string | undefined |...|
-|`uniqueStrings`|fn||211-220|function uniqueStrings(value: unknown): string[]|
-|`loadCliSettings`|fn||234-252|export function loadCliSettings(home?: string): CliSettings|
-|`loadConfiguredApiKey`|fn||264-267|export function loadConfiguredApiKey(home?: string): stri...|
-|`saveCliSettings`|fn||286-340|export function saveCliSettings(settings: CliSettings, ho...|
+|`CliSettings`|type||49||
+|`resolveUserHome`|fn||60-64|export function resolveUserHome(home?: string): string|
+|`resolveCliSettingsPath`|fn||75-77|export function resolveCliSettingsPath(home?: string): st...|
+|`normalizeEnabledTools`|fn||87-93|function normalizeEnabledTools(value: unknown): string|
+|`normalizeHost`|fn||103-109|function normalizeHost(value: unknown): string|
+|`normalizePort`|fn||119-124|function normalizePort(value: unknown): number|
+|`normalizeAutoUpdateIntervalMinutes`|fn||133-138|function normalizeAutoUpdateIntervalMinutes(value: unknow...|
+|`normalizeLogLevel`|fn||147-153|function normalizeLogLevel(value: unknown): LogLevel|
+|`defaultSettings`|fn||161-171|function defaultSettings(): CliSettings|
+|`readCliSettingsDocument`|fn||185-210|export function readCliSettingsDocument(home?: string): {...|
+|`bootstrapCliSettings`|fn||223-229|export function bootstrapCliSettings(home?: string): string|
+|`isUnsetApiKey`|fn||239-241|export function isUnsetApiKey(value: string | undefined |...|
+|`loadCliSettings`|fn||251-270|export function loadCliSettings(home?: string): CliSettings|
+|`loadConfiguredApiKey`|fn||282-285|export function loadConfiguredApiKey(home?: string): stri...|
+|`saveCliSettings`|fn||304-359|export function saveCliSettings(settings: CliSettings, ho...|
 
 
 ---
 
-# cliShow.ts | TypeScript | 222L | 8 symbols | 3 imports | 11 comments
-> Path: `src/utils/cliShow.ts`
-- @brief Render the CLI Configuration and Installation Status report tables.
-- @details Builds the human-readable `show` output: a CLI Configuration
-table covering every supported CLI (enabled state, MCP configuration
-path) and an Installation Status table listing the managed MCP server per
-enabled CLI with OK / MISSING / STALE detection. Both tables render as
-box-drawing grids (REQ-185, REQ-186).
-- @satisfies REQ-117, REQ-118, REQ-119, REQ-185, REQ-186
-
-## Imports
-```
-import { loadCliSettings, MCP_SERVER_NAME } from "./cliSettings.js";
-import { CLI_TARGETS, readStoredServerRegistration, type CliTargetId, type McpServerRegistration } from "./cliTargets.js";
-import {
-```
-
-## Definitions
-
-### fn `function wrapCell(text: string, width: number): string[]` (L47-72)
-- @brief Wrap one cell value into fixed-width lines on word boundaries.
-- @details Collapses whitespace, splits overlong tokens into `width`-sized
-chunks, and greedily packs words without exceeding `width`. Complexity
-O(n) in the cell text length.
-- @param text {string} Cell value to wrap.
-- @param width {number} Maximum line width in characters; MUST be positive.
-- @return {string[]} Rendered lines; `[""]` for an empty value.
-
-### fn `export function renderAsciiTable(headers: string[], rows: string[][], maxWidth = MAX_CELL_WIDTH): string` (L89-112)
-- @brief Render a box-drawing grid table with aligned and wrapped cells.
-- @details Column widths are the longest cell capped by `maxWidth`; the
-header row is framed by the rounded `╭─┬╮` top border and the double-line
-`╞═╪═╡` header separator,
-data rows are emitted as `│`-delimited lines without inter-row borders,
-the table closes with the rounded `╰─┴╯` bottom border, and multi-line cells are
-padded to the row height (REQ-185, REQ-186, REQ-242, REQ-243). Complexity
-O(R * C * W) over rows, columns, and cell width.
-- @param headers {string[]} Column header labels.
-- @param rows {string[][]} Row cell values.
-- @param maxWidth {number} Maximum column width in characters.
-- @return {string} Rendered table text without trailing newline.
-- @satisfies REQ-185, REQ-186, REQ-242, REQ-243
-
-### fn `const borderLine = (left: string, middle: string, right: string, fill: string = "─"): string =>` (L94-105)
-
-### fn `const renderRow = (cells: string[]): string[] =>` (L96-105)
-
-### fn `function buildCliRows(home?: string): string[][]` (L124-134)
-- @brief Build the CLI Configuration table rows.
-- @details One row per supported CLI in alphabetical registry order
-(antigravity, claude, codex, copilot, openclaw, opencode, pi; REQ-117):
-enabled yes/no and `~/`-rooted MCP configuration path (REQ-240).
-Complexity O(1) per supported CLI.
-- @param home {string | undefined} Home-directory override.
-- @return {string[][]} `(CLI, Enabled, MCP Config Path)` rows.
-- @satisfies REQ-117, REQ-240
-
-### fn `function buildInstallRows(home: string | undefined, expected: McpServerRegistration | undefined): string[][]` (L150-169)
-- @brief Build the Installation Status table rows.
-- @details Emits one `mcp-google-api` server row per enabled CLI with
-OK / MISSING / STALE detection: the stored launcher is decoded from either
-stored shape, compared with the resolved global launcher, and reported
-`STALE` whenever it was read from a deprecated legacy position (REQ-237,
-REQ-241); the stored command line is rendered in the `Launcher` column
-with `~/`-rooted home references (REQ-118, REQ-240). Complexity O(C) over
-the enabled CLI set.
-- @param home {string | undefined} Home-directory override.
-- @param expected {McpServerRegistration | undefined} Resolved global launcher; omitted when unresolvable.
-- @return {string[][]} `(Name, CLI, Enabled, Installed, Launcher)` rows.
-- @satisfies REQ-118, REQ-237, REQ-240, REQ-241
-
-### fn `function resolveExpectedLauncher(options: { launcher?: McpServerRegistration; launcherResolutionDeps?: InstalledLauncherDeps; }): McpServerRegistration | undefined` (L181-190)
-- @brief Resolve the launcher `show` compares stored bindings against.
-- @details Returns the injected launcher unchanged, otherwise resolves the
-global installation tolerantly: an unresolvable root yields undefined so
-the table degrades to presence-only status instead of failing (REQ-237).
-- @param options {object} `{ launcher?, launcherResolutionDeps? }`.
-- @return {McpServerRegistration | undefined} Expected global launcher, when available.
-- @note Complexity O(1) plus one child round-trip on the resolution path.
-- @satisfies REQ-237
-
-### fn `export function buildCliShowReport(options: { home?: string; launcher?: McpServerRegistration; launcherResolutionDeps?: InstalledLauncherDeps; }): string` (L204-220)
-- @brief Build the complete `show` report text.
-- @details Renders the CLI Configuration table (always, REQ-119) and the
-Installation Status table (empty when no CLI is enabled), in this order,
-separated by a blank line. The Installation Status table carries the
-`Launcher` column and marks a stored binding `STALE` when it differs from
-the resolved global launcher (REQ-118, REQ-237). Pure; no filesystem
-writes.
-- @param options {object} `{ home?, launcher?, launcherResolutionDeps? }`.
-- @return {string} Report text with two titled tables.
-- @satisfies REQ-117, REQ-118, REQ-119, REQ-237
-
-## Symbol Index
-|Symbol|Kind|Vis|Lines|Sig|
-|---|---|---|---|---|
-|`wrapCell`|fn||47-72|function wrapCell(text: string, width: number): string[]|
-|`renderAsciiTable`|fn||89-112|export function renderAsciiTable(headers: string[], rows:...|
-|`borderLine`|fn||94-105|const borderLine = (left: string, middle: string, right: ...|
-|`renderRow`|fn||96-105|const renderRow = (cells: string[]): string[] =>|
-|`buildCliRows`|fn||124-134|function buildCliRows(home?: string): string[][]|
-|`buildInstallRows`|fn||150-169|function buildInstallRows(home: string | undefined, expec...|
-|`resolveExpectedLauncher`|fn||181-190|function resolveExpectedLauncher(options: { launcher?: Mc...|
-|`buildCliShowReport`|fn||204-220|export function buildCliShowReport(options: { home?: stri...|
-
-
----
-
-# cliTargets.ts | TypeScript | 906L | 40 symbols | 2 imports | 55 comments
-> Path: `src/utils/cliTargets.ts`
-- @brief Provide per-CLI MCP-configuration adapters.
-- @details Defines one adapter for each supported CLI agent
-(`antigravity`, `claude`, `codex`, `copilot`, `openclaw`, `opencode`,
-`pi`) resolving the MCP configuration file from an injectable home root.
-Registry iteration order is alphabetical, driving every printed CLI list
-(REQ-110, REQ-117). MCP registration applies read-modify-write: JSON
-targets merge the managed entry inside the target's MCP map (the key path
-`jsonMcpMapKeys`: `mcpServers` by default, `mcp.servers` for opencode,
-REQ-112) preserving every unrelated key; the TOML target (codex) appends
-or removes the `[mcp_servers.<name>]` table without touching other
-tables. The opencode adapter stores the OpenCode V2 local entry
-`{ "type": "local", "command": [<command>, ...<args>] }` (REQ-114) and
-removes the deprecated `mcp.<name>` entry written by earlier versions
-surgically (REQ-232, REQ-115).
-- @satisfies DES-017, DES-019, REQ-110, REQ-112, REQ-114
-
-## Imports
-```
-import {
-import { join } from "node:path";
-```
-
-## Definitions
-
-- type `export type CliTargetId =` (L34)
-- @brief Canonical identifiers of the supported CLI agents.
-- @details Registry order is alphabetical: antigravity, claude, codex,
-copilot, openclaw, opencode, pi (REQ-110, REQ-117).
-### iface `export interface McpServerRegistration` (L50-54)
-- @brief Canonical MCP-server registration entry shared by every supported CLI agent.
-- @details In-memory stdio launcher shape `{ command, args }` produced by the
-launcher resolver and consumed by the `show` comparison. Each JSON target
-serializes it into its own stored shape (`serializeRegistrationEntry`,
-REQ-114).
-
-### iface `export interface LocalCommandArrayMcpEntry` (L62-65)
-- @brief OpenCode V2 local MCP entry stored under `mcp.servers.<name>`.
-- @details `command` holds the executable followed by every argument; the
-OpenCode V2 schema accepts no other required key and rejects unknown keys
-(REQ-114).
-
-- type `export type StoredMcpServerEntry = McpServerRegistration | LocalCommandArrayMcpEntry;` (L68)
-- @brief JSON value of one managed server entry in either supported stored shape.
-- type `export type JsonEntryShape = "commandArgs" | "localCommandArray";` (L76)
-- @brief Stored JSON shape of one managed server entry.
-- @details `commandArgs` stores the canonical `{ command, args }` object;
-`localCommandArray` stores the OpenCode V2 local shape
-`{ "type": "local", "command": [<command>, ...<args>] }` (REQ-114).
-- type `export type LauncherPathStyle = "homeReference" | "absolute";` (L84)
-- @brief Path form of the registered launcher executable and script.
-- @details `homeReference` renders every home-rooted path as `~/...`
-(REQ-238, REQ-239); `absolute` keeps every path absolute because the
-client passes command elements verbatim (LIM-010, REQ-238).
-- type `export type CliConfigFormat = "json" | "toml";` (L92)
-- @brief Configuration format of one CLI's MCP configuration file.
-- @details `json` targets expose an MCP object map at the adapter key path
-(`mcpServers` by default; `mcp.servers` for opencode, REQ-112); `toml`
-targets expose `mcp_servers` tables (codex `config.toml`).
-### iface `export interface CliTarget` (L99-128)
-- @brief Adapter describing one supported CLI installation target.
-- @details Pure path/format descriptor; all operations are module functions
-parameterized by the adapter so each CLI stays data-driven.
-
-### fn `function homeRoot(home?: string): string` (L131-133)
-- @brief Resolve the effective home root.
-
-### fn `export function resolveCliTarget(name: string): CliTarget | undefined` (L222-224)
-- @brief Resolve a CLI adapter by user-supplied name.
-- @details Trims surrounding whitespace and lowercases before the registry
-lookup, matching `antigravity`, `claude`, `codex`, `copilot`, `openclaw`,
-`opencode`, `pi` case-insensitively (REQ-110).
-- @param name {string} CLI name from the command line.
-- @return {CliTarget | undefined} Matching adapter; undefined when unsupported.
-- @satisfies REQ-110
-
-### fn `export function supportedCliNames(): string` (L231-233)
-- @brief Comma-separated list of supported CLI names for diagnostics.
-- @return {string} Alphabetically ordered `antigravity, claude, codex, copilot, openclaw, opencode, pi` (REQ-110).
-- @satisfies REQ-110
-
-### fn `function readJsonConfig(configPath: string): Record<string, unknown>` (L243-250)
-- @brief Read and parse a JSON MCP configuration file.
-- @details Missing files yield `{}`; malformed JSON throws so the caller can
-fail that CLI without ever overwriting the user's file.
-- @param configPath {string} Target configuration file path.
-- @return {Record<string, unknown>} Parsed JSON object.
-- @throws {Error} When the file exists but is not valid JSON.
-
-### fn `function writeJsonConfig(configPath: string, value: Record<string, unknown>): void` (L262-267)
-- @brief Serialize and atomically write a JSON object to a file.
-- @details Two-space indentation, trailing newline, sibling `.tmp` write
-followed by rename; parent directories are created on demand.
-- @param configPath {string} Target file path.
-- @param value {Record<string, unknown>} Object to serialize.
-- @return {void}
-- @throws {Error} When serialization, writing, or renaming fails.
-- @satisfies DES-019
-
-### fn `function jsonMcpMapKeys(target: CliTarget): readonly string[]` (L281-283)
-- @brief Resolve the JSON key path holding the MCP-server map of a `json` target.
-- @param target {CliTarget} CLI adapter.
-- @return {readonly string[]} Key path from the configuration root; `["mcpServers"]` by default.
-- @note Complexity O(1). Pure; no side effects.
-
-### fn `function readJsonObjectPath(config: Record<string, unknown>, mapKeys: readonly string[]): Record<string, unknown> | undefined` (L295-307)
-- @brief Read the object stored at a JSON key path.
-- @details Walks the path through plain objects only and returns undefined as
-soon as a level is missing, null, an array, or not an object, so a
-hand-edited file degrades to "absent" instead of throwing.
-- @param config {Record<string, unknown>} Parsed configuration object.
-- @param mapKeys {readonly string[]} Key path from the configuration root.
-- @return {Record<string, unknown> | undefined} Object at the path; undefined when absent or malformed.
-- @note Complexity O(path length). Pure; no side effects.
-
-### fn `function findJsonMap(config: Record<string, unknown>, mapKeys: readonly string[], configPath: string): Record<string, unknown> | undefined` (L321-335)
-- @brief Locate the MCP-server map of a JSON configuration for reading or removal.
-- @details Returns undefined when a path level is absent; throws naming the
-offending key when a present level is null or not a plain object, so a
-malformed file is never overwritten.
-- @param config {Record<string, unknown>} Parsed configuration object.
-- @param mapKeys {readonly string[]} Key path from the configuration root.
-- @param configPath {string} Target configuration file path, used in diagnostics.
-- @return {Record<string, unknown> | undefined} Existing map object; undefined when absent.
-- @throws {Error} When a present path level is not a plain object.
-- @note Complexity O(path length). Pure; no side effects.
-
-### fn `function ensureJsonMap(config: Record<string, unknown>, mapKeys: readonly string[], configPath: string): Record<string, unknown>` (L349-365)
-- @brief Locate or create the MCP-server map of a JSON configuration for an upsert.
-- @details Every missing level is created as an empty object in place; a
-present level that is not a plain object throws naming the offending key,
-so a malformed file is never overwritten.
-- @param config {Record<string, unknown>} Parsed configuration object; mutated in place.
-- @param mapKeys {readonly string[]} Key path from the configuration root.
-- @param configPath {string} Target configuration file path, used in diagnostics.
-- @return {Record<string, unknown>} Existing or newly created map object.
-- @throws {Error} When a present path level is not a plain object.
-- @note Complexity O(path length). Side effects: creates missing path levels inside `config`.
-
-### fn `function isLegacyCommandArgsEntry(value: unknown): value is Record<string, unknown>` (L378-384)
-- @brief Detect the legacy `{ command, args }` entry written by versions <= 0.28.0.
-- @details Matches a plain object carrying a string `command`, an `args`
-array, and no `type` key: exactly the shape earlier releases wrote at the
-deprecated opencode `mcp` position. Any other content at that key is left
-untouched (REQ-232).
-- @param value {unknown} Stored JSON value of the managed server key.
-- @return {boolean} True when the value matches the legacy shape.
-- @note Complexity O(1). Pure; no side effects.
-- @satisfies REQ-232
-
-### fn `function asStringArray(value: unknown): string[] | undefined` (L392-395)
-- @brief Accept an array holding strings only.
-- @param value {unknown} Candidate array.
-- @return {string[] | undefined} The array when every element is a string; undefined otherwise.
-- @note Complexity O(n). Pure; no side effects.
-
-### fn `function serializeRegistrationEntry(target: CliTarget, entry: McpServerRegistration): StoredMcpServerEntry` (L410-415)
-- @brief Serialize one canonical registration entry into the stored JSON shape of a target.
-- @details `commandArgs` targets store the entry verbatim. The OpenCode
-`localCommandArray` target stores `{ "type": "local", "command": [<command>, ...<args>] }`
-and nothing else, because the OpenCode V2 schema rejects additional keys;
-`env` is never serialized because managed registrations carry none
-(REQ-114).
-- @param target {CliTarget} CLI adapter.
-- @param entry {McpServerRegistration} Canonical `{ command, args }` registration entry.
-- @return {StoredMcpServerEntry} JSON value to store under the managed server key.
-- @note Complexity O(arguments). Pure; no side effects.
-- @satisfies REQ-114
-
-### fn `function decodeRegistrationEntry(target: CliTarget, value: unknown): McpServerRegistration | undefined` (L431-451)
-- @brief Decode one stored JSON entry into the canonical `{ command, args }` shape.
-- @details `commandArgs` targets return the stored value unchanged. The
-OpenCode `localCommandArray` target accepts both stored shapes: the V2
-entry (`"type": "local"` plus a non-empty `command` string array) splits
-into `command` and `args`, and the legacy object (`command` string plus
-optional `args` string array) passes through; anything else yields
-undefined (REQ-237, REQ-241).
-- @param target {CliTarget} CLI adapter.
-- @param value {unknown} Stored JSON value of the managed server key.
-- @return {McpServerRegistration | undefined} Canonical registration entry; undefined when absent or unrecognized.
-- @note Complexity O(arguments). Pure; no side effects.
-- @satisfies REQ-237, REQ-241
-
-### fn `export function writeJsonMcpServerEntry(configPath: string, serverName: string, entry: StoredMcpServerEntry, mapKeys: readonly string[] = DEFAULT_JSON_MCP_MAP_KEYS, legacyMapKeys?: readonly string[]): void` (L470-487)
-- @brief Register an MCP-server entry in a JSON MCP-map configuration.
-- @details Read-modify-write: parses the file (missing files start as `{}`),
-upserts the entry at `<mapKeys>.<serverName>` (default `mcpServers`;
-`mcp.servers` for opencode, REQ-112) leaving every unrelated key untouched,
-removes the managed entry from the deprecated `legacyMapKeys` position when
-it matches the legacy shape written by earlier versions (REQ-232), and
-replaces the file atomically in one write.
-- @param configPath {string} JSON configuration file path.
-- @param serverName {string} Server key inside the MCP map.
-- @param entry {StoredMcpServerEntry} Stored registration value to upsert.
-- @param mapKeys {readonly string[]} JSON key path to the MCP map; defaults to `["mcpServers"]`.
-- @param legacyMapKeys {readonly string[] | undefined} JSON key path of the deprecated MCP map to clean.
-- @return {void}
-- @throws {Error} When the existing file is malformed or the write fails.
-- @satisfies DES-019, REQ-112, REQ-232
-
-### fn `export function removeJsonMcpServerEntry(configPath: string, serverName: string, mapKeys: readonly string[] = DEFAULT_JSON_MCP_MAP_KEYS, legacyMapKeys?: readonly string[]): boolean` (L504-527)
-- @brief Remove an MCP-server entry from a JSON MCP-map configuration.
-- @details Deletes `<mapKeys>.<serverName>` (default `mcpServers`;
-`mcp.servers` for opencode, REQ-112) and the same key at the deprecated
-`legacyMapKeys` position (`mcp` for opencode, REQ-115) when present, then
-rewrites the file atomically once; an empty map object is kept to minimize
-disruption. Missing files and absent entries are a successful no-op.
-- @param configPath {string} JSON configuration file path.
-- @param serverName {string} Server key inside the MCP map.
-- @param mapKeys {readonly string[]} JSON key path to the MCP map; defaults to `["mcpServers"]`.
-- @param legacyMapKeys {readonly string[] | undefined} JSON key path of the deprecated MCP map to clean.
-- @return {boolean} True when an entry was removed; false when absent.
-- @throws {Error} When the existing file is malformed or the write fails.
-- @satisfies DES-019, REQ-115
-
-### fn `export function readJsonMcpServerEntry(configPath: string, serverName: string, mapKeys: readonly string[] = DEFAULT_JSON_MCP_MAP_KEYS): StoredMcpServerEntry | undefined` (L538-549)
-- @brief Read one MCP-server entry from a JSON MCP-map configuration.
-- @details Tolerant presence read: a missing file, malformed JSON, or a
-non-object map level yields undefined instead of throwing.
-- @param configPath {string} JSON configuration file path.
-- @param serverName {string} Server key inside the MCP map.
-- @param mapKeys {readonly string[]} JSON key path to the MCP map; defaults to `["mcpServers"]`.
-- @return {StoredMcpServerEntry | undefined} Stored value when present; undefined otherwise.
-
-### fn `function tomlString(value: string): string` (L557-559)
-- @brief Escape a value as a TOML basic string.
-- @details Escapes backslash and double-quote characters.
-- @param value {string} Raw string value.
-- @return {string} Quoted TOML basic string.
-
-### fn `function tomlSectionHeader(serverName: string): string` (L566-568)
-- @brief Header line of one managed server's TOML table.
-- @param serverName {string} Server key inside `mcp_servers`.
-- @return {string} Exact `[mcp_servers.<serverName>]` header line.
-
-### fn `function removeTomlSection(content: string, serverName: string): string` (L579-604)
-- @brief Remove one managed server's TOML table from raw content.
-- @details Deletes the `[mcp_servers.<name>]` header line plus its body up to
-the next top-level `[` table header or EOF, collapsing the resulting
-duplicate blank separators. Other tables are preserved byte-for-byte.
-- @param content {string} Raw TOML document content.
-- @param serverName {string} Server key inside `mcp_servers`.
-- @return {string} Content with the managed table removed.
-
-### fn `function hasTomlSection(content: string, serverName: string): boolean` (L612-614)
-- @brief Detect one managed server's TOML table in raw content.
-- @param content {string} Raw TOML document content.
-- @param serverName {string} Server key inside `mcp_servers`.
-- @return {boolean} True when the `[mcp_servers.<name>]` header line exists.
-
-### fn `function registrationToTomlLines(entry: McpServerRegistration): string[]` (L621-631)
-- @brief Serialize a registration entry as TOML table lines.
-- @param entry {McpServerRegistration} Registration entry.
-- @return {string[]} `command`, optional `args`, and optional `env` lines.
-
-### fn `export function writeTomlMcpServerSection(configPath: string, serverName: string, entry: McpServerRegistration): void` (L645-658)
-- @brief Register an MCP-server table in a TOML configuration file.
-- @details Reads the file (missing files start empty), removes any existing
-managed table, then appends the fresh `[mcp_servers.<name>]` table. Other
-tables are preserved; the write is atomic via sibling `.tmp` + rename.
-- @param configPath {string} TOML configuration file path.
-- @param serverName {string} Server key inside `mcp_servers`.
-- @param entry {McpServerRegistration} Registration entry to write.
-- @return {void}
-- @throws {Error} When reading or writing fails.
-- @satisfies DES-019, REQ-112
-
-### fn `export function removeTomlMcpServerSection(configPath: string, serverName: string): boolean` (L670-679)
-- @brief Remove an MCP-server table from a TOML configuration file.
-- @details Missing files and absent tables are successful no-ops; otherwise
-the managed table is removed and the file is rewritten atomically.
-- @param configPath {string} TOML configuration file path.
-- @param serverName {string} Server key inside `mcp_servers`.
-- @return {boolean} True when a table was removed; false when absent.
-- @throws {Error} When reading or writing fails.
-- @satisfies DES-019, REQ-115
-
-### fn `export function hasTomlMcpServerSection(configPath: string, serverName: string): boolean` (L687-690)
-- @brief Detect one managed server's TOML table in a configuration file.
-- @param configPath {string} TOML configuration file path.
-- @param serverName {string} Server key inside `mcp_servers`.
-- @return {boolean} True when the managed table header exists.
-
-### fn `function unescapeTomlString(value: string): string` (L699-701)
-- @brief Decode one TOML basic-string token produced by `tomlString`.
-- @details Reverses the `\\` and `\"` escapes emitted by the writer only.
-- @param value {string} Escaped token body without surrounding quotes.
-- @return {string} Decoded text.
-- @note Complexity O(n). Pure; no side effects.
-
-### fn `function parseTomlStringArray(raw: string): string[]` (L711-720)
-- @brief Parse the body of one TOML string-array literal.
-- @details Extracts every quoted item in order; malformed items are skipped so
-a hand-edited table degrades to fewer arguments instead of throwing.
-- @param raw {string} Text between `[` and `]` of an `args` line.
-- @return {string[]} Decoded array items in file order.
-- @note Complexity O(n). Pure; no side effects.
-
-### fn `function readTomlSection(content: string, serverName: string): McpServerRegistration | undefined` (L733-757)
-- @brief Read one managed server table from raw TOML content.
-- @details Locates the `[mcp_servers.<name>]` header, then reads only the
-`command` and `args` lines emitted by `registrationToTomlLines` up to the
-next table header. `env` is ignored because managed registrations never
-carry one (REQ-114).
-- @param content {string} Raw TOML document content.
-- @param serverName {string} Server key inside `mcp_servers`.
-- @return {McpServerRegistration | undefined} Parsed entry; undefined when absent or commandless.
-- @note Complexity O(n). Pure; no side effects.
-
-### iface `export interface StoredServerRegistration` (L767-770)
-- @brief Managed server entry of one CLI target as stored on disk.
-- @details `entry` is the decoded canonical `{ command, args }` shape shared
-by the `show` comparison and the Launcher column (REQ-237, REQ-241).
-`legacy` marks an entry read from a deprecated position that its client
-rejects; `show` always reports such an entry `STALE` (REQ-237).
-- @satisfies REQ-237
-
-### fn `export function readStoredServerRegistration(target: CliTarget, serverName: string, home?: string): StoredServerRegistration | undefined` (L787-817)
-- @brief Read the managed server entry of one CLI target in either config format.
-- @details JSON targets read `<mapKeys>.<serverName>` first and fall back to
-the deprecated `legacyMapKeys` position (flagged `legacy`) when the primary
-position holds no entry; both stored shapes decode into the canonical
-`{ command, args }` entry (REQ-237, REQ-241). TOML targets parse the
-managed table through `readTomlSection`. Missing files and unparseable
-content yield undefined so `show` reports MISSING instead of failing.
-- @param target {CliTarget} CLI adapter.
-- @param serverName {string} Managed server key.
-- @param home {string | undefined} Home-directory override.
-- @return {StoredServerRegistration | undefined} Stored registration entry, when present.
-- @note Complexity O(file size). Read-only.
-- @satisfies REQ-237, REQ-241
-
-### fn `export function readServerRegistration(target: CliTarget, serverName: string, home?: string): McpServerRegistration | undefined` (L830-836)
-- @brief Read the canonical managed server entry of one CLI target in either config format.
-- @details Convenience view of `readStoredServerRegistration` returning only
-the decoded `{ command, args }` entry.
-- @param target {CliTarget} CLI adapter.
-- @param serverName {string} Managed server key.
-- @param home {string | undefined} Home-directory override.
-- @return {McpServerRegistration | undefined} Decoded registration entry, when present.
-- @note Complexity O(file size). Read-only.
-- @satisfies REQ-237, REQ-241
-
-### fn `export function isServerRegistered(target: CliTarget, serverName: string, home?: string): boolean` (L848-860)
-- @brief Detect whether a CLI has the managed server entry registered.
-- @details True when the entry/table is present at the primary position or,
-for opencode, at the deprecated `mcp.<name>` position (REQ-237).
-- @param target {CliTarget} CLI adapter.
-- @param serverName {string} Managed server key.
-- @param home {string | undefined} Home-directory override.
-- @return {boolean} True when the entry/table is present and parseable.
-- @satisfies REQ-237
-
-### fn `export function applyServerRegistration(target: CliTarget, serverName: string, entry: McpServerRegistration | undefined, home?: string): void` (L880-906)
-- @brief Write or remove the managed server entry for one CLI target.
-- @details TOML targets append or remove the managed table. JSON targets
-upsert the entry serialized into the target's stored shape at the adapter
-key path (`mcp.servers` with the OpenCode V2 local entry for opencode,
-REQ-112, REQ-114), which also removes a matching legacy entry from the
-deprecated position (REQ-232); removal deletes both positions (REQ-115).
-- @param target {CliTarget} CLI adapter.
-- @param serverName {string} Managed server key.
-- @param entry {McpServerRegistration | undefined} Entry to register;
-undefined removes the entry.
-- @param home {string | undefined} Home-directory override.
-- @return {void}
-- @throws {Error} When the configuration read-modify-write fails.
-- @satisfies DES-019, REQ-112, REQ-114, REQ-115, REQ-232
-- @pre A `localCommandArray` target MUST receive absolute paths: OpenCode V2
-passes command elements verbatim and never expands `~/` (LIM-010, REQ-238).
-
-## Symbol Index
-|Symbol|Kind|Vis|Lines|Sig|
-|---|---|---|---|---|
-|`CliTargetId`|type||34||
-|`McpServerRegistration`|iface||50-54|export interface McpServerRegistration|
-|`LocalCommandArrayMcpEntry`|iface||62-65|export interface LocalCommandArrayMcpEntry|
-|`StoredMcpServerEntry`|type||68||
-|`JsonEntryShape`|type||76||
-|`LauncherPathStyle`|type||84||
-|`CliConfigFormat`|type||92||
-|`CliTarget`|iface||99-128|export interface CliTarget|
-|`homeRoot`|fn||131-133|function homeRoot(home?: string): string|
-|`resolveCliTarget`|fn||222-224|export function resolveCliTarget(name: string): CliTarget...|
-|`supportedCliNames`|fn||231-233|export function supportedCliNames(): string|
-|`readJsonConfig`|fn||243-250|function readJsonConfig(configPath: string): Record<strin...|
-|`writeJsonConfig`|fn||262-267|function writeJsonConfig(configPath: string, value: Recor...|
-|`jsonMcpMapKeys`|fn||281-283|function jsonMcpMapKeys(target: CliTarget): readonly stri...|
-|`readJsonObjectPath`|fn||295-307|function readJsonObjectPath(config: Record<string, unknow...|
-|`findJsonMap`|fn||321-335|function findJsonMap(config: Record<string, unknown>, map...|
-|`ensureJsonMap`|fn||349-365|function ensureJsonMap(config: Record<string, unknown>, m...|
-|`isLegacyCommandArgsEntry`|fn||378-384|function isLegacyCommandArgsEntry(value: unknown): value ...|
-|`asStringArray`|fn||392-395|function asStringArray(value: unknown): string[] | undefined|
-|`serializeRegistrationEntry`|fn||410-415|function serializeRegistrationEntry(target: CliTarget, en...|
-|`decodeRegistrationEntry`|fn||431-451|function decodeRegistrationEntry(target: CliTarget, value...|
-|`writeJsonMcpServerEntry`|fn||470-487|export function writeJsonMcpServerEntry(configPath: strin...|
-|`removeJsonMcpServerEntry`|fn||504-527|export function removeJsonMcpServerEntry(configPath: stri...|
-|`readJsonMcpServerEntry`|fn||538-549|export function readJsonMcpServerEntry(configPath: string...|
-|`tomlString`|fn||557-559|function tomlString(value: string): string|
-|`tomlSectionHeader`|fn||566-568|function tomlSectionHeader(serverName: string): string|
-|`removeTomlSection`|fn||579-604|function removeTomlSection(content: string, serverName: s...|
-|`hasTomlSection`|fn||612-614|function hasTomlSection(content: string, serverName: stri...|
-|`registrationToTomlLines`|fn||621-631|function registrationToTomlLines(entry: McpServerRegistra...|
-|`writeTomlMcpServerSection`|fn||645-658|export function writeTomlMcpServerSection(configPath: str...|
-|`removeTomlMcpServerSection`|fn||670-679|export function removeTomlMcpServerSection(configPath: st...|
-|`hasTomlMcpServerSection`|fn||687-690|export function hasTomlMcpServerSection(configPath: strin...|
-|`unescapeTomlString`|fn||699-701|function unescapeTomlString(value: string): string|
-|`parseTomlStringArray`|fn||711-720|function parseTomlStringArray(raw: string): string[]|
-|`readTomlSection`|fn||733-757|function readTomlSection(content: string, serverName: str...|
-|`StoredServerRegistration`|iface||767-770|export interface StoredServerRegistration|
-|`readStoredServerRegistration`|fn||787-817|export function readStoredServerRegistration(target: CliT...|
-|`readServerRegistration`|fn||830-836|export function readServerRegistration(target: CliTarget,...|
-|`isServerRegistered`|fn||848-860|export function isServerRegistered(target: CliTarget, ser...|
-|`applyServerRegistration`|fn||880-906|export function applyServerRegistration(target: CliTarget...|
-
-
----
-
-# clientSnippets.ts | TypeScript | 105L | 6 symbols | 0 imports | 9 comments
+# clientSnippets.ts | TypeScript | 98L | 5 symbols | 0 imports | 8 comments
 > Path: `src/utils/clientSnippets.ts`
+- @brief Generic MCP-client registration snippet renderer for stdio and Streamable HTTP.
+- @details Produces valid JSON `mcpServers` registration snippets without targeting
+specific CLI agents or modifying any file on disk (PRJ-010, REQ-092, REQ-093).
+- @satisfies PRJ-010, REQ-092, REQ-093
 
 ## Definitions
 
-- type `export type SnippetClient = "generic" | "claude" | "cursor" | "pi";` (L2)
-- @brief Supported MCP client targets; selects the documented target file.
-- type `export type SnippetTransport = "stdio" | "http";` (L5)
+- type `export type SnippetTransport = "stdio" | "http";` (L10)
 - @brief Supported MCP transports for the generated registration entry.
-- type `export type SnippetLauncher = "npx" | "node" | "bin";` (L8)
+- type `export type SnippetLauncher = "npx" | "node" | "bin";` (L13)
 - @brief stdio launcher strategy: `npx` one-shot, `node` with a script path, or the installed `bin`.
-### iface `export interface SnippetOptions` (L15-23)
-- @brief Options controlling snippet rendering.
-- @details All fields optional; defaults: client `generic`, transport `stdio`,
-launcher `npx`, serverName `mcp-google-api`, HTTP host `127.0.0.1`, port 3000.
+### iface `export interface SnippetOptions` (L20-27)
+- @brief Options controlling generic snippet rendering.
+- @details All fields optional; defaults: transport `stdio`, launcher `npx`,
+serverName `mcp-google-api`, HTTP host `127.0.0.1`, port 3000.
 
-### iface `export interface SnippetResult` (L31-34)
+### iface `export interface SnippetResult` (L35-38)
 - @brief Rendered snippet plus stderr guidance notes.
 - @details `json` is a complete pretty-printed `mcpServers` registration
 object (parses with `JSON.parse`); `notes` are human guidance lines the CLI
 prints on stderr so stdout stays pure JSON (PRJ-008).
 
-### fn `export function renderClientSnippet(options: SnippetOptions = {}): SnippetResult` (L70-105)
-- @brief Renders a valid MCP-client registration snippet without writing files.
+### fn `export function renderClientSnippet(options: SnippetOptions = {}): SnippetResult` (L62-98)
+- @brief Renders a valid generic MCP-client registration snippet without writing files.
 - @details stdio transport: launcher `npx` -> `npx -y mcp-google-api start
 --stdio`; `bin` -> installed `mcp-google-api start --stdio`; `node` ->
 `node <commandPath> start --stdio` and throws when `commandPath` is
@@ -2395,17 +1726,16 @@ Complexity O(1).
 ## Symbol Index
 |Symbol|Kind|Vis|Lines|Sig|
 |---|---|---|---|---|
-|`SnippetClient`|type||2||
-|`SnippetTransport`|type||5||
-|`SnippetLauncher`|type||8||
-|`SnippetOptions`|iface||15-23|export interface SnippetOptions|
-|`SnippetResult`|iface||31-34|export interface SnippetResult|
-|`renderClientSnippet`|fn||70-105|export function renderClientSnippet(options: SnippetOptio...|
+|`SnippetTransport`|type||10||
+|`SnippetLauncher`|type||13||
+|`SnippetOptions`|iface||20-27|export interface SnippetOptions|
+|`SnippetResult`|iface||35-38|export interface SnippetResult|
+|`renderClientSnippet`|fn||62-98|export function renderClientSnippet(options: SnippetOptio...|
 
 
 ---
 
-# configCli.ts | TypeScript | 489L | 20 symbols | 7 imports | 22 comments
+# configCli.ts | TypeScript | 480L | 20 symbols | 6 imports | 22 comments
 > Path: `src/utils/configCli.ts`
 - @brief Command handlers and argument parsing of the configuration interface.
 - @details Implements the pre-yargs command surface `--print [Path]`,
@@ -2415,10 +1745,9 @@ settings file from schema defaults (REQ-199), resolves the canonical path
 against the canonical schema (REQ-194), renders through the shared tree and
 table renderers (REQ-209, REQ-217), writes valid output to stdout, English
 diagnostics to stderr, and returns exit code 0 or 1 (REQ-208, REQ-219).
-- @note No business logic of the MCP server, Google API clients, or existing
-settings subcommands is changed; they keep writing through the same settings
-module (REQ-223).
-- @satisfies DES-025, DES-028, PRJ-023, REQ-199, REQ-200, REQ-208
+- @note Existing settings subcommands (`tools`, `host`, `port`, `auto-update`,
+`api-key`) keep writing through the same settings module (REQ-223).
+- @satisfies DES-025, DES-028, PRJ-023, REQ-199, REQ-200, REQ-208, REQ-223
 
 ## Imports
 ```
@@ -2428,54 +1757,52 @@ import {
 import { renderConfigTree } from "./configRenderer.js";
 import { buildConfigInfoView, buildConfigPrintView } from "./configView.js";
 import {
-import { supportedCliNames } from "./cliTargets.js";
 ```
 
 ## Definitions
 
-- type `export type ConfigAction = "--print" | "--info" | "--print-raw" | "--get" | "--set" | "--unset";` (L44)
+- type `export type ConfigAction = "--print" | "--info" | "--print-raw" | "--get" | "--set" | "--unset";` (L42)
 - @brief Configuration interface action selected by the first argument.
 - @details Exactly the six supported flags; no alternate mutation flag is
 accepted (PRJ-023).
 - @satisfies PRJ-023
-### iface `export interface ConfigCommandInvocation` (L59-63)
+### iface `export interface ConfigCommandInvocation` (L57-61)
 - @brief Parsed configuration interface invocation.
 - @details `path` is present for `--print`, `--info`, `--get`, `--set`, and
 `--unset` (optional for the first two); `value` only for `--set`.
 - @satisfies PRJ-023
 
-- type `export type ConfigCommandParse =` (L71)
+- type `export type ConfigCommandParse =` (L69)
 - @brief Result of detecting a configuration interface invocation in argv.
 - @details `matched: false` means the argv belongs to yargs; `matched: true`
 with `ok: false` carries an English usage diagnostic (REQ-208).
 - @satisfies REQ-208
-### iface `export interface ConfigOutputStream` (L82-84)
+### iface `export interface ConfigOutputStream` (L80-82)
 - @brief Configurable output sink accepting text or raw bytes.
 - @details `--print-raw` writes the settings file bytes through this sink so the
 raw JSON file content is preserved unchanged (REQ-202).
 - @satisfies REQ-202
 
-### iface `export interface ConfigCommandStreams` (L91-94)
+### iface `export interface ConfigCommandStreams` (L89-92)
 - @brief Injectable stdout/stderr sinks of the configuration interface.
 - @details Defaults to the process streams; tests inject capturing sinks.
 - @satisfies REQ-208
 
-### iface `export interface ConfigCommandOptions` (L102-105)
+### iface `export interface ConfigCommandOptions` (L100-103)
 - @brief Options shared by every configuration interface handler.
 - @details `home` scopes the settings file to an alternative home root; `streams`
 injects the output sinks.
 - @satisfies REQ-199
 
-### fn `export function createConfigSchemaContext(): ConfigSchemaContext` (L139-147)
-- @brief Builds the schema validation context from the live registries.
-- @details Supported CLI names come from the CLI adapter registry (REQ-110,
-REQ-221); tool names come from the registered MCP tool registry (PRJ-001,
+### fn `export function createConfigSchemaContext(): ConfigSchemaContext` (L136-140)
+- @brief Builds the schema validation context from the live MCP tool registry.
+- @details Tool names come from the registered MCP tool registry (PRJ-001,
 REQ-222).
 - @return {ConfigSchemaContext} Registry inputs for constraint validation.
 - @note Complexity O(n) in registry size.
-- @satisfies REQ-221, REQ-222
+- @satisfies REQ-222
 
-### fn `export function parseConfigCommand(args: readonly string[]): ConfigCommandParse` (L159-194)
+### fn `export function parseConfigCommand(args: readonly string[]): ConfigCommandParse` (L152-187)
 - @brief Detects and parses a configuration interface invocation.
 - @details Requires the action flag to be the first argument and validates the
 exact argument count of each action, so no implicit mutation flag or partial
@@ -2485,14 +1812,14 @@ success is accepted (REQ-208).
 - @note Complexity O(n) in argument count. Pure.
 - @satisfies PRJ-023, REQ-208
 
-- fn `const reject = (error: string): ConfigCommandParse => ({ matched: true, ok: false, error });` (L165)
-### fn `function resolveStreams(options: ConfigCommandOptions): ConfigCommandStreams` (L202-204)
+- fn `const reject = (error: string): ConfigCommandParse => ({ matched: true, ok: false, error });` (L158)
+### fn `function resolveStreams(options: ConfigCommandOptions): ConfigCommandStreams` (L195-197)
 - @brief Resolves the effective output sinks of one handler call.
 - @param options {ConfigCommandOptions} Handler options.
 - @return {ConfigCommandStreams} Injected or process streams.
 - @note Complexity O(1). Pure.
 
-### fn `function reportConfigFailure(streams: ConfigCommandStreams, action: ConfigAction, message: string): number` (L217-220)
+### fn `function reportConfigFailure(streams: ConfigCommandStreams, action: ConfigAction, message: string): number` (L210-213)
 - @brief Reports one configuration command failure on stderr.
 - @details Diagnostics always go to stderr and the handler returns exit code 1
 without stdout output (REQ-208).
@@ -2503,7 +1830,7 @@ without stdout output (REQ-208).
 - @note Complexity O(n) in message length.
 - @satisfies REQ-208, REQ-219
 
-### fn `function loadConfigurationForRead(home?: string): { readonly ok: true; readonly settings: ConfigDocument } | { readonly ok: false; readonly error: string }` (L231-240)
+### fn `function loadConfigurationForRead(home?: string): { readonly ok: true; readonly settings: ConfigDocument } | { readonly ok: false; readonly error: string }` (L224-233)
 - @brief Loads the current configuration after bootstrapping the settings file.
 - @details Tolerant load used by the read-only commands so a hand-edited file
 still renders with schema defaults for invalid fields (DES-018); mutation
@@ -2512,17 +1839,17 @@ commands validate the document strictly instead (REQ-206).
 - @return {{ ok: true; settings: ConfigDocument } | { ok: false; error: string }} Settings or diagnostic.
 - @satisfies REQ-199, DES-018
 
-### fn `function loadConfigurationForWrite(home: string | undefined, context: ConfigSchemaContext): { readonly ok: true; readonly settings: ConfigDocument } | { readonly ok: false; readonly error: string }` (L252-270)
+### fn `function loadConfigurationForWrite(home: string | undefined, context: ConfigSchemaContext): { readonly ok: true; readonly settings: ConfigDocument } | { readonly ok: false; readonly error: string }` (L245-263)
 - @brief Loads and strictly validates the document targeted by a mutation.
 - @details Bootstraps the file, parses it without normalizing, and validates the
 whole document against the schema so an invalid file is reported instead of
 silently rewritten (REQ-206).
 - @param home {string | undefined} Home-directory override.
-- @param context {ConfigSchemaContext} Supported CLI and tool name registries.
+- @param context {ConfigSchemaContext} Registered tool name registry.
 - @return {{ ok: true; settings: ConfigDocument } | { ok: false; error: string }} Validated settings or diagnostic.
 - @satisfies REQ-199, REQ-206
 
-### fn `export function runConfigPrintCommand(options: ConfigCommandOptions & { info: boolean; path?: string }` (L285-286)
+### fn `export function runConfigPrintCommand(options: ConfigCommandOptions & { info: boolean; path?: string }` (L278-279)
 - @brief Renders `--print` or `--info` output for the whole tree or one path.
 - @details Both modes share `buildConfigPrintView`/`buildConfigInfoView` and the
 single renderer, so topology is identical and only headings/details differ
@@ -2535,7 +1862,7 @@ trailing newline; failures produce a stderr diagnostic and exit 1 (REQ-208).
 - @see renderConfigTree
 - @satisfies REQ-200, REQ-201, REQ-209, REQ-212
 
-### fn `export function runConfigPrintRawCommand(options: ConfigCommandOptions = {}): number` (L320-336)
+### fn `export function runConfigPrintRawCommand(options: ConfigCommandOptions = {}): number` (L313-329)
 - @brief Writes the raw settings file bytes to stdout unchanged.
 - @details Byte-preserving debug output: no tree formatting, no re-serialization,
 no heading, and no trailing text (REQ-202). The file is bootstrapped from
@@ -2544,40 +1871,38 @@ defaults first so the command always has a document to print (REQ-199).
 - @return {number} Exit code 0 on success, 1 on failure.
 - @satisfies REQ-199, REQ-202
 
-### fn `export function runConfigGetCommand(path: string, options: ConfigCommandOptions = {}): number` (L348-364)
+### fn `export function runConfigGetCommand(path: string, options: ConfigCommandOptions = {}): number` (L341-357)
 - @brief Emits one addressed configuration value as bare JSON.
 - @details No labels, tree decoration, prompts, or confirmations, so the output
 pipes into JSON tooling directly (REQ-203). Section targets yield a JSON
-object, parameter targets their typed value, and index targets one element.
+object; parameter targets yield their typed value.
 - @param path {string} Canonical path argument.
 - @param options {ConfigCommandOptions} Handler options.
 - @return {number} Exit code 0 on success, 1 on failure.
 - @satisfies REQ-194, REQ-203, REQ-208
 
-### fn `export function runConfigSetCommand(path: string, rawValue: string, options: ConfigCommandOptions = {}): number` (L378-400)
+### fn `export function runConfigSetCommand(path: string, rawValue: string, options: ConfigCommandOptions = {}): number` (L370-392)
 - @brief Applies one validated `--set` mutation and persists it atomically.
-- @details Parses the value into the schema type, applies the addressed
-operation (`value`, `index`, `append`, `insert`), validates the resulting
+- @details Parses the value into the schema type, validates the resulting
 document, persists it durably, and prints an English confirmation naming the
-full canonical path (REQ-196, REQ-204, REQ-206, REQ-207).
+full canonical path (REQ-204, REQ-206, REQ-207).
 - @param path {string} Canonical path argument.
 - @param rawValue {string} Raw value argument.
 - @param options {ConfigCommandOptions} Handler options.
 - @return {number} Exit code 0 on success, 1 on failure.
-- @satisfies REQ-196, REQ-204, REQ-206, REQ-207
+- @satisfies REQ-204, REQ-206, REQ-207
 
-### fn `export function runConfigUnsetCommand(path: string, options: ConfigCommandOptions = {}): number` (L413-435)
+### fn `export function runConfigUnsetCommand(path: string, options: ConfigCommandOptions = {}): number` (L404-426)
 - @brief Applies one validated `--unset` mutation and persists it atomically.
-- @details Restores the schema default of a parameter or section, deletes one
-array element for an index path and compacts the remaining indices, then
-persists durably and prints an English confirmation naming the full canonical
-path (REQ-196, REQ-205, REQ-206, REQ-207).
+- @details Restores the schema default of a parameter or section, persists it
+durably, and prints an English confirmation naming the full canonical path
+(REQ-205, REQ-206, REQ-207).
 - @param path {string} Canonical path argument.
 - @param options {ConfigCommandOptions} Handler options.
 - @return {number} Exit code 0 on success, 1 on failure.
-- @satisfies REQ-196, REQ-205, REQ-206, REQ-207
+- @satisfies REQ-205, REQ-206, REQ-207
 
-### fn `export function runConfigCommandInvocation(invocation: ConfigCommandInvocation, options: ConfigCommandOptions = {}` (L446-448)
+### fn `export function runConfigCommandInvocation(invocation: ConfigCommandInvocation, options: ConfigCommandOptions = {}` (L437-439)
 - @brief Dispatches one parsed invocation to its handler.
 - @details Single dispatch surface of the configuration interface; the returned
 code becomes the process exit code (REQ-208).
@@ -2586,7 +1911,7 @@ code becomes the process exit code (REQ-208).
 - @return {number} Handler exit code.
 - @satisfies PRJ-023, REQ-208
 
-### fn `export function runConfigCommandIfMatched(args: readonly string[], options: ConfigCommandOptions = {}): boolean` (L476-489)
+### fn `export function runConfigCommandIfMatched(args: readonly string[], options: ConfigCommandOptions = {}): boolean` (L467-480)
 - @brief Handles the configuration interface when the argv matches one action.
 - @details Called before yargs dispatch: returns false when the argv belongs to
 another command, otherwise executes the action, records the exit code on
@@ -2599,26 +1924,26 @@ another command, otherwise executes the action, records the exit code on
 ## Symbol Index
 |Symbol|Kind|Vis|Lines|Sig|
 |---|---|---|---|---|
-|`ConfigAction`|type||44||
-|`ConfigCommandInvocation`|iface||59-63|export interface ConfigCommandInvocation|
-|`ConfigCommandParse`|type||71||
-|`ConfigOutputStream`|iface||82-84|export interface ConfigOutputStream|
-|`ConfigCommandStreams`|iface||91-94|export interface ConfigCommandStreams|
-|`ConfigCommandOptions`|iface||102-105|export interface ConfigCommandOptions|
-|`createConfigSchemaContext`|fn||139-147|export function createConfigSchemaContext(): ConfigSchema...|
-|`parseConfigCommand`|fn||159-194|export function parseConfigCommand(args: readonly string[...|
-|`reject`|fn||165|const reject = (error: string): ConfigCommandParse => ({ ...|
-|`resolveStreams`|fn||202-204|function resolveStreams(options: ConfigCommandOptions): C...|
-|`reportConfigFailure`|fn||217-220|function reportConfigFailure(streams: ConfigCommandStream...|
-|`loadConfigurationForRead`|fn||231-240|function loadConfigurationForRead(home?: string): { reado...|
-|`loadConfigurationForWrite`|fn||252-270|function loadConfigurationForWrite(home: string | undefin...|
-|`runConfigPrintCommand`|fn||285-286|export function runConfigPrintCommand(options: ConfigComm...|
-|`runConfigPrintRawCommand`|fn||320-336|export function runConfigPrintRawCommand(options: ConfigC...|
-|`runConfigGetCommand`|fn||348-364|export function runConfigGetCommand(path: string, options...|
-|`runConfigSetCommand`|fn||378-400|export function runConfigSetCommand(path: string, rawValu...|
-|`runConfigUnsetCommand`|fn||413-435|export function runConfigUnsetCommand(path: string, optio...|
-|`runConfigCommandInvocation`|fn||446-448|export function runConfigCommandInvocation(invocation: Co...|
-|`runConfigCommandIfMatched`|fn||476-489|export function runConfigCommandIfMatched(args: readonly ...|
+|`ConfigAction`|type||42||
+|`ConfigCommandInvocation`|iface||57-61|export interface ConfigCommandInvocation|
+|`ConfigCommandParse`|type||69||
+|`ConfigOutputStream`|iface||80-82|export interface ConfigOutputStream|
+|`ConfigCommandStreams`|iface||89-92|export interface ConfigCommandStreams|
+|`ConfigCommandOptions`|iface||100-103|export interface ConfigCommandOptions|
+|`createConfigSchemaContext`|fn||136-140|export function createConfigSchemaContext(): ConfigSchema...|
+|`parseConfigCommand`|fn||152-187|export function parseConfigCommand(args: readonly string[...|
+|`reject`|fn||158|const reject = (error: string): ConfigCommandParse => ({ ...|
+|`resolveStreams`|fn||195-197|function resolveStreams(options: ConfigCommandOptions): C...|
+|`reportConfigFailure`|fn||210-213|function reportConfigFailure(streams: ConfigCommandStream...|
+|`loadConfigurationForRead`|fn||224-233|function loadConfigurationForRead(home?: string): { reado...|
+|`loadConfigurationForWrite`|fn||245-263|function loadConfigurationForWrite(home: string | undefin...|
+|`runConfigPrintCommand`|fn||278-279|export function runConfigPrintCommand(options: ConfigComm...|
+|`runConfigPrintRawCommand`|fn||313-329|export function runConfigPrintRawCommand(options: ConfigC...|
+|`runConfigGetCommand`|fn||341-357|export function runConfigGetCommand(path: string, options...|
+|`runConfigSetCommand`|fn||370-392|export function runConfigSetCommand(path: string, rawValu...|
+|`runConfigUnsetCommand`|fn||404-426|export function runConfigUnsetCommand(path: string, optio...|
+|`runConfigCommandInvocation`|fn||437-439|export function runConfigCommandInvocation(invocation: Co...|
+|`runConfigCommandIfMatched`|fn||467-480|export function runConfigCommandIfMatched(args: readonly ...|
 
 
 ---
@@ -2776,63 +2101,55 @@ only their no-data action hint (REQ-218).
 
 ---
 
-# configResolver.ts | TypeScript | 275L | 12 symbols | 1 imports | 15 comments
+# configResolver.ts | TypeScript | 273L | 11 symbols | 2 imports | 14 comments
 > Path: `src/utils/configResolver.ts`
 
 ## Imports
 ```
 import { isUnsetApiKey, type CliSettings } from "./cliSettings.js";
+import { maskSecret, type LogLevel } from "./logger.js";
 ```
 
 ## Definitions
 
-### iface `export interface RuntimeConfigOverrides` (L35-39)
+### iface `export interface RuntimeConfigOverrides` (L38-43)
 - @brief Higher-priority values that override settings-derived configuration.
 - @details Flags parsed from CLI arguments; every field optional. `flag`
 source wins over `settings`.
 
-- type `export type RuntimeConfigSource = "flag" | "settings";` (L42)
+- type `export type RuntimeConfigSource = "flag" | "settings";` (L46)
 - @brief Origin tag attached to each resolved configuration field.
-### iface `export interface ResolvedRuntimeConfig` (L51-62)
+### iface `export interface ResolvedRuntimeConfig` (L56-70)
 - @brief Typed snapshot of every runtime configuration field with per-field source.
 - @details Produced exclusively by `resolveRuntimeConfig`; consumed by all CLI
-commands and `doctor` diagnostics (DES-015). `port` is undefined when the
-configured value cannot be used as a listen port; `portRaw` preserves the
-original value rendering for remediation messages.
+commands, service runtime, and `doctor` diagnostics (DES-015). `port` is
+undefined when the configured value cannot be used as a listen port;
+`portRaw` preserves the original value rendering for remediation messages.
+- @satisfies DES-015
 
-### fn `export function resolveRuntimeConfig(settings: CliSettings, overrides: RuntimeConfigOverrides = {}` (L81-83)
+### fn `export function resolveRuntimeConfig(settings: CliSettings, overrides: RuntimeConfigOverrides = {}` (L88-90)
 - @brief Resolves runtime configuration from the persisted settings plus flag overrides.
 - @details Priority per field: overrides (`flag`) > persisted settings
 (`settings`). The persisted settings file is the only non-flag configuration
 source (DES-015); no environment variable is consulted. Port handling:
 flag port used as-is; settings port kept when it is an integer in 1..65535,
 otherwise left undefined with the raw rendering preserved in `portRaw`.
-`apiKey` normalizes unset settings values to undefined
-(DES-023). `autoUpdateDisabled` is the negation of the persisted
-`autoUpdate` field (DES-024). Pure: reads inputs only, mutates nothing.
-Complexity O(1).
+`apiKey` normalizes unset settings values to undefined (DES-023).
+`autoUpdateDisabled` is the negation of the persisted `autoUpdate` field
+(DES-024). Pure: reads inputs only, mutates nothing. Complexity O(1).
 - @param settings {CliSettings} Persisted settings loaded via `loadCliSettings`.
 - @param overrides {RuntimeConfigOverrides} Flag-derived overrides; defaults to none.
 - @return {ResolvedRuntimeConfig} Fully typed configuration with per-field sources.
 - @see validateHttpEndpoint
 - @satisfies DES-015, REQ-008
 
-### fn `export function maskSecret(value: string | undefined): string` (L135-143)
-- @brief Masks a secret value for safe inclusion in reports and diagnostics.
-- @details `undefined`/empty -> `unset`; length <= 8 -> `****`; otherwise first
-four characters + `****` + last four characters. The raw secret never
-appears in the output. Pure; complexity O(n) in value length.
-- @param value {string | undefined} Secret to mask (e.g. Google Maps API key).
-- @return {string} Masked representation safe for stderr/stdout reports.
-- @satisfies DES-016, REQ-089
-
-### iface `export interface ConfigDiagnostics` (L151-157)
+### iface `export interface ConfigDiagnostics` (L143-150)
 - @brief Per-field effective-value diagnostic structure with masked secrets.
 - @details Every field carries its resolved value (masked when secret) and its
 `RuntimeConfigSource`; produced by `describeRuntimeConfig` and embedded in
 `doctor` local reports.
 
-### fn `export function describeRuntimeConfig(config: ResolvedRuntimeConfig): ConfigDiagnostics` (L168-180)
+### fn `export function describeRuntimeConfig(config: ResolvedRuntimeConfig): ConfigDiagnostics` (L161-177)
 - @brief Builds a serializable diagnostic view of a resolved configuration.
 - @details Maps `ResolvedRuntimeConfig` to `ConfigDiagnostics`, masking the API
 key via `maskSecret` so the result is safe to print. Complexity O(1); pure.
@@ -2841,7 +2158,7 @@ key via `maskSecret` so the result is safe to print. Complexity O(1); pure.
 - @see maskSecret
 - @satisfies REQ-089, DES-016
 
-### fn `export function formatConfigDiagnostics(diagnostics: ConfigDiagnostics): string` (L191-199)
+### fn `export function formatConfigDiagnostics(diagnostics: ConfigDiagnostics): string` (L188-197)
 - @brief Formats config diagnostics as one compact human-readable line.
 - @details Joins `key=value (source)` fragments; the API key is pre-masked by
 `describeRuntimeConfig`. Used as `doctor` check detail text. Complexity O(1).
@@ -2850,12 +2167,12 @@ key via `maskSecret` so the result is safe to print. Complexity O(1); pure.
 - @see describeRuntimeConfig
 - @satisfies REQ-089
 
-### iface `export interface HttpEndpointValidation` (L206-209)
+### iface `export interface HttpEndpointValidation` (L204-207)
 - @brief Outcome of HTTP endpoint validation over a resolved configuration.
 - @details `valid` is false when `errors` is non-empty; each error is a
 remediation-oriented message.
 
-### fn `export function validateHttpEndpoint(config: ResolvedRuntimeConfig): HttpEndpointValidation` (L220-229)
+### fn `export function validateHttpEndpoint(config: ResolvedRuntimeConfig): HttpEndpointValidation` (L218-227)
 - @brief Validates the HTTP bind endpoint of a resolved configuration.
 - @details Rules: port must be defined, an integer in 1..65535; host must be a
 non-empty string. Returns every violated rule as a remediation message.
@@ -2864,13 +2181,13 @@ Pure; complexity O(1).
 - @return {HttpEndpointValidation} `valid` plus per-rule error messages.
 - @satisfies REQ-009
 
-### iface `export interface EnabledToolsResolution` (L237-242)
+### iface `export interface EnabledToolsResolution` (L235-240)
 - @brief Result of resolving the persisted `enabledTools` allowlist.
 - @details `names` is the effective tool-name list; `matched` counts allowlist
 hits; `fallback` is true when the allowlist matched zero tools and the full
 set is returned (REQ-012); `requested` lists the parsed allowlist items.
 
-### fn `export function resolveEnabledToolNames(allToolNames: readonly string[], raw: string | undefined): EnabledToolsResolution` (L255-275)
+### fn `export function resolveEnabledToolNames(allToolNames: readonly string[], raw: string | undefined): EnabledToolsResolution` (L253-273)
 - @brief Resolves the enabled-tool allowlist against the full tool registry.
 - @details Semantics: unset, empty, or `*` -> full set (REQ-010); at least one
 matching name -> the named subset, items trimmed and empties ignored
@@ -2884,23 +2201,22 @@ complexity O(n + m) with n registry names and m allowlist items.
 ## Symbol Index
 |Symbol|Kind|Vis|Lines|Sig|
 |---|---|---|---|---|
-|`RuntimeConfigOverrides`|iface||35-39|export interface RuntimeConfigOverrides|
-|`RuntimeConfigSource`|type||42||
-|`ResolvedRuntimeConfig`|iface||51-62|export interface ResolvedRuntimeConfig|
-|`resolveRuntimeConfig`|fn||81-83|export function resolveRuntimeConfig(settings: CliSetting...|
-|`maskSecret`|fn||135-143|export function maskSecret(value: string | undefined): st...|
-|`ConfigDiagnostics`|iface||151-157|export interface ConfigDiagnostics|
-|`describeRuntimeConfig`|fn||168-180|export function describeRuntimeConfig(config: ResolvedRun...|
-|`formatConfigDiagnostics`|fn||191-199|export function formatConfigDiagnostics(diagnostics: Conf...|
-|`HttpEndpointValidation`|iface||206-209|export interface HttpEndpointValidation|
-|`validateHttpEndpoint`|fn||220-229|export function validateHttpEndpoint(config: ResolvedRunt...|
-|`EnabledToolsResolution`|iface||237-242|export interface EnabledToolsResolution|
-|`resolveEnabledToolNames`|fn||255-275|export function resolveEnabledToolNames(allToolNames: rea...|
+|`RuntimeConfigOverrides`|iface||38-43|export interface RuntimeConfigOverrides|
+|`RuntimeConfigSource`|type||46||
+|`ResolvedRuntimeConfig`|iface||56-70|export interface ResolvedRuntimeConfig|
+|`resolveRuntimeConfig`|fn||88-90|export function resolveRuntimeConfig(settings: CliSetting...|
+|`ConfigDiagnostics`|iface||143-150|export interface ConfigDiagnostics|
+|`describeRuntimeConfig`|fn||161-177|export function describeRuntimeConfig(config: ResolvedRun...|
+|`formatConfigDiagnostics`|fn||188-197|export function formatConfigDiagnostics(diagnostics: Conf...|
+|`HttpEndpointValidation`|iface||204-207|export interface HttpEndpointValidation|
+|`validateHttpEndpoint`|fn||218-227|export function validateHttpEndpoint(config: ResolvedRunt...|
+|`EnabledToolsResolution`|iface||235-240|export interface EnabledToolsResolution|
+|`resolveEnabledToolNames`|fn||253-273|export function resolveEnabledToolNames(allToolNames: rea...|
 
 
 ---
 
-# configSchema.ts | TypeScript | 788L | 24 symbols | 1 imports | 29 comments
+# configSchema.ts | TypeScript | 593L | 21 symbols | 1 imports | 26 comments
 > Path: `src/utils/configSchema.ts`
 - @brief Canonical configuration schema for the mcp-google-api settings file.
 - @details Single source of truth for the configuration section tree, canonical
@@ -2910,77 +2226,72 @@ one flat JSON object; the schema projects it onto the top-level section
 `Settings` so every consumer (path resolution, `--print`, `--info`, `--get`,
 `--set`, `--unset`, and the CLI help) reads the same node set (REQ-193,
 REQ-220). Sections and parameters are declared in the on-disk key order
-(`enabled`, `apiKey`, `autoUpdate`, `enabledTools`, `host`, `port`).
+(`apiKey`, `autoUpdate`, `autoUpdateIntervalMinutes`, `enabledTools`, `host`,
+`port`, `logLevel`).
 - @note Pure module: no filesystem, network, or process access.
 - @satisfies DES-025, DES-029, REQ-193, REQ-194
 
 ## Imports
 ```
-import { resolveCliTarget } from "./cliTargets.js";
+import { LOG_LEVELS, isLogLevel, type LogLevel } from "./logger.js";
 ```
 
 ## Definitions
 
-- type `export type ConfigParameterType = "String" | "Boolean" | "Integer" | "StringArray";` (L32)
-- @brief Scalar/collection type tag of one configuration parameter.
-- @details `StringArray` models a primitive array of strings addressed by
-`:<Idx>`, `:+`, `:append`, and `:insert:<Idx>` (REQ-198).
-- @satisfies DES-025, REQ-198
-### iface `export interface ConfigDocument` (L41-48)
+- type `export type ConfigParameterType = "String" | "Boolean" | "Integer";` (L31)
+- @brief Scalar type tag of one configuration parameter.
+- @satisfies DES-025, REQ-193
+### iface `export interface ConfigDocument` (L39-47)
 - @brief Typed configuration document persisted at the settings path.
 - @details Mirrors the DES-018 JSON shape exactly; every field is required and
-carries a schema default. `enabled` element order is the persistence order of
-enabled CLI agents (REQ-221).
-- @satisfies DES-018, DES-025, REQ-193
+carries a schema default (DES-018, DES-024, DES-025, REQ-193).
+- @satisfies DES-018, DES-024, DES-025, REQ-193
 
-### iface `export interface ConfigParameter` (L57-63)
+### iface `export interface ConfigParameter` (L56-62)
 - @brief Declaration of one configuration leaf parameter.
 - @details `token` is the byte-exact CLI and display identifier (REQ-193);
 `constraints` renders the `--info` type badge; `example` is a schema-valid
 value used by published `--info` commands (REQ-215).
 - @satisfies DES-025, REQ-193, REQ-215
 
-### iface `export interface ConfigSection` (L71-75)
+### iface `export interface ConfigSection` (L70-74)
 - @brief Declaration of one configuration section node.
 - @details Section tokens are canonical CLI path prefixes and carry no
 parameters below their direct children (REQ-193, REQ-211).
 - @satisfies DES-025, REQ-193, REQ-211
 
-### iface `export interface ConfigSchemaContext` (L163-166)
+### iface `export interface ConfigSchemaContext` (L169-171)
 - @brief Runtime registry inputs required by constraint validation.
-- @details `cliNames` lists the supported CLI agents (REQ-110, REQ-221);
-`toolNames` lists the registered MCP tool names (PRJ-001, REQ-222). Injected
-by the caller so this module stays free of registry/model imports.
-- @satisfies REQ-221, REQ-222
+- @details `toolNames` lists the registered MCP tool names (PRJ-001, REQ-222).
+Injected by the caller so this module stays free of registry/model imports.
+- @satisfies REQ-222
 
-- type `export type ConfigPathOperation = "value" | "index" | "append" | "insert";` (L174)
+- type `export type ConfigPathOperation = "value";` (L178)
 - @brief Address form of one resolved canonical configuration path.
-- @details `value` addresses a section or a whole parameter; `index` a single
-array element; `append`/`insert` are write-only operations (REQ-198).
-- @satisfies DES-025, REQ-194, REQ-198
-### iface `export interface ConfigPathTarget` (L183-189)
+- @details `value` addresses a section or a whole scalar parameter (REQ-194).
+- @satisfies DES-025, REQ-194
+### iface `export interface ConfigPathTarget` (L186-191)
 - @brief Resolved target of one canonical configuration path.
-- @details `parameter` is absent for a section target; `index` is present for
-`index` and `insert` operations; `canonicalPath` echoes the normalized path
-used in confirmations and diagnostics (REQ-207).
+- @details `parameter` is absent for a section target; `canonicalPath` echoes
+the normalized path used in confirmations and diagnostics (REQ-207).
 - @satisfies DES-025, REQ-194, REQ-207
 
-- type `export type ConfigPathResult =` (L197)
+- type `export type ConfigPathResult =` (L199)
 - @brief Result of resolving a canonical configuration path.
 - @details `ok: false` carries an English diagnostic naming the offending path
 or token (REQ-195).
 - @satisfies REQ-195
-- type `export type ConfigParseResult<T> =` (L207)
+- type `export type ConfigParseResult<T> =` (L209)
 - @brief Result of one typed value parse or document validation.
 - @details `ok: false` carries an English diagnostic; callers MUST abort the
 mutation without touching the settings file (REQ-206).
 - @satisfies REQ-206
-- type `export type ConfigMutationResult =` (L217)
+- type `export type ConfigMutationResult =` (L219)
 - @brief Result of one `--set`/`--unset` mutation over a typed document.
 - @details `settings` is a fresh validated document; `description` is the
 English confirmation tail naming the canonical path (REQ-207).
 - @satisfies REQ-204, REQ-205, REQ-207
-### fn `export function formatConfigPath(section: ConfigSection, parameter: ConfigParameter): string` (L229-231)
+### fn `export function formatConfigPath(section: ConfigSection, parameter: ConfigParameter): string` (L231-233)
 - @brief Full canonical path of one parameter.
 - @details `Section:Parameter`; used by confirmations, help, and errors (REQ-207).
 - @param section {ConfigSection} Owning section.
@@ -2988,17 +2299,17 @@ English confirmation tail naming the canonical path (REQ-207).
 - @return {string} Canonical colon-separated path.
 - @note Complexity O(n) in token lengths. Pure.
 
-### fn `export function formatConfigDisplayValue(value: unknown): string` (L243-246)
+### fn `export function formatConfigDisplayValue(value: unknown): string` (L245-248)
 - @brief Encodes one configuration value for human-readable display.
 - @details Strings become JSON-quoted strings (so newlines render as `\n`),
-booleans/numbers JSON literals, arrays/objects JSON text (REQ-213, REQ-218).
+booleans/numbers JSON literals, objects JSON text (REQ-213, REQ-218).
 Never masks or truncates the value (REQ-218).
 - @param value {unknown} Typed configuration value.
 - @return {string} Single-line display encoding.
 - @note Complexity O(n) in the value size. Pure.
 - @satisfies REQ-213, REQ-218
 
-### fn `export function describeConfigType(parameter: ConfigParameter): string` (L257-259)
+### fn `export function describeConfigType(parameter: ConfigParameter): string` (L259-261)
 - @brief Renders the `--info` type badge of one parameter.
 - @details `[<Type>: <constraints>]` form (REQ-215); the badge follows the
 byte-exact parameter token on the heading line (REQ-210).
@@ -3007,178 +2318,134 @@ byte-exact parameter token on the heading line (REQ-210).
 - @note Complexity O(n). Pure.
 - @satisfies REQ-215
 
-### fn `function parseIndexToken(token: string, ownerPath: string): number | string` (L272-281)
-- @brief Parses one non-negative array index token.
-- @details Accepts only a decimal non-negative integer (REQ-196); rejects
-negatives, fractions, empty tokens, and non-numeric text with an English
-diagnostic naming the owning path (REQ-195).
-- @param token {string} Raw path segment.
-- @param ownerPath {string} Canonical path of the owning array parameter.
-- @return {number | string} Parsed index, or the diagnostic message.
-- @note Complexity O(n) in token length. Pure.
-- @satisfies REQ-195, REQ-196
-
-### fn `export function parseConfigPath(path: string): ConfigPathResult` (L296-323)
+### fn `export function parseConfigPath(path: string): ConfigPathResult` (L274-301)
 - @brief Resolves a canonical colon-separated configuration path.
-- @details Grammar: `Settings`, `Settings:<Parameter>`, and for the
-`StringArray` parameter `Settings:enabled:<Idx>`, `Settings:enabled:+`,
-`Settings:enabled:append`, `Settings:enabled:insert:<Idx>` (REQ-194,
-REQ-198). Tokens are case-sensitive and matched against the schema only,
-never against rendered labels (REQ-194). Unresolvable tokens yield an
-English diagnostic listing the valid alternatives (REQ-195).
+- @details Grammar: `Settings` or `Settings:<Parameter>` (REQ-194). Tokens are
+case-sensitive and matched against the schema only, never against rendered
+labels (REQ-194). Unresolvable tokens or extra path segments yield an English
+diagnostic listing the valid alternatives (REQ-195).
 - @param path {string} Raw path argument from the command line.
 - @return {ConfigPathResult} Resolved target, or the diagnostic message.
 - @note Complexity O(sections * parameters). Pure.
-- @satisfies REQ-194, REQ-195, REQ-198
+- @satisfies REQ-194, REQ-195
 
-### fn `export function describeIndexRangeError(ownerPath: string, index: number, length: number, allowEnd: boolean): string` (L382-391)
-- @brief Builds the out-of-range diagnostic of one array index path.
-- @details Names the full path, the rejected index, the valid range, and the
-`:+` append alternative (REQ-197).
-- @param ownerPath {string} Canonical path of the owning array parameter.
-- @param index {number} Rejected index.
-- @param length {number} Current array length.
-- @param allowEnd {boolean} True for insertion, where `Idx == length` is valid.
-- @return {string} English diagnostic message.
-- @note Complexity O(1). Pure.
-- @satisfies REQ-197
-
-### fn `export function validateConfigValue(parameter: ConfigParameter, value: unknown, context: ConfigSchemaContext): ConfigParseResult<unknown>` (L407-489)
+### fn `export function validateConfigValue(parameter: ConfigParameter, value: unknown, context: ConfigSchemaContext): ConfigParseResult<unknown>` (L325-399)
 - @brief Validates one candidate value against its parameter constraints.
-- @details Enforces the `enabled` CLI-name allowlist with canonical lowercase
-normalization and duplicate rejection (REQ-221), the `enabledTools`
-`*`/comma-list tool registry constraint (REQ-222), the `port` integer range
-(REQ-222), the non-empty `host` constraint, the boolean `autoUpdate`
-constraint, and the plain-string `apiKey` constraint (REQ-193).
+- @details Enforces the `enabledTools` `*`/comma-list tool registry constraint,
+`port` integer range 1..65535, `autoUpdateIntervalMinutes` integer range
+1..1440, `logLevel` enum (`debug|info|warn|error`), non-empty `host`,
+boolean `autoUpdate`, and plain-string `apiKey` (REQ-193, REQ-206, REQ-222).
 - @param parameter {ConfigParameter} Addressed parameter.
 - @param value {unknown} Candidate typed value.
-- @param context {ConfigSchemaContext} Supported CLI and tool name registries.
-- @return {{ ok: true; value: unknown } | { ok: false; error: string }} Normalized value or diagnostic.
+- @param context {ConfigSchemaContext} Registered MCP tool name registry.
+- @return {ConfigParseResult<unknown>} Normalized value or diagnostic.
 - @note Complexity O(n) in list length. Pure.
-- @satisfies REQ-206, REQ-221, REQ-222
+- @satisfies REQ-206, REQ-222
 
-### fn `export function parseConfigInput(parameter: ConfigParameter, raw: string, context: ConfigSchemaContext): ConfigParseResult<unknown>` (L504-520)
+### fn `export function parseConfigInput(parameter: ConfigParameter, raw: string, context: ConfigSchemaContext): ConfigParseResult<unknown>` (L414-430)
 - @brief Parses one raw `--set` argument into the addressed parameter type.
 - @details String parameters take the raw argument verbatim (`apiKey` may be
 empty); every other type requires a valid JSON literal, so numbers and
 booleans stay typed and malformed JSON fails without mutation (REQ-204,
-REQ-206). A `StringArray` parameter requires a JSON array.
+REQ-206).
 - @param parameter {ConfigParameter} Addressed parameter.
 - @param raw {string} Raw argument text.
-- @param context {ConfigSchemaContext} Supported CLI and tool name registries.
+- @param context {ConfigSchemaContext} Registered MCP tool name registry.
 - @return {ConfigParseResult<unknown>} Parsed and validated value, or diagnostic.
 - @note Complexity O(n) in argument length. Pure.
 - @satisfies REQ-204, REQ-206
 
-### fn `export function parseConfigItem(parameter: ConfigParameter, raw: string, context: ConfigSchemaContext): ConfigParseResult<string>` (L533-543)
-- @brief Parses one raw `--set` argument as a single array element.
-- @details Used by `:+`, `:append`, `:insert:<Idx>`, and `:<Idx>` so a single
-item is supplied per operation rather than an array (REQ-216).
-- @param parameter {ConfigParameter} Addressed `StringArray` parameter.
-- @param raw {string} Raw argument text carrying exactly one CLI name.
-- @param context {ConfigSchemaContext} Supported CLI and tool name registries.
-- @return {ConfigParseResult<string>} Canonical element, or diagnostic.
-- @note Complexity O(n). Pure.
-- @satisfies REQ-216, REQ-221
-
-### fn `export function validateConfigDocument(document: unknown, context: ConfigSchemaContext): ConfigParseResult<ConfigDocument>` (L557-585)
+### fn `export function validateConfigDocument(document: unknown, context: ConfigSchemaContext): ConfigParseResult<ConfigDocument>` (L444-473)
 - @brief Validates a complete candidate configuration document.
 - @details Reads every schema field, applies the schema default when the key is
 absent, validates each value, and returns a normalized typed document. Unknown
 keys are not part of the schema and are dropped on the next persistence
-(REQ-206). Diagnostics name the offending canonical path.
+(REQ-206, REQ-250). Diagnostics name the offending canonical path.
 - @param document {unknown} Parsed JSON document.
-- @param context {ConfigSchemaContext} Supported CLI and tool name registries.
+- @param context {ConfigSchemaContext} Registered MCP tool name registry.
 - @return {ConfigParseResult<ConfigDocument>} Normalized document, or diagnostic.
 - @note Complexity O(parameters * value size). Pure.
-- @satisfies REQ-204, REQ-206
+- @satisfies REQ-204, REQ-206, REQ-250
 
-### fn `function copyConfigDocument(settings: ConfigDocument): ConfigDocument` (L593-602)
+### fn `function copyConfigDocument(settings: ConfigDocument): ConfigDocument` (L481-491)
 - @brief Copies a configuration document into a mutable independent object.
 - @param settings {ConfigDocument} Source document.
-- @return {ConfigDocument} Shallow copy with a copied `enabled` array.
-- @note Complexity O(n) in the `enabled` length. Pure.
+- @return {ConfigDocument} Independent copy of the configuration document.
+- @note Complexity O(1). Pure.
 
-### fn `export function readConfigValue(settings: ConfigDocument, target: ConfigPathTarget): ConfigParseResult<unknown>` (L616-642)
+### fn `export function readConfigValue(settings: ConfigDocument, target: ConfigPathTarget): ConfigParseResult<unknown>` (L503-512)
 - @brief Reads the value addressed by one resolved canonical path.
 - @details Section targets yield a JSON object in schema key order; parameter
-targets yield the whole typed value; `index` targets yield one element;
-`append`/`insert` are write-only and are rejected (REQ-198). Out-of-range
-indices produce the REQ-197 diagnostic.
+targets yield the whole typed value (REQ-203).
 - @param settings {ConfigDocument} Validated configuration document.
 - @param target {ConfigPathTarget} Resolved canonical path.
-- @return {ConfigParseResult<unknown>} Addressed value, or diagnostic.
-- @note Complexity O(1) plus O(n) for the section projection. Pure.
-- @satisfies REQ-196, REQ-197, REQ-198, REQ-203
+- @return {ConfigParseResult<unknown>} Addressed value.
+- @note Complexity O(parameters) for section projection; O(1) for parameter. Pure.
+- @satisfies REQ-203
 
-### fn `export function applyConfigSet(settings: ConfigDocument, target: ConfigPathTarget, rawValue: string, context: ConfigSchemaContext): ConfigMutationResult` (L658-735)
+### fn `export function applyConfigSet(settings: ConfigDocument, target: ConfigPathTarget, rawValue: string, context: ConfigSchemaContext): ConfigMutationResult` (L527-559)
 - @brief Applies one `--set` operation to a configuration document.
 - @details Section targets require a full JSON object validated against the
-schema; parameter targets parse the raw argument into the schema type;
-`index` replaces one element, `append` appends one element, and `insert`
-inserts one element at an in-range position (REQ-196, REQ-204, REQ-216).
+schema; parameter targets parse the raw argument into the schema type
+(REQ-204, REQ-206).
 - @param settings {ConfigDocument} Currently validated document.
 - @param target {ConfigPathTarget} Resolved canonical path.
 - @param rawValue {string} Raw command-line value.
-- @param context {ConfigSchemaContext} Supported CLI and tool name registries.
+- @param context {ConfigSchemaContext} Registered MCP tool name registry.
 - @return {ConfigMutationResult} Mutated document plus confirmation, or diagnostic.
-- @note Complexity O(n) in the `enabled` length. Pure.
-- @satisfies REQ-196, REQ-197, REQ-204, REQ-216
+- @note Complexity O(parameters). Pure.
+- @satisfies REQ-204, REQ-206
 
-### fn `export function applyConfigUnset(settings: ConfigDocument, target: ConfigPathTarget, context: ConfigSchemaContext): ConfigMutationResult` (L750-788)
+### fn `export function applyConfigUnset(settings: ConfigDocument, target: ConfigPathTarget, context: ConfigSchemaContext): ConfigMutationResult` (L572-593)
 - @brief Applies one `--unset` operation to a configuration document.
 - @details Section targets restore every schema default; parameter targets
-restore the parameter default; `index` targets delete one element and compact
-the remaining indices (REQ-196, REQ-205). Write-only operations are rejected
-(REQ-198).
+restore the parameter default (REQ-205).
 - @param settings {ConfigDocument} Currently validated document.
 - @param target {ConfigPathTarget} Resolved canonical path.
-- @param context {ConfigSchemaContext} Supported CLI and tool name registries.
+- @param context {ConfigSchemaContext} Registered MCP tool name registry.
 - @return {ConfigMutationResult} Mutated document plus confirmation, or diagnostic.
-- @note Complexity O(n) in the `enabled` length. Pure.
-- @satisfies REQ-196, REQ-197, REQ-198, REQ-205
+- @note Complexity O(parameters). Pure.
+- @satisfies REQ-205
 
 ## Symbol Index
 |Symbol|Kind|Vis|Lines|Sig|
 |---|---|---|---|---|
-|`ConfigParameterType`|type||32||
-|`ConfigDocument`|iface||41-48|export interface ConfigDocument|
-|`ConfigParameter`|iface||57-63|export interface ConfigParameter|
-|`ConfigSection`|iface||71-75|export interface ConfigSection|
-|`ConfigSchemaContext`|iface||163-166|export interface ConfigSchemaContext|
-|`ConfigPathOperation`|type||174||
-|`ConfigPathTarget`|iface||183-189|export interface ConfigPathTarget|
-|`ConfigPathResult`|type||197||
-|`ConfigParseResult`|type||207||
-|`ConfigMutationResult`|type||217||
-|`formatConfigPath`|fn||229-231|export function formatConfigPath(section: ConfigSection, ...|
-|`formatConfigDisplayValue`|fn||243-246|export function formatConfigDisplayValue(value: unknown):...|
-|`describeConfigType`|fn||257-259|export function describeConfigType(parameter: ConfigParam...|
-|`parseIndexToken`|fn||272-281|function parseIndexToken(token: string, ownerPath: string...|
-|`parseConfigPath`|fn||296-323|export function parseConfigPath(path: string): ConfigPath...|
-|`describeIndexRangeError`|fn||382-391|export function describeIndexRangeError(ownerPath: string...|
-|`validateConfigValue`|fn||407-489|export function validateConfigValue(parameter: ConfigPara...|
-|`parseConfigInput`|fn||504-520|export function parseConfigInput(parameter: ConfigParamet...|
-|`parseConfigItem`|fn||533-543|export function parseConfigItem(parameter: ConfigParamete...|
-|`validateConfigDocument`|fn||557-585|export function validateConfigDocument(document: unknown,...|
-|`copyConfigDocument`|fn||593-602|function copyConfigDocument(settings: ConfigDocument): Co...|
-|`readConfigValue`|fn||616-642|export function readConfigValue(settings: ConfigDocument,...|
-|`applyConfigSet`|fn||658-735|export function applyConfigSet(settings: ConfigDocument, ...|
-|`applyConfigUnset`|fn||750-788|export function applyConfigUnset(settings: ConfigDocument...|
+|`ConfigParameterType`|type||31||
+|`ConfigDocument`|iface||39-47|export interface ConfigDocument|
+|`ConfigParameter`|iface||56-62|export interface ConfigParameter|
+|`ConfigSection`|iface||70-74|export interface ConfigSection|
+|`ConfigSchemaContext`|iface||169-171|export interface ConfigSchemaContext|
+|`ConfigPathOperation`|type||178||
+|`ConfigPathTarget`|iface||186-191|export interface ConfigPathTarget|
+|`ConfigPathResult`|type||199||
+|`ConfigParseResult`|type||209||
+|`ConfigMutationResult`|type||219||
+|`formatConfigPath`|fn||231-233|export function formatConfigPath(section: ConfigSection, ...|
+|`formatConfigDisplayValue`|fn||245-248|export function formatConfigDisplayValue(value: unknown):...|
+|`describeConfigType`|fn||259-261|export function describeConfigType(parameter: ConfigParam...|
+|`parseConfigPath`|fn||274-301|export function parseConfigPath(path: string): ConfigPath...|
+|`validateConfigValue`|fn||325-399|export function validateConfigValue(parameter: ConfigPara...|
+|`parseConfigInput`|fn||414-430|export function parseConfigInput(parameter: ConfigParamet...|
+|`validateConfigDocument`|fn||444-473|export function validateConfigDocument(document: unknown,...|
+|`copyConfigDocument`|fn||481-491|function copyConfigDocument(settings: ConfigDocument): Co...|
+|`readConfigValue`|fn||503-512|export function readConfigValue(settings: ConfigDocument,...|
+|`applyConfigSet`|fn||527-559|export function applyConfigSet(settings: ConfigDocument, ...|
+|`applyConfigUnset`|fn||572-593|export function applyConfigUnset(settings: ConfigDocument...|
 
 
 ---
 
-# configView.ts | TypeScript | 381L | 11 symbols | 2 imports | 13 comments
+# configView.ts | TypeScript | 311L | 11 symbols | 3 imports | 12 comments
 > Path: `src/utils/configView.ts`
 - @brief Builds the `--print` and `--info` configuration trees from the schema.
 - @details Both views share one node model and one renderer
 (`src/utils/configRenderer.ts`); only headings and attached detail formatters
 differ (DES-027, DES-029). Trees are built exclusively from schema nodes and
 typed values, never from rendered strings or hard-coded fragments
-(DES-029). `--print` shows current values (REQ-200, REQ-213, REQ-214);
-`--info` shows schema documentation with complete, schema-valid example
-commands (REQ-201, REQ-215, REQ-216).
+(DES-029). `--print` shows current values (REQ-200, REQ-213); `--info` shows
+schema documentation with complete, schema-valid example commands and
+`Allowed Values` tables rendered through `renderConfigTable` (REQ-201,
+REQ-215, REQ-217).
 - @note Pure module: no I/O, no process access.
 - @satisfies DES-027, DES-029, REQ-200, REQ-201
 
@@ -3186,26 +2453,26 @@ commands (REQ-201, REQ-215, REQ-216).
 ```
 import {
 import {
+import { LOG_LEVELS } from "./logger.js";
 ```
 
 ## Definitions
 
-- type `export type ConfigViewResult =` (L57)
+- type `export type ConfigViewResult =` (L41)
 - @brief Result of building one configuration view.
 - @details `ok: false` carries an English diagnostic for stderr (REQ-208).
 - @satisfies REQ-208
-### fn `export function quoteShellLiteral(value: unknown): string` (L72-83)
+### fn `export function quoteShellLiteral(value: unknown): string` (L55-66)
 - @brief Quotes one published `--info` example value for the shell.
-- @details JSON arrays/objects are wrapped in single quotes; booleans and
-numbers stay bare JSON literals; plain strings are double-quoted with
-backslash and quote escapes (REQ-215, REQ-216). Examples never carry prose
-notes so every published command is copy/pasteable.
+- @details Booleans and numbers stay bare JSON literals; plain strings are
+double-quoted with backslash and quote escapes (REQ-215). Examples never
+carry prose notes so every published command is copy/pasteable.
 - @param value {unknown} Schema-valid example value.
 - @return {string} Shell-quoted literal.
 - @note Complexity O(n). Pure.
-- @satisfies REQ-215, REQ-216
+- @satisfies REQ-215
 
-### fn `function sectionHeading(section: ConfigSection): string` (L95-97)
+### fn `function sectionHeading(section: ConfigSection): string` (L78-80)
 - @brief Builds the heading of one section node.
 - @details `Token - [Path: <canonical path>] Description` keeps the token
 byte-identical and places the canonical path badge on the heading line
@@ -3215,312 +2482,199 @@ byte-identical and places the canonical path badge on the heading line
 - @note Complexity O(n). Pure.
 - @satisfies REQ-210, REQ-211
 
-### fn `function buildPrintSectionNode(settings: ConfigDocument, section: ConfigSection, context: ConfigSchemaContext): ConfigRenderNode` (L111-121)
+### fn `function buildPrintSectionNode(settings: ConfigDocument, section: ConfigSection, context: ConfigSchemaContext): ConfigRenderNode` (L93-103)
 - @brief Builds the `--print` node of one section and its real children.
 - @details Children are the schema parameters in declaration order; each
-parameter node carries its own value rendering plus attached tables or action
-hints (REQ-200, REQ-213, REQ-214).
+parameter node carries its own scalar value rendering (REQ-200, REQ-213).
 - @param settings {ConfigDocument} Current typed configuration.
 - @param section {ConfigSection} Section node.
-- @param context {ConfigSchemaContext} Supported CLI and tool name registries.
+- @param context {ConfigSchemaContext} Registered tool name registry.
 - @return {ConfigRenderNode} Section node with real children.
 - @note Complexity O(parameters). Pure.
-- @satisfies REQ-200, REQ-213, REQ-214
+- @satisfies REQ-200, REQ-213
 
-### fn `function buildPrintParameterNode(settings: ConfigDocument, section: ConfigSection, parameter: ConfigParameter, context: ConfigSchemaContext): ConfigRenderNode` (L138-176)
-- @brief Builds the `--print` node of one parameter.
-- @details Scalars render `Token = <value> (default)` or
+### fn `function buildPrintParameterNode(settings: ConfigDocument, section: ConfigSection, parameter: ConfigParameter, context: ConfigSchemaContext): ConfigRenderNode` (L118-137)
+- @brief Builds the `--print` node of one scalar parameter.
+- @details Renders `Token = <value> (default)` or
 `Token = <value> (custom | default: <JSON default>)` with strings JSON-quoted
-(REQ-213). The `enabled` array renders `(N items | row target: ... | add: ...)`
-with an `Idx | Value` table, or an empty-list hint carrying a complete `--set`
-command when empty (REQ-214, REQ-218).
+and unmasked (REQ-213, REQ-218).
 - @param settings {ConfigDocument} Current typed configuration.
 - @param section {ConfigSection} Owning section.
 - @param parameter {ConfigParameter} Addressed parameter.
-- @param context {ConfigSchemaContext} Supported CLI and tool name registries.
-- @return {ConfigRenderNode} Parameter node with attached details.
-- @note Complexity O(n) in collection size. Pure.
-- @satisfies REQ-213, REQ-214, REQ-218
+- @param context {ConfigSchemaContext} Registered tool name registry.
+- @return {ConfigRenderNode} Parameter node.
+- @note Complexity O(1). Pure.
+- @satisfies REQ-213, REQ-218
 
-### fn `function enabledAllowedValuesTable(section: ConfigSection, parameter: ConfigParameter, context: ConfigSchemaContext): { headers: string[]; rows: string[][] }` (L190-205)
-- @brief Builds the `Allowed Values` table of the `enabled` parameter.
-- @details One row per supported CLI in registry order with the schema token,
-whether it belongs to the default set, its English meaning, and a complete
-append command (REQ-215, REQ-216, REQ-221).
-- @param section {ConfigSection} Owning section.
-- @param parameter {ConfigParameter} Addressed parameter.
-- @param context {ConfigSchemaContext} Supported CLI name registry.
-- @return {ConfigTable} `Value | Default | Meaning | Set cmd` rows.
-- @note Complexity O(cli names). Pure.
-- @satisfies REQ-215, REQ-216, REQ-221
-
-### fn `function enabledToolsAllowedValuesTable(context: ConfigSchemaContext): { headers: string[]; rows: string[][] }` (L216-224)
+### fn `function enabledToolsAllowedValuesTable(context: ConfigSchemaContext): { headers: string[]; rows: string[][] }` (L148-156)
 - @brief Builds the `Allowed Values` table of the `enabledTools` parameter.
 - @details Row `*` documents the full registry and every registered tool name
 follows as its own token row (REQ-215, REQ-222).
 - @param context {ConfigSchemaContext} Registered tool name registry.
-- @return {ConfigTable} `Value | Meaning` rows.
+- @return {{ headers: string[]; rows: string[][] }} `Value | Meaning` rows.
 - @note Complexity O(tool names). Pure.
 - @satisfies REQ-215, REQ-222
 
-### fn `function buildInfoSectionNode(section: ConfigSection, context: ConfigSchemaContext): ConfigRenderNode` (L236-242)
+### fn `function logLevelAllowedValuesTable(): { headers: string[]; rows: string[][] }` (L166-181)
+- @brief Builds the `Allowed Values` table of the `logLevel` parameter.
+- @details Documents every supported log verbosity level with its default marker
+and meaning (REQ-215, REQ-222).
+- @return {{ headers: string[]; rows: string[][] }} `Value | Default | Meaning` rows.
+- @note Complexity O(1). Pure.
+- @satisfies REQ-215, REQ-222
+
+### fn `function buildInfoSectionNode(section: ConfigSection, context: ConfigSchemaContext): ConfigRenderNode` (L193-199)
 - @brief Builds the `--info` node of one section and its real children.
 - @details The section shows its canonical path badge plus a complete
 `Reset block` command before its real children (REQ-211, REQ-215).
 - @param section {ConfigSection} Section node.
-- @param context {ConfigSchemaContext} Supported CLI and tool name registries.
+- @param context {ConfigSchemaContext} Registered tool name registry.
 - @return {ConfigRenderNode} Section node with real children.
 - @note Complexity O(parameters). Pure.
 - @satisfies REQ-211, REQ-215
 
-### fn `function buildInfoParameterNode(section: ConfigSection, parameter: ConfigParameter, context: ConfigSchemaContext): ConfigRenderNode` (L258-294)
+### fn `function buildInfoParameterNode(section: ConfigSection, parameter: ConfigParameter, context: ConfigSchemaContext): ConfigRenderNode` (L215-238)
 - @brief Builds the `--info` node of one parameter.
 - @details Heading `Token - [Type: constraints] description` followed by a
 `Default` detail carrying its restoring `--unset` command and a `Set cmd`
-detail with a schema-valid shell-quoted example (REQ-215). Array parameters
-additionally publish overwrite, append, insert, replace, delete, and reset
-commands whose item arguments carry exactly one element (REQ-216).
+detail with a schema-valid shell-quoted example (REQ-215). `enabledTools`
+and `logLevel` attach `Allowed Values` tables rendered through
+`renderConfigTable` (REQ-217, REQ-222, REQ-242, REQ-243).
 - @param section {ConfigSection} Owning section.
 - @param parameter {ConfigParameter} Addressed parameter.
-- @param context {ConfigSchemaContext} Supported CLI and tool name registries.
+- @param context {ConfigSchemaContext} Registered tool name registry.
 - @return {ConfigRenderNode} Parameter node with attached details.
 - @note Complexity O(n) in registry size. Pure.
-- @satisfies REQ-215, REQ-216, REQ-222
+- @satisfies REQ-215, REQ-217, REQ-222
 
-### fn `export function buildConfigPrintView(settings: ConfigDocument, context: ConfigSchemaContext, path?: string): ConfigViewResult` (L310-341)
+### fn `export function buildConfigPrintView(settings: ConfigDocument, context: ConfigSchemaContext, path?: string): ConfigViewResult` (L253-278)
 - @brief Builds the `--print` view of the whole configuration or one target.
 - @details Absent path renders the complete tree under the virtual
 `Application_Configuration` heading; a section path renders that section as the
-unconnected root; a parameter path renders that parameter alone with its
-attached details (REQ-200, REQ-212). Write-only array operations cannot be
-printed and yield a diagnostic naming the readable path (REQ-198).
+unconnected root; a parameter path renders that parameter alone (REQ-200,
+REQ-212).
 - @param settings {ConfigDocument} Current typed configuration.
-- @param context {ConfigSchemaContext} Supported CLI and tool name registries.
+- @param context {ConfigSchemaContext} Registered tool name registry.
 - @param path {string | undefined} Raw optional path argument.
 - @return {ConfigViewResult} Display root, or diagnostic.
 - @note Complexity O(nodes). Pure.
-- @satisfies REQ-198, REQ-200, REQ-212
+- @satisfies REQ-200, REQ-212
 
-### fn `export function buildConfigInfoView(context: ConfigSchemaContext, path?: string): ConfigViewResult` (L354-381)
+### fn `export function buildConfigInfoView(context: ConfigSchemaContext, path?: string): ConfigViewResult` (L290-311)
 - @brief Builds the `--info` view of the whole schema or one target.
 - @details Same node set and renderer as `--print`; only headings and details
-change (REQ-201, REQ-212). Write-only array operations cannot be documented
-directly and yield a diagnostic naming the documented path (REQ-198).
-- @param context {ConfigSchemaContext} Supported CLI and tool name registries.
+change (REQ-201, REQ-212).
+- @param context {ConfigSchemaContext} Registered tool name registry.
 - @param path {string | undefined} Raw optional path argument.
 - @return {ConfigViewResult} Display root, or diagnostic.
 - @note Complexity O(nodes). Pure.
-- @satisfies REQ-198, REQ-201, REQ-212
+- @satisfies REQ-201, REQ-212
 
 ## Symbol Index
 |Symbol|Kind|Vis|Lines|Sig|
 |---|---|---|---|---|
-|`ConfigViewResult`|type||57||
-|`quoteShellLiteral`|fn||72-83|export function quoteShellLiteral(value: unknown): string|
-|`sectionHeading`|fn||95-97|function sectionHeading(section: ConfigSection): string|
-|`buildPrintSectionNode`|fn||111-121|function buildPrintSectionNode(settings: ConfigDocument, ...|
-|`buildPrintParameterNode`|fn||138-176|function buildPrintParameterNode(settings: ConfigDocument...|
-|`enabledAllowedValuesTable`|fn||190-205|function enabledAllowedValuesTable(section: ConfigSection...|
-|`enabledToolsAllowedValuesTable`|fn||216-224|function enabledToolsAllowedValuesTable(context: ConfigSc...|
-|`buildInfoSectionNode`|fn||236-242|function buildInfoSectionNode(section: ConfigSection, con...|
-|`buildInfoParameterNode`|fn||258-294|function buildInfoParameterNode(section: ConfigSection, p...|
-|`buildConfigPrintView`|fn||310-341|export function buildConfigPrintView(settings: ConfigDocu...|
-|`buildConfigInfoView`|fn||354-381|export function buildConfigInfoView(context: ConfigSchema...|
+|`ConfigViewResult`|type||41||
+|`quoteShellLiteral`|fn||55-66|export function quoteShellLiteral(value: unknown): string|
+|`sectionHeading`|fn||78-80|function sectionHeading(section: ConfigSection): string|
+|`buildPrintSectionNode`|fn||93-103|function buildPrintSectionNode(settings: ConfigDocument, ...|
+|`buildPrintParameterNode`|fn||118-137|function buildPrintParameterNode(settings: ConfigDocument...|
+|`enabledToolsAllowedValuesTable`|fn||148-156|function enabledToolsAllowedValuesTable(context: ConfigSc...|
+|`logLevelAllowedValuesTable`|fn||166-181|function logLevelAllowedValuesTable(): { headers: string[...|
+|`buildInfoSectionNode`|fn||193-199|function buildInfoSectionNode(section: ConfigSection, con...|
+|`buildInfoParameterNode`|fn||215-238|function buildInfoParameterNode(section: ConfigSection, p...|
+|`buildConfigPrintView`|fn||253-278|export function buildConfigPrintView(settings: ConfigDocu...|
+|`buildConfigInfoView`|fn||290-311|export function buildConfigInfoView(context: ConfigSchema...|
 
 
 ---
 
-# installedLauncher.ts | TypeScript | 329L | 13 symbols | 6 imports | 18 comments
-> Path: `src/utils/installedLauncher.ts`
-- @brief Resolve the absolute stdio launcher of the globally installed package.
-- @details Single resolver (DES-030) turning the npm global root into the
-absolute Node.js executable plus the absolute packaged launcher path used by
-every MCP-client registration (REQ-114, REQ-234). The resolved shape is
-invariant to the client working directory, so no name-only `npx` spec is
-ever persisted (REQ-233, REQ-234). The module also classifies the running
-entrypoint against the global package directory (REQ-235) and compares a
-stored registration with the expected launcher for `show` (REQ-237).
-The resolver yields one launcher in two path forms: home-referenced for
-the clients that expand `~/` (REQ-238, REQ-239) and absolute for the
-clients that pass command elements verbatim, such as OpenCode V2 (LIM-010).
-- @note Pure decision logic plus one captured `npm prefix -g` probe through
-`resolveGlobalPackageDir`; no configuration write and no cwd dependence.
-- @satisfies DES-030, REQ-114, REQ-233, REQ-234, REQ-235, REQ-236, REQ-237, REQ-238
+# logger.ts | TypeScript | 327L | 8 symbols | 1 imports | 28 comments
+> Path: `src/utils/logger.ts`
+- @brief Structured stderr logger with level filtering, secret masking, and systemd journald support.
+- @details Single diagnostic logging surface shared by CLI, HTTP, stdio, and systemd service
+modes (REQ-015, REQ-245). All log output is written strictly to stderr so stdout remains
+clean for JSON-RPC frames and machine-readable CLI JSON (CTN-003, PRJ-008). Supports
+severity filtering (`debug`, `info`, `warn`, `error`), DES-016 secret masking of registered
+secrets and Google API key tokens, ANSI escape stripping in service/journald mode,
+`JOURNAL_STREAM`-aware syslog priority prefixes (`<7>`, `<6>`, `<4>`, `<3>`), and
+UTC ISO-8601 timestamps when running outside systemd journald.
+- @satisfies DES-016, REQ-015, REQ-245
 
 ## Imports
 ```
-import { existsSync, realpathSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
-import { MCP_SERVER_NAME } from "./cliSettings.js";
-import type { McpServerRegistration } from "./cliTargets.js";
-import { resolveGlobalPackageDir, type PackageManagerDeps } from "./upgradeManager.js";
+import { format } from "node:util";
 ```
 
 ## Definitions
 
-### iface `export interface InstalledLauncherDeps extends PackageManagerDeps` : PackageManagerDeps (L43-52)
-- @brief Dependency surface of the launcher resolver and entrypoint classifier.
-- @details Extends the package-manager injection surface (spawner, platform,
-logger) with the filesystem probes used to verify the launcher script and to
-compare real paths, plus the Node.js executable reported in the registration
-(REQ-114, REQ-235). Every field is optional; production calls pass none.
-- @satisfies DES-030, REQ-114, REQ-235
+- type `export type LogLevel = (typeof LOG_LEVELS)[number];` (L28)
+- @brief Union type of supported diagnostic log levels.
+- @satisfies REQ-015, REQ-222, REQ-245
+### iface `export interface LoggerStream` (L34-36)
+- @brief Output sink interface for writing formatted log lines to stderr.
+- @satisfies REQ-015, REQ-245
 
-### fn `export function resolveUserHome(home?: string): string` (L65-69)
-- @brief Resolve the user home root used by every home reference.
-- @details Priority: explicit override -> `HOME` environment variable ->
-`os.homedir()`. An empty override or empty `HOME` falls through, so a
-stripped environment still yields a usable root. The returned root carries
-no trailing separator (DES-031).
-- @param home {string | undefined} Home-directory override.
-- @return {string} Home root without a trailing separator.
-- @note Complexity O(1). Pure; no filesystem access.
-- @satisfies DES-031, REQ-238, REQ-240
+### iface `export interface LoggerConfig` (L44-50)
+- @brief Injectable runtime configuration options for `Logger`.
+- @details All fields optional; omitted fields preserve current values. Used by
+service runtime startup/reload and deterministic unit tests.
+- @satisfies REQ-015, REQ-245
 
-### fn `export function toHomeReference(value: string, home?: string): string` (L85-93)
-- @brief Render one path as a `~/`-rooted home reference when it lies inside the user home.
-- @details Normalizes both sides to `/` separators and matches on a
-path-segment boundary, so `/home/userX` is never treated as inside
-`/home/user`. The home root itself renders as `~`, every deeper path as
-`~/<rest>`; paths outside the home and plain tokens such as `start` are
-returned verbatim (REQ-238, REQ-239, REQ-240).
-- @param value {string} Absolute path or plain token to encode.
-- @param home {string | undefined} Home-directory override; defaults to `resolveUserHome()`.
-- @return {string} Home reference or the unchanged value.
-- @note Complexity O(n) in path length. Pure; no filesystem access.
-- @see resolveUserHome
-- @satisfies DES-031, REQ-238, REQ-239, REQ-240
+### fn `export function maskSecret(value: string | undefined): string` (L83-91)
+- @brief Masks a secret value for safe inclusion in reports, logs, and diagnostics.
+- @details `undefined`/empty -> `unset`; length <= 8 -> `****`; otherwise first
+four characters + `****` + last four characters. The raw secret never
+appears in the output. Pure; complexity O(n) in value length.
+- @param value {string | undefined} Secret to mask (e.g. Google Maps API key).
+- @return {string} Masked representation safe for stderr/stdout reports.
+- @satisfies DES-016, REQ-089, REQ-245
 
-- type `export type InstalledLauncherResolution =` (L106)
-- @brief Discriminated outcome of one global launcher resolution.
-- @details `ok: true` carries the registration entry in two path forms plus
-the resolved absolute global package directory and launcher path, which
-callers reuse for the existence probe and entrypoint classification
-(REQ-235, REQ-238): `launcher` renders every home-rooted path as a `~/`
-home reference, `absoluteLauncher` keeps every path absolute for clients
-that pass command elements verbatim (LIM-010). `ok: false` carries an
-English remediation diagnostic (REQ-236).
-- @satisfies REQ-114, REQ-236, REQ-238
-### fn `function toHomeReferencedRegistration(entry: McpServerRegistration, home?: string): McpServerRegistration` (L128-136)
-- @brief Render every path token of one registration entry as a `~/`-rooted home reference.
-- @details Applies `toHomeReference` to the command and to every argument;
-plain tokens such as `start` and paths outside the home stay verbatim
-(REQ-238, REQ-239).
-- @param entry {McpServerRegistration} Absolute-path registration entry.
-- @param home {string | undefined} Home-directory override.
-- @return {McpServerRegistration} Home-referenced registration entry.
-- @note Complexity O(arguments). Pure; no filesystem access.
-- @see toHomeReference
-- @satisfies REQ-238, REQ-239
+### fn `export function isLogLevel(value: string): value is LogLevel` (L100-102)
+- @brief Validates whether an arbitrary string is a supported `LogLevel`.
+- @details Pure membership test against `LOG_LEVELS`. Complexity O(1).
+- @param value {string} Candidate level string.
+- @return {boolean} True when `value` is a valid `LogLevel`.
+- @satisfies REQ-222, REQ-245
 
-### fn `export function resolveInstalledLauncher(deps: InstalledLauncherDeps = {}` (L158-159)
-- @brief Resolve the stdio launcher of the globally installed package in both path forms.
-- @details Resolution order: `resolveGlobalPackageDir(deps)` (captured
-`npm prefix -g`, POSIX `<prefix>/lib/node_modules`, win32
-`<prefix>/node_modules`) -> `<global package dir>/bin/mcp-google-api.mjs`
-existence probe -> absolute entry `{ command: <node executable>, args:
-[<global launcher>, "start", "--stdio"] }` (`absoluteLauncher`) and its
-home-referenced twin (`launcher`), where every home-rooted path is rendered
-as a `~/`-rooted home reference (REQ-238) and every path outside the home
-stays absolute (REQ-239). Every failure returns `{ ok: false }` with the
-GLOBAL_INSTALL_REMEDIATION command; no name-only spec and no cwd-relative
-path is ever produced (REQ-232, REQ-234, REQ-236).
-- @param deps {InstalledLauncherDeps} Optional spawner, platform, filesystem, executable, and home overrides.
-- @return {InstalledLauncherResolution} Launcher resolution in both path forms or remediation diagnostic.
-- @note Complexity O(1) plus one child round-trip. No configuration write.
-- @see resolveGlobalPackageDir
-- @see toHomeReference
-- @see describeEntrypointBinding
-- @satisfies DES-030, DES-031, REQ-114, REQ-234, REQ-236, REQ-238, REQ-239, LIM-010
+### fn `function isJournalActive(): boolean` (L119-125)
+- @brief Detects whether stderr is attached to a systemd journal stream.
+- @details Honors explicit test override first, otherwise inspects `process.env.JOURNAL_STREAM`.
+Complexity O(1).
+- @return {boolean} True when journald syslog prefixes should be emitted.
+- @satisfies REQ-245
 
-### fn `export function toAbsoluteRegistration(entry: McpServerRegistration, home?: string): McpServerRegistration` (L204-217)
-- @brief Expand the `~`-rooted home references of one registration entry back into absolute paths.
-- @details Reverse of the home-reference rendering, for callers that inject
-a home-referenced launcher without its absolute twin: `~` resolves to the
-home root and `~/<rest>` to `<home root>/<rest>`; every other token stays
-verbatim (REQ-238). `env` is dropped because managed registrations carry
-none (REQ-114).
-- @param entry {McpServerRegistration} Registration entry in either path form.
-- @param home {string | undefined} Home-directory override; defaults to `resolveUserHome()`.
-- @return {McpServerRegistration} Registration entry with absolute paths.
-- @note Complexity O(arguments). Pure; no filesystem access.
-- @see resolveUserHome
-- @see toHomeReference
-- @satisfies REQ-238, LIM-010
+### fn `function sanitizeLogText(text: string, stripAnsi: boolean): string` (L137-146)
+- @brief Sanitizes a formatted log message by masking secrets and stripping ANSI codes when required.
+- @details Replaces every registered secret and every Google API key token with its
+`maskSecret` rendering (DES-016, REQ-245). Strips ANSI escape codes when in service mode
+or attached to journald. Complexity O(n * s) where s is the registered secret count.
+- @param text {string} Raw formatted log message.
+- @param stripAnsi {boolean} True to strip ANSI SGR escape sequences.
+- @return {string} Sanitized message text.
+- @satisfies DES-016, REQ-245
 
-### fn `const expand = (token: string): string =>` (L209-213)
-
-### fn `export function describeEntrypointBinding(packageRoot: string, globalPackageDir: string, deps: InstalledLauncherDeps = {}` (L233-236)
-- @brief Classify a running package root against the global package directory.
-- @details Resolves both sides through the injected `realpathSync` (tolerant:
-an unresolvable side keeps its literal path) and compares them. A differing
-root means the running entrypoint is a source checkout or an npm `_npx`
-cache copy, so `install` MUST refuse to register (REQ-235). Returns
-undefined when the paths match, i.e. the global installation is running.
-- @param packageRoot {string} Absolute root directory of the running package.
-- @param globalPackageDir {string} Absolute directory returned by the launcher resolution.
-- @param deps {InstalledLauncherDeps} Optional realpath override.
-- @return {string | undefined} Refusal diagnostic naming the remediation, or undefined when bound.
-- @note Complexity O(1) plus two filesystem metadata lookups. Pure; no side effects.
-- @satisfies REQ-235
-
-### fn `const real = (value: string): string =>` (L239-245)
-
-### fn `export function compareServerRegistration(binding: McpServerRegistration | undefined, expected: McpServerRegistration | undefined, home?: string, legacy = false): "OK" | "MISSING" | "STALE"` (L278-303)
-- @brief Compare one stored registration with the expected global launcher.
-- @details Classifies the binding for `show` (REQ-237): absent entry ->
-`MISSING`; entry read from a deprecated legacy position -> `STALE` even
-when its command line matches, because its client rejects that position;
-no expected launcher (unresolvable global root) -> `OK` because no
-comparison is possible; otherwise equal `command` plus element-wise equal
-`args` -> `OK`, any difference -> `STALE`. Both sides are normalized through
-`toHomeReference` first, so a stored absolute home-prefixed binding and the
-resolved `~/`-rooted launcher compare equal in either spelling, and a
-binding decoded from either stored shape compares by command line alone
-(REQ-241). An expected entry is never subset-matched: extra or reordered
-arguments are stale.
-- @param binding {McpServerRegistration | undefined} Stored client registration, decoded.
-- @param expected {McpServerRegistration | undefined} Resolved global launcher, when available.
-- @param home {string | undefined} Home-directory override used for home-reference normalization (DES-031).
-- @param legacy {boolean} True when the binding was read from a deprecated legacy position.
-- @return {"OK" | "MISSING" | "STALE"} Binding classification.
-- @note Complexity O(arguments). Pure; no side effects.
-- @see toHomeReference
-- @satisfies REQ-237, REQ-241
-
-### fn `const normalizeEntry = (entry: McpServerRegistration): { command: string; args: string[] } => ({ command: toHomeReference(entry.command, home), args: (entry.args ?? []).map((arg) => toHomeReference(arg, home)), })` (L293-296)
-
-### fn `export function formatServerRegistration(entry: McpServerRegistration | undefined, home?: string): string` (L319-329)
-- @brief Render one registration entry as a single display line.
-- @details Joins `command` and every argument with one space after rendering
-every home-rooted token through `toHomeReference`, so the `show` Launcher
-column shows `~/...` instead of an absolute home-prefixed path (REQ-240).
-Empty entries render as the empty string so table cells stay compact
-(REQ-118, REQ-237).
-- @param entry {McpServerRegistration | undefined} Registration to render.
-- @param home {string | undefined} Home-directory override used for home references (DES-031).
-- @return {string} Display text; empty when no entry is given.
-- @note Complexity O(arguments). Pure; no side effects.
-- @see toHomeReference
-- @satisfies REQ-118, REQ-237, REQ-240
+### fn `function emit(level: LogLevel, args: unknown[]): void` (L159-182)
+- @brief Formats and writes one log entry to stderr if its severity meets `currentLevel`.
+- @details Emits `<priority>[LEVEL] message` under `JOURNAL_STREAM`, or
+`<ISO-8601-UTC> [LEVEL] message` otherwise (REQ-245). Multi-line messages carry the
+journald severity prefix on every emitted line so journalctl classifies each line
+consistently. Complexity O(n) in message length.
+- @param level {LogLevel} Severity level of the entry.
+- @param args {unknown[]} Message arguments formatted with `node:util` `format`.
+- @return {void}
+- @satisfies REQ-015, REQ-245
 
 ## Symbol Index
 |Symbol|Kind|Vis|Lines|Sig|
 |---|---|---|---|---|
-|`InstalledLauncherDeps`|iface||43-52|export interface InstalledLauncherDeps extends PackageMan...|
-|`resolveUserHome`|fn||65-69|export function resolveUserHome(home?: string): string|
-|`toHomeReference`|fn||85-93|export function toHomeReference(value: string, home?: str...|
-|`InstalledLauncherResolution`|type||106||
-|`toHomeReferencedRegistration`|fn||128-136|function toHomeReferencedRegistration(entry: McpServerReg...|
-|`resolveInstalledLauncher`|fn||158-159|export function resolveInstalledLauncher(deps: InstalledL...|
-|`toAbsoluteRegistration`|fn||204-217|export function toAbsoluteRegistration(entry: McpServerRe...|
-|`expand`|fn||209-213|const expand = (token: string): string =>|
-|`describeEntrypointBinding`|fn||233-236|export function describeEntrypointBinding(packageRoot: st...|
-|`real`|fn||239-245|const real = (value: string): string =>|
-|`compareServerRegistration`|fn||278-303|export function compareServerRegistration(binding: McpSer...|
-|`normalizeEntry`|fn||293-296|const normalizeEntry = (entry: McpServerRegistration): { ...|
-|`formatServerRegistration`|fn||319-329|export function formatServerRegistration(entry: McpServer...|
+|`LogLevel`|type||28||
+|`LoggerStream`|iface||34-36|export interface LoggerStream|
+|`LoggerConfig`|iface||44-50|export interface LoggerConfig|
+|`maskSecret`|fn||83-91|export function maskSecret(value: string | undefined): st...|
+|`isLogLevel`|fn||100-102|export function isLogLevel(value: string): value is LogLevel|
+|`isJournalActive`|fn||119-125|function isJournalActive(): boolean|
+|`sanitizeLogText`|fn||137-146|function sanitizeLogText(text: string, stripAnsi: boolean...|
+|`emit`|fn||159-182|function emit(level: LogLevel, args: unknown[]): void|
 
 
 ---
@@ -3565,6 +2719,401 @@ settings (REQ-018, REQ-142). No environment fallback (CTN-002).
 |`RequestContext`|iface||9-12|interface RequestContext|
 |`getCurrentApiKey`|fn||26-29|export function getCurrentApiKey(): string | undefined|
 |`runWithContext`|fn||40-42|export function runWithContext<T>(context: RequestContext...|
+
+
+---
+
+# serviceManager.ts | TypeScript | 449L | 14 symbols | 5 imports | 33 comments
+> Path: `src/utils/serviceManager.ts`
+- @brief Systemd user service unit generation, atomic installation, and `systemctl --user` lifecycle delegation.
+- @details Manages `~/.config/systemd/user/mcp-google-api.service` with direct `ExecStart`
+targeting `<node> <dist/cli.js> start --service`, `ExecReload=<kill> -HUP $MAINPID`,
+`Restart=always`, `TimeoutStopSec=30`, journald stdout/stderr logging, and a resolved
+`PATH` containing Node.js and npm (PRJ-030, DES-032, REQ-253, REQ-254). All filesystem
+and child-process dependencies are injectable for deterministic unit testing.
+- @satisfies PRJ-030, DES-031, DES-032, REQ-253, REQ-254
+
+## Imports
+```
+import { spawnSync } from "node:child_process";
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { resolveUserHome } from "./cliSettings.js";
+```
+
+## Definitions
+
+- type `export type ServiceAction = (typeof SERVICE_ACTIONS)[number];` (L34)
+- @brief Union type of supported `service` CLI subcommands.
+- @satisfies REQ-254
+### iface `export interface ServiceOutputStream` (L37-39)
+- @brief Output stream sink for `service` command reports.
+
+### iface `export interface ServiceCommandStreams` (L42-45)
+- @brief Injectable stdout/stderr stream pair for `service` commands.
+
+### iface `export interface ServiceUnitOptions` (L53-64)
+- @brief Injectable options for rendering a systemd user unit file.
+- @details All fields are optional; defaults resolve from the running Node.js
+process, package layout, and current `PATH`.
+- @satisfies DES-032, REQ-253
+
+### iface `export interface ServiceCommandOptions extends ServiceUnitOptions` : ServiceUnitOptions (L72-89)
+- @brief Injectable dependencies and options for `runServiceCommand`.
+- @details Allows unit tests to assert exact unit contents, atomic writes, and
+`systemctl --user` invocations without touching `$HOME` or systemd.
+- @satisfies DES-032, REQ-253, REQ-254
+
+### fn `export function resolveServiceUnitPath(home?: string): string` (L98-100)
+- @brief Resolves the user systemd unit file path under `$HOME/.config/systemd/user/`.
+- @details Uses the shared `resolveUserHome` helper (DES-031). Pure; complexity O(1).
+- @param home {string | undefined} Optional home-directory override.
+- @return {string} Absolute unit file path.
+- @satisfies DES-031, DES-032, REQ-253
+
+### fn `export function resolveDefaultCliEntryPath(moduleUrl: string = import.meta.url): string` (L111-125)
+- @brief Resolves the absolute `dist/cli.js` path for the running package.
+- @details When running from the bundled `dist/cli.js`, returns that file directly;
+when running from TypeScript sources (`src/utils/serviceManager.ts`), resolves
+`<packageRoot>/dist/cli.js`. Complexity O(1).
+- @param moduleUrl {string} Module URL (defaults to `import.meta.url`).
+- @return {string} Absolute path to `dist/cli.js`.
+- @satisfies DES-032, REQ-253
+
+### fn `function quoteSystemdToken(token: string): string` (L134-137)
+- @brief Quotes one argument token for systemd `ExecStart`/`ExecReload` lines when needed.
+- @details Wraps tokens containing whitespace or quote characters in double quotes with
+internal backslashes and double quotes escaped. Complexity O(n). Pure.
+- @param token {string} Raw executable path or argument.
+- @return {string} Systemd-safe argument token.
+
+### fn `export function buildServicePathEnv(nodePath: string, envPath?: string): string` (L150-163)
+- @brief Builds a deduplicated `PATH` value ensuring Node.js and npm remain discoverable under systemd.
+- @details Prepends the directory of `nodePath` before existing `envPath` entries (falling
+back to `/usr/local/bin:/usr/bin:/bin` when empty). Pure; complexity O(n).
+- @param nodePath {string} Absolute path to the Node.js executable.
+- @param envPath {string | undefined} Ambient `PATH` environment string.
+- @return {string} Colon-separated `PATH` value for the systemd unit.
+- @satisfies REQ-253
+
+### fn `function resolveKillBinary(existsImpl: (path: string) => boolean): string` (L172-180)
+- @brief Resolves the `kill` binary path used by systemd `ExecReload`.
+- @details Prefers `/bin/kill` when present, falling back to `/usr/bin/kill`.
+- @param existsImpl {(path: string) => boolean} Injectable file existence probe.
+- @return {string} Absolute path to `kill`.
+- @satisfies REQ-253
+
+### fn `export function renderServiceUnit(options: ServiceUnitOptions = {}): string` (L195-229)
+- @brief Renders the canonical systemd user unit file for `mcp-google-api.service`.
+- @details Produces a `Type=simple` unit running `<node> <dist/cli.js> start --service`
+directly (no shell wrapper, so `$MAINPID` is the Node.js server process), with
+`ExecReload=<kill> -HUP $MAINPID` for live configuration reload, `Restart=always`,
+`RestartSec=3`, `TimeoutStopSec=30`, `KillSignal=SIGTERM`, `KillMode=mixed`,
+journald output (`StandardOutput=journal`, `StandardError=journal`,
+`SyslogIdentifier=mcp-google-api`), and a resolved `PATH` containing Node.js and npm
+(REQ-253). Pure when all options are supplied; complexity O(n).
+- @param options {ServiceUnitOptions} Optional executable and environment overrides.
+- @return {string} Complete unit file content terminated by a trailing newline.
+- @satisfies DES-032, REQ-253
+
+### fn `export function writeServiceUnitAtomic(unitPath: string, content: string): void` (L241-262)
+- @brief Atomically writes the systemd unit file using sibling temp-file, fsync, and rename.
+- @details Creates parent directories recursively, writes `<unitPath>.tmp` with mode `0644`,
+fsyncs, renames over `unitPath`, and cleans up the temporary file on any failure (REQ-253).
+- @param unitPath {string} Absolute target unit file path.
+- @param content {string} UTF-8 unit file text.
+- @return {void}
+- @throws {Error} When directory creation, writing, fsync, or rename fails.
+- @satisfies DES-032, REQ-253
+
+### fn `function runSystemctl(args: readonly string[], options: ServiceCommandOptions, captureToStreams: boolean): { code: number; spawnError?: string; stdout: string; stderr: string }` (L272-306)
+- @brief Executes one `systemctl --user` invocation and routes captured or inherited output.
+- @param args {readonly string[]} Arguments passed after `systemctl --user`.
+- @param options {ServiceCommandOptions} Injectable spawner and streams.
+- @param captureToStreams {boolean} When true, captures output and writes to injected streams.
+- @return {{ code: number; spawnError?: string; stdout: string; stderr: string }} Exit status and captured output.
+- @satisfies DES-032, REQ-253, REQ-254
+
+### fn `export function runServiceCommand(action: ServiceAction, options: ServiceCommandOptions = {}` (L321-323)
+- @brief Executes a `service <action>` CLI subcommand.
+- @details Dispatches `unit` (prints rendered unit without writing), `install` (writes
+`~/.config/systemd/user/mcp-google-api.service` atomically, runs `systemctl --user daemon-reload`,
+and optionally enables/starts the unit), `uninstall` (best-effort stops/disables, removes
+unit file idempotently, and runs `daemon-reload`), and `status|start|stop|restart|reload`
+(delegates directly to `systemctl --user` and propagates its exit code) (REQ-253, REQ-254).
+Rejects non-Linux platforms for systemd operations other than `unit`.
+- @param action {ServiceAction} Requested service subcommand.
+- @param options {ServiceCommandOptions} Optional home, flags, streams, and mockable deps.
+- @return {number} Process exit code (0 on success, non-zero on failure).
+- @satisfies PRJ-030, DES-032, REQ-253, REQ-254
+
+## Symbol Index
+|Symbol|Kind|Vis|Lines|Sig|
+|---|---|---|---|---|
+|`ServiceAction`|type||34||
+|`ServiceOutputStream`|iface||37-39|export interface ServiceOutputStream|
+|`ServiceCommandStreams`|iface||42-45|export interface ServiceCommandStreams|
+|`ServiceUnitOptions`|iface||53-64|export interface ServiceUnitOptions|
+|`ServiceCommandOptions`|iface||72-89|export interface ServiceCommandOptions extends ServiceUni...|
+|`resolveServiceUnitPath`|fn||98-100|export function resolveServiceUnitPath(home?: string): st...|
+|`resolveDefaultCliEntryPath`|fn||111-125|export function resolveDefaultCliEntryPath(moduleUrl: str...|
+|`quoteSystemdToken`|fn||134-137|function quoteSystemdToken(token: string): string|
+|`buildServicePathEnv`|fn||150-163|export function buildServicePathEnv(nodePath: string, env...|
+|`resolveKillBinary`|fn||172-180|function resolveKillBinary(existsImpl: (path: string) => ...|
+|`renderServiceUnit`|fn||195-229|export function renderServiceUnit(options: ServiceUnitOpt...|
+|`writeServiceUnitAtomic`|fn||241-262|export function writeServiceUnitAtomic(unitPath: string, ...|
+|`runSystemctl`|fn||272-306|function runSystemctl(args: readonly string[], options: S...|
+|`runServiceCommand`|fn||321-323|export function runServiceCommand(action: ServiceAction, ...|
+
+
+---
+
+# serviceRuntime.ts | TypeScript | 387L | 18 symbols | 8 imports | 25 comments
+> Path: `src/utils/serviceRuntime.ts`
+- @brief Unattended systemd service runtime loop: HTTP serving, OS signals, live SIGHUP reload, and fatal error containment.
+- @details Coordinates `BaseMcpServer`, `Logger`, `ApiKeyManager`, and `ServiceUpdater`
+for `mcp-google-api start --service` / `run --service` (PRJ-030, DES-033,
+REQ-248..REQ-252). Handles:
+- Idempotent `SIGTERM` and `SIGINT` soft-shutdown exiting 0 (REQ-249).
+- Serialized `SIGHUP` live configuration reload validated strictly via
+`validateConfigDocument`; invalid reloads keep previous state active (REQ-250).
+- Live application of `apiKey`, `enabledTools`, `logLevel`, `autoUpdate`,
+`autoUpdateIntervalMinutes`, and HTTP listener rebind when `host` or `port`
+changes (REQ-251).
+- `uncaughtException` and `unhandledRejection` fatal logging (masked), bounded
+soft-shutdown, and non-zero exit (REQ-252).
+- @satisfies PRJ-030, DES-033, REQ-248, REQ-249, REQ-250, REQ-251, REQ-252
+
+## Imports
+```
+import serverConfigs, { filterTools } from "../config.js";
+import { BaseMcpServer, DEFAULT_HTTP_SHUTDOWN_TIMEOUT_MS, type StopHttpServerOptions, type ToolConfig } from "../core/BaseMcpServer.js";
+import { Logger, maskSecret, type LogLevel } from "../index.js";
+import { ApiKeyManager } from "./apiKeyManager.js";
+import {
+import { resolveRuntimeConfig, validateHttpEndpoint } from "./configResolver.js";
+import { validateConfigDocument } from "./configSchema.js";
+import { ServiceUpdater, type ServiceUpdaterConfig } from "./serviceUpdater.js";
+```
+
+## Definitions
+
+### iface `export interface ServiceHttpServerLike` (L33-37)
+- @brief Minimal HTTP server interface consumed by `startServiceRuntime` for testability.
+
+### iface `export interface ServiceUpdaterLike` (L40-44)
+- @brief Minimal periodic updater interface consumed by `startServiceRuntime`.
+
+### iface `export interface ServiceRuntimeLogger` (L47-55)
+- @brief Minimal logger interface consumed by `startServiceRuntime`.
+
+### iface `export interface ServiceRuntimeOptions` (L58-69)
+- @brief Options controlling service runtime startup.
+
+### iface `export interface ServiceRuntimeDeps` (L72-86)
+- @brief Injectable dependencies for deterministic `serviceRuntime` unit tests.
+
+### iface `export interface ActiveServiceState` (L89-98)
+- @brief Active configuration snapshot exposed by `ServiceRuntimeHandle`.
+
+### iface `export interface ServiceRuntimeHandle` (L101-110)
+- @brief Control handle returned by `startServiceRuntime`.
+
+### fn `export async function startServiceRuntime(options: ServiceRuntimeOptions, deps: ServiceRuntimeDeps = {}` (L125-127)
+- @brief Starts the unattended MCP Google API systemd service runtime.
+- @details Configures ANSI-free stderr logging at the configured `logLevel`, validates the
+HTTP bind endpoint, boots Streamable HTTP serving, starts periodic transparent
+auto-update checks (`ServiceUpdater`), and attaches OS signal (`SIGTERM`, `SIGINT`,
+`SIGHUP`) and fatal error (`uncaughtException`, `unhandledRejection`) handlers
+(PRJ-030, DES-033, REQ-248..REQ-252).
+- @param options {ServiceRuntimeOptions} Version, home, optional flag overrides, and timeout.
+- @param deps {ServiceRuntimeDeps} Injectable runtime collaborators for testing.
+- @return {Promise<ServiceRuntimeHandle>} Control handle for lifecycle management and inspection.
+- @throws {Error} When initial HTTP endpoint validation or initial listener bind fails.
+- @satisfies PRJ-030, DES-033, REQ-248, REQ-249, REQ-250, REQ-251, REQ-252
+
+### fn `const stop = async (reason: string, exitCode = 0): Promise<void> =>` (L192-211)
+
+### fn `const executeShutdown = async (): Promise<void> =>` (L197-208)
+
+### fn `const executeReload = async (): Promise<boolean> =>` (L229-329)
+- @brief Executes one live configuration reload cycle (REQ-250, REQ-251).
+- @return {Promise<boolean>} True when the new configuration was validated and applied.
+
+### fn `const reload = (): Promise<boolean> =>` (L331-335)
+
+### fn `const onSigTerm = () =>` (L338-340)
+
+### fn `const onSigInt = () =>` (L341-343)
+
+### fn `const onSigHup = () =>` (L344-346)
+
+### fn `const onUncaughtException = (error: unknown) =>` (L347-351)
+
+### fn `const onUnhandledRejection = (reason: unknown) =>` (L352-356)
+
+### fn `const disposeListeners = (): void =>` (L358-364)
+
+## Symbol Index
+|Symbol|Kind|Vis|Lines|Sig|
+|---|---|---|---|---|
+|`ServiceHttpServerLike`|iface||33-37|export interface ServiceHttpServerLike|
+|`ServiceUpdaterLike`|iface||40-44|export interface ServiceUpdaterLike|
+|`ServiceRuntimeLogger`|iface||47-55|export interface ServiceRuntimeLogger|
+|`ServiceRuntimeOptions`|iface||58-69|export interface ServiceRuntimeOptions|
+|`ServiceRuntimeDeps`|iface||72-86|export interface ServiceRuntimeDeps|
+|`ActiveServiceState`|iface||89-98|export interface ActiveServiceState|
+|`ServiceRuntimeHandle`|iface||101-110|export interface ServiceRuntimeHandle|
+|`startServiceRuntime`|fn||125-127|export async function startServiceRuntime(options: Servic...|
+|`stop`|fn||192-211|const stop = async (reason: string, exitCode = 0): Promis...|
+|`executeShutdown`|fn||197-208|const executeShutdown = async (): Promise<void> =>|
+|`executeReload`|fn||229-329|const executeReload = async (): Promise<boolean> =>|
+|`reload`|fn||331-335|const reload = (): Promise<boolean> =>|
+|`onSigTerm`|fn||338-340|const onSigTerm = () =>|
+|`onSigInt`|fn||341-343|const onSigInt = () =>|
+|`onSigHup`|fn||344-346|const onSigHup = () =>|
+|`onUncaughtException`|fn||347-351|const onUncaughtException = (error: unknown) =>|
+|`onUnhandledRejection`|fn||352-356|const onUnhandledRejection = (reason: unknown) =>|
+|`disposeListeners`|fn||358-364|const disposeListeners = (): void =>|
+
+
+---
+
+# serviceUpdater.ts | TypeScript | 395L | 19 symbols | 8 imports | 29 comments
+> Path: `src/utils/serviceUpdater.ts`
+- @brief Periodic transparent auto-updater for unattended systemd service mode.
+- @details Runs only when service mode is active and `autoUpdate === true`. Polls the
+npm registry every `autoUpdateIntervalMinutes` minutes (default 5, bypassing the
+24-hour startup idle cache) with an overlap guard, verifies execution from the npm
+global package root (preventing dev-checkout restart loops), runs
+`npm install -g mcp-google-api@latest` asynchronously with ENOENT global-tree purge
+recovery so active HTTP requests stay unblocked, keeps serving uninterrupted on any
+error, and invokes soft-shutdown exiting 0 on upgrade success so systemd
+`Restart=always` boots the new version transparently (PRJ-031, DES-034, REQ-255..REQ-259).
+- @satisfies PRJ-031, DES-034, REQ-255, REQ-256, REQ-257, REQ-258, REQ-259
+
+## Imports
+```
+import { spawn } from "node:child_process";
+import { realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Logger } from "../index.js";
+import {
+import {
+```
+
+## Definitions
+
+### iface `export interface ServiceUpdaterLogger` (L35-40)
+- @brief Minimal logger contract consumed by `ServiceUpdater`.
+
+### iface `export interface AsyncCommandResult` (L43-48)
+- @brief Result of one asynchronous child-process command execution.
+
+### iface `export interface ServiceUpdaterConfig` (L51-55)
+- @brief Active configuration snapshot for `ServiceUpdater`.
+
+- type `export type ServiceUpdateCheckOutcome =` (L58)
+- @brief Discriminated outcome returned by `ServiceUpdater.checkOnce()`.
+### iface `export interface IntervalHandle` (L68-70)
+- @brief Timer handle returned by `setInterval`.
+
+### iface `export interface ServiceUpdaterDeps` (L79-100)
+- @brief Dependency injection surface of `ServiceUpdater`.
+- @details Every I/O, timer, network, and subprocess boundary is injectable so
+unit tests run deterministically without real timers, network calls, or npm
+mutations (DES-034, TST-043).
+- @satisfies DES-034
+
+### fn `export function runAsyncPackageCommand(command: readonly string[]): Promise<AsyncCommandResult>` (L110-143)
+- @brief Executes a command asynchronously via `child_process.spawn` without blocking the event loop.
+- @details Uses the user home directory as neutral cwd and collects stdout/stderr in memory
+so active HTTP requests continue being served while npm installs the update (REQ-257).
+- @param command {readonly string[]} Executable plus arguments.
+- @return {Promise<AsyncCommandResult>} Exit code, captured streams, and optional spawn error.
+- @satisfies REQ-257
+
+### fn `const finish = (result: AsyncCommandResult) =>` (L115-119)
+
+### fn `export async function resolveGlobalPackageDirAsync(runCommand: (command: readonly string[]) => Promise<AsyncCommandResult> = runAsyncPackageCommand, platform: NodeJS.Platform = process.platform): Promise<string | undefined>` (L154-169)
+- @brief Resolves the npm global package directory asynchronously via `npm prefix -g`.
+- @details Mirrors `resolveGlobalPackageDir` without blocking the HTTP server event loop
+(REQ-256, REQ-257).
+- @param runCommand {(command: readonly string[]) => Promise<AsyncCommandResult>} Async command runner.
+- @param platform {NodeJS.Platform} Target platform (default `process.platform`).
+- @return {Promise<string | undefined>} Global package directory, or undefined on failure.
+- @satisfies REQ-256
+
+### fn `function resolveDefaultPackageRoot(moduleUrl: string = import.meta.url): string` (L176-183)
+- @brief Resolves the running package root directory from the current module URL.
+- @param moduleUrl {string} Module URL (defaults to `import.meta.url`).
+- @return {string} Absolute package root directory.
+
+### class `export class ServiceUpdater` (L194-395)
+- @brief Periodic transparent auto-updater for unattended service mode.
+- @details Schedules periodic npm registry checks, guards against concurrent overlap,
+verifies global npm installation eligibility, executes non-blocking async upgrades
+with ENOENT global-tree purge recovery, survives transient check/upgrade errors
+without interrupting traffic, and supports live start/stop/reschedule on `SIGHUP`
+configuration reload (PRJ-031, DES-034, REQ-255..REQ-259).
+- @satisfies PRJ-031, DES-034, REQ-255, REQ-256, REQ-257, REQ-258, REQ-259
+- fn `constructor(config: ServiceUpdaterConfig, deps: ServiceUpdaterDeps)` (L204-212)
+- fn `start(): void` (L221-236)
+  - @brief Starts the periodic update check timer when enabled.
+  - @details Idempotent: clears any previous timer before scheduling. Uses `.unref()`
+so the timer does not prevent orderly process exit.
+  - @return {void}
+  - @satisfies REQ-255
+- fn `stop(): void` (L243-246)
+  - @brief Stops any active update timer and suppresses further checks.
+  - @return {void}
+  - @satisfies REQ-249, REQ-255
+- fn `reconfigure(next: { enabled: boolean; intervalMinutes: number }): void` (L256-277)
+  - @brief Dynamically updates enablement and check interval on live `SIGHUP` reload.
+  - @details Starts, stops, or reschedules the timer only when effective settings change
+(REQ-251, REQ-255).
+  - @param next {{ enabled: boolean; intervalMinutes: number }} Updated settings.
+  - @return {void}
+  - @satisfies REQ-251, REQ-255
+- fn `isScheduled(): boolean` (L283-285)
+  - @brief Returns whether a periodic update timer is currently scheduled.
+  - @return {boolean} True when the timer is active.
+- fn `async checkOnce(): Promise<ServiceUpdateCheckOutcome>` (L296-387)
+  - @brief Executes one check-and-upgrade cycle with overlap, eligibility, and error guards.
+  - @details Bypasses the 24-hour startup idle cache (REQ-255), checks global npm package-root
+eligibility (REQ-256), performs non-blocking async `npm install -g mcp-google-api@latest`
+with ENOENT purge recovery (REQ-257), triggers soft-shutdown on success (REQ-258), and
+tolerates every network/upgrade failure without throwing (REQ-259).
+  - @return {Promise<ServiceUpdateCheckOutcome>} Structured cycle outcome.
+  - @satisfies REQ-255, REQ-256, REQ-257, REQ-258, REQ-259
+- fn `const normalizeReal = (p: string): string =>` (L337-343)
+- fn `private clearTimer(): void` (L389-394)
+
+## Symbol Index
+|Symbol|Kind|Vis|Lines|Sig|
+|---|---|---|---|---|
+|`ServiceUpdaterLogger`|iface||35-40|export interface ServiceUpdaterLogger|
+|`AsyncCommandResult`|iface||43-48|export interface AsyncCommandResult|
+|`ServiceUpdaterConfig`|iface||51-55|export interface ServiceUpdaterConfig|
+|`ServiceUpdateCheckOutcome`|type||58||
+|`IntervalHandle`|iface||68-70|export interface IntervalHandle|
+|`ServiceUpdaterDeps`|iface||79-100|export interface ServiceUpdaterDeps|
+|`runAsyncPackageCommand`|fn||110-143|export function runAsyncPackageCommand(command: readonly ...|
+|`finish`|fn||115-119|const finish = (result: AsyncCommandResult) =>|
+|`resolveGlobalPackageDirAsync`|fn||154-169|export async function resolveGlobalPackageDirAsync(runCom...|
+|`resolveDefaultPackageRoot`|fn||176-183|function resolveDefaultPackageRoot(moduleUrl: string = im...|
+|`ServiceUpdater`|class||194-395|export class ServiceUpdater|
+|`ServiceUpdater.constructor`|fn||204-212|constructor(config: ServiceUpdaterConfig, deps: ServiceUp...|
+|`ServiceUpdater.start`|fn||221-236|start(): void|
+|`ServiceUpdater.stop`|fn||243-246|stop(): void|
+|`ServiceUpdater.reconfigure`|fn||256-277|reconfigure(next: { enabled: boolean; intervalMinutes: nu...|
+|`ServiceUpdater.isScheduled`|fn||283-285|isScheduled(): boolean|
+|`ServiceUpdater.checkOnce`|fn||296-387|async checkOnce(): Promise<ServiceUpdateCheckOutcome>|
+|`ServiceUpdater.normalizeReal`|fn||337-343|const normalizeReal = (p: string): string =>|
+|`ServiceUpdater.clearTimer`|fn||389-394|private clearTimer(): void|
 
 
 ---
@@ -3621,7 +3170,7 @@ Complexity O(n) in tool names plus O(n*a) API union work.
 
 ---
 
-# upgradeManager.ts | TypeScript | 1275L | 44 symbols | 7 imports | 99 comments
+# upgradeManager.ts | TypeScript | 1072L | 39 symbols | 7 imports | 89 comments
 > Path: `src/utils/upgradeManager.ts`
 
 ## Imports
@@ -3632,12 +3181,12 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { Logger } from "../index.js";
 import {
-import { loadCliSettings } from "./cliSettings.js";
+import { resolveUserHome } from "./cliSettings.js";
 ```
 
 ## Definitions
 
-### fn `const green = (text: string): string => `${ANSI_GREEN}${text}${ANSI_RESET}`` (L61-161)
+### fn `const green = (text: string): string => `${ANSI_GREEN}${text}${ANSI_RESET}`` (L58-158)
 - @brief Wraps diagnostic text in bright-green SGR sequences.
 - @brief Wraps diagnostic text in bright-red SGR sequences.
 - @param text {string} Plain diagnostic text.
@@ -3645,12 +3194,12 @@ import { loadCliSettings } from "./cliSettings.js";
 - @return {string} Green-colored text terminated by an SGR reset.
 - @return {string} Red-colored text terminated by an SGR reset.
 
-### fn `const red = (text: string): string => `${ANSI_RED}${text}${ANSI_RESET}`` (L68-161)
+### fn `const red = (text: string): string => `${ANSI_RED}${text}${ANSI_RESET}`` (L65-158)
 - @brief Wraps diagnostic text in bright-red SGR sequences.
 - @param text {string} Plain diagnostic text.
 - @return {string} Red-colored text terminated by an SGR reset.
 
-### fn `export function buildDevelopUpgradeCommand(tag: string, version: string, force = false): readonly string[]` (L153-161)
+### fn `export function buildDevelopUpgradeCommand(tag: string, version: string, force = false): readonly string[]` (L150-158)
 - @brief Builds the package-manager command installing one GitHub release asset (REQ-171).
 - @details Produces `npm install -g <download base>/<tag>/mcp-google-api-<version>.tgz`,
 the PKG-012 release asset attached to the tagged commit, where `<tag>` is the
@@ -3672,39 +3221,29 @@ identical to `PACKAGE_UPGRADE_COMMAND` (REQ-125, REQ-128, REQ-228).
 - @see probeLatestGitHubVersion
 - @satisfies REQ-170, REQ-171, REQ-172, REQ-177, REQ-189, REQ-190, REQ-225
 
-### iface `export interface PostUpgradeCliOutcome` (L196-203)
-- @brief Per-CLI result entry of the post-upgrade install consumed by the `--upgrade` summary.
-- @details One entry per CLI processed by the child `install` command (REQ-133);
-counts are present only when the child activity report was parseable.
-
-### iface `export interface PostUpgradeInstallOutcome` (L210-215)
-- @brief Aggregate outcome of the post-upgrade `install` child command (REQ-126, REQ-132).
-- @details `clis` is empty only when no CLI is enabled (successful no-op);
-`exitCode` is the child exit code, 0 for the no-op and success cases.
-
-### iface `export interface VersionIdleCache` (L222-231)
+### iface `export interface VersionIdleCache` (L173-182)
 - @brief Persisted idle-cache shape (snake_case keys, reference-CLI layout).
 - @details `*_epoch` fields are POSIX milliseconds since the Unix epoch;
 `*_human` fields are their ISO-8601 UTC renderings (REQ-122).
 
-### iface `export interface IdleFsDeps` (L238-245)
+### iface `export interface IdleFsDeps` (L189-196)
 - @brief Injectable filesystem surface consumed by the idle check.
 - @details Tests substitute in-memory readers/writers so no real cache file
 is touched; production defaults map to `node:fs` primitives.
 
-### iface `export interface IdleCheckDeps extends AutoUpdateCheckerDeps` : AutoUpdateCheckerDeps (L252-261)
+### iface `export interface IdleCheckDeps extends AutoUpdateCheckerDeps` : AutoUpdateCheckerDeps (L203-212)
 - @brief Dependency surface of the idle-gated version check.
 - @details Extends the registry-probe injection surface with the idle-gate
 inputs: forced mode, cache path override, injectable clock, and fs stubs.
 
-- type `export type IdleCheckStatus =` (L264)
-### iface `export interface IdleCheckResult` (L278-291)
+- type `export type IdleCheckStatus =` (L215)
+### iface `export interface IdleCheckResult` (L229-242)
 - @brief Result of one idle-gated version-check attempt.
 - @details `checked` is false only when no registry probe ran (idle gate hit
 or disabled flag); the remaining fields echo the probe outcome and the
 freshly persisted idle deadline for callers and tests.
 
-### fn `export function resolveIdleCachePath(home?: string): string` (L302-304)
+### fn `export function resolveIdleCachePath(home?: string): string` (L253-255)
 - @brief Resolves the program-owned idle-cache file path.
 - @details Joins `<home>/.cache/mcp-google-api/check_version_idle-time.json`
 (program-owned directory segment per the DES-021 naming rule; never a
@@ -3713,7 +3252,7 @@ shared or generic directory).
 - @return {string} Absolute idle-cache file path.
 - @satisfies REQ-121, REQ-122
 
-### fn `export function loadIdleCache(cachePath: string, fs: IdleFsDeps = {}): VersionIdleCache` (L315-339)
+### fn `export function loadIdleCache(cachePath: string, fs: IdleFsDeps = {}): VersionIdleCache` (L266-290)
 - @brief Loads the idle cache tolerating any missing or malformed content.
 - @details Missing files, I/O errors, non-object JSON, and wrong-typed fields
 all normalize to `{}`; numeric fields are accepted only when finite numbers.
@@ -3722,9 +3261,9 @@ all normalize to `{}`; numeric fields are accepted only when finite numbers.
 - @return {VersionIdleCache} Parsed cache subset; empty object on any failure.
 - @satisfies REQ-122
 
-### fn `const isFiniteNumber = (value: unknown): value is number =>` (L324-335)
+### fn `const isFiniteNumber = (value: unknown): value is number =>` (L275-286)
 
-### fn `export function persistIdleCache(cachePath: string, lastSuccess: number | undefined, idleUntil: number, fs: IdleFsDeps = {},` (L356-360)
+### fn `export function persistIdleCache(cachePath: string, lastSuccess: number | undefined, idleUntil: number, fs: IdleFsDeps = {},` (L307-311)
 - @brief Persists the idle cache after one executed check.
 - @details Serializes `last_success_*` and `idle_time_*` fields with two-space
 indentation plus a trailing newline, creating the parent directory on
@@ -3739,9 +3278,9 @@ check itself already completed).
 - @satisfies REQ-122
 - @post The cache file contains the serialized deadlines, or a stderr error was emitted.
 
-### fn `const toIso = (epoch: number | undefined): string | null =>` (L363-370)
+### fn `const toIso = (epoch: number | undefined): string | null =>` (L314-321)
 
-### fn `export async function checkVersionIdle(deps: IdleCheckDeps = {}): Promise<IdleCheckResult>` (L403-461)
+### fn `export async function checkVersionIdle(deps: IdleCheckDeps = {}): Promise<IdleCheckResult>` (L354-412)
 - @brief Runs the idle-gated automatic version check.
 - @details Resolution order: disabled-flag short-circuit (REQ-083; zero
 network calls, zero cache writes) -> idle gate (skip with `status: "idle"`
@@ -3762,8 +3301,8 @@ failures never throw. Never blocks the caller's error path: never throws.
 - @see persistIdleCache
 - @satisfies REQ-120, REQ-121, REQ-122, REQ-123, REQ-124
 
-- type `export type ManagementCommandName = "--ver" | "--version" | "--upgrade" | "--uninstall";` (L464)
-- type `export type UpgradeChannel = "npm" | "develop";` (L475)
+- type `export type ManagementCommandName = "--ver" | "--version" | "--upgrade" | "--uninstall";` (L415)
+- type `export type UpgradeChannel = "npm" | "develop";` (L426)
 - @brief Install source selected for the `--upgrade` command.
 - @details `npm` (default) resolves `mcp-google-api@latest` from the npm
 registry (REQ-125); `develop` resolves the latest tagged GitHub release of
@@ -3771,14 +3310,14 @@ registry (REQ-125); `develop` resolves the latest tagged GitHub release of
 release tarball asset (REQ-171, REQ-225), independent of the branch carrying
 the tag (REQ-170).
 - @satisfies REQ-170, REQ-171
-### iface `export interface GlobalPackageTreeFs` (L484-491)
+### iface `export interface GlobalPackageTreeFs` (L435-442)
 - @brief Injectable filesystem surface of the global-tree recovery.
 - @details Every field is optional and defaults to the corresponding
 `node:fs` primitive, so the REQ-182 removal is exercised deterministically
 without touching a real npm installation (DES-022, REQ-226).
 - @satisfies REQ-226
 
-### iface `export interface PackageManagerDeps` (L501-510)
+### iface `export interface PackageManagerDeps` (L452-461)
 - @brief Injectable child-process surface for package-manager commands.
 - @details `spawn` defaults to `node:child_process` `spawnSync`; `logger`
 defaults to the stderr `Logger`; `globalTreeFs` and `platform` inject the
@@ -3786,23 +3325,21 @@ global-tree recovery surface and the npm global layout of the running OS
 (REQ-226, REQ-227). Injection keeps the management commands deterministic
 and side-effect free under test (DES-022).
 
-### iface `export interface ManagementCommandOptions` (L523-532)
+### iface `export interface ManagementCommandOptions` (L472-481)
 - @brief Options consumed by the management command handlers.
 - @details `currentVersion` backs the `--ver`/`--version` output, the forced
-online check, and the starting version of the `--upgrade` summary; `home`
-scopes the enabled-CLI settings read performed by the post-upgrade MCP
-registration refresh; `channel` selects the `--upgrade` install source (`npm`
-default; `develop` = latest tagged GitHub release, REQ-170, REQ-177);
-`force` selects the `--upgrade` forced package re-download and complete
-reinstallation via the channel-specific package-manager force flag
-(REQ-187, REQ-188, REQ-189).
+online check, and the starting version of the `--upgrade` summary;
+`channel` selects the `--upgrade` install source (`npm` default; `develop` =
+latest tagged GitHub release, REQ-170, REQ-177); `force` selects the
+`--upgrade` forced package re-download and complete reinstallation via the
+channel-specific package-manager force flag (REQ-187, REQ-188, REQ-189).
 
-### iface `export interface ManagementCommandDeps extends PackageManagerDeps` : PackageManagerDeps (L539-546)
+### iface `export interface ManagementCommandDeps extends PackageManagerDeps` : PackageManagerDeps (L488-495)
 - @brief Aggregated dependency surface of the management dispatch.
 - @details Combines the package-manager injection surface with the idle-check
 injection surface and an injectable stdout sink used by the version print.
 
-### fn `export function parseManagementCommand(args: readonly string[]): ManagementCommandName | undefined` (L562-592)
+### fn `export function parseManagementCommand(args: readonly string[]): ManagementCommandName | undefined` (L511-541)
 - @brief Detects an exact management-command argv shape in a raw argv array.
 - @details Single-token shape: exactly one of `--ver`, `--version`,
 `--upgrade`, `--uninstall` (no options beside them). `--upgrade` shapes:
@@ -3816,7 +3353,7 @@ dispatch stays untouched.
 - @note Complexity: O(n) in argv length. Pure.
 - @satisfies PRJ-003, REQ-120, REQ-125, REQ-127, REQ-170, REQ-187
 
-### fn `export function parseUpgradeChannel(args: readonly string[]): UpgradeChannel` (L605-607)
+### fn `export function parseUpgradeChannel(args: readonly string[]): UpgradeChannel` (L554-556)
 - @brief Resolves the `--upgrade` install channel from a raw argv array.
 - @details Returns `"develop"` when the argv contains the `--develop` option
 or its equivalent `--dev` alias (both orderings relative to `--upgrade`
@@ -3827,7 +3364,7 @@ otherwise. Pure; no side effects.
 - @note Complexity: O(n) in argv length. Pure.
 - @satisfies REQ-170
 
-### fn `export function parseUpgradeForce(args: readonly string[]): boolean` (L621-623)
+### fn `export function parseUpgradeForce(args: readonly string[]): boolean` (L570-572)
 - @brief Detects the `--force` auxiliary upgrade option in a raw argv array.
 - @details Returns true when the argv contains `--force` (REQ-187), the
 forced-reinstall selector consumed by the `--upgrade` channel update child
@@ -3839,7 +3376,7 @@ the `--upgrade` dispatch reads it. Pure; no side effects.
 - @see parseUpgradeChannel
 - @satisfies REQ-187
 
-### fn `export function runPackageManagerCommand(command: readonly string[], deps: PackageManagerDeps = {}` (L644-646)
+### fn `export function runPackageManagerCommand(command: readonly string[], deps: PackageManagerDeps = {}` (L593-595)
 - @brief Runs one package-manager command as a child process with inherited stdio.
 - @details Spawns `command[0]` with the remaining tokens, inheriting stdio so
 npm/npx output streams through unchanged; on Windows the spawn runs through
@@ -3858,15 +3395,15 @@ maps to 1).
 - @return {number} Child exit code, or 1 when spawning failed.
 - @satisfies REQ-125, REQ-127, REQ-128
 
-### fn `const reportSpawnFailure = (message: string): number =>` (L650-654)
+### fn `const reportSpawnFailure = (message: string): number =>` (L599-603)
 
-### fn `function toStreamText(value: string | Buffer | undefined): string` (L688-690)
+### fn `function toStreamText(value: string | Buffer | undefined): string` (L637-639)
 - @brief Renders a captured child-process stream chunk as UTF-8 text.
 - @param value {string | Buffer | undefined} Raw `spawnSync` stream chunk.
 - @return {string} Decoded text; empty for undefined or null chunks.
 - @note Complexity: O(n) in chunk size. Pure.
 
-### fn `export function resolveGlobalPackageDir(deps: PackageManagerDeps = {}): string | undefined` (L706-731)
+### fn `export function resolveGlobalPackageDir(deps: PackageManagerDeps = {}): string | undefined` (L655-680)
 - @brief Resolves the managed global package directory of the running npm prefix.
 - @details Runs one captured `npm prefix -g` child (`NPM_GLOBAL_ROOT_ARGUMENTS`,
 neutral home cwd, win32 shell bridge) and derives the global `node_modules`
@@ -3880,7 +3417,7 @@ empty prefix, so the caller never removes a guessed path (REQ-227).
 - @see purgeGlobalPackageTree
 - @satisfies REQ-226, REQ-227
 
-### fn `export function purgeGlobalPackageTree(deps: PackageManagerDeps = {}): boolean` (L749-777)
+### fn `export function purgeGlobalPackageTree(deps: PackageManagerDeps = {}): boolean` (L698-726)
 - @brief Force-removes the global package tree and every retired sibling directory.
 - @details Resolves the destination through `resolveGlobalPackageDir` (REQ-227),
 deletes the package directory, deletes every sibling entry matching
@@ -3896,7 +3433,7 @@ guessed or deleted outside the resolved global `node_modules` directory.
 - @see runPackageUpdateCommand
 - @satisfies REQ-226, REQ-227
 
-### fn `function runCapturedPackageManagerCommand(command: readonly string[], deps: PackageManagerDeps): { code: number; stderr: string }` (L799-833)
+### fn `function runCapturedPackageManagerCommand(command: readonly string[], deps: PackageManagerDeps): { code: number; stderr: string }` (L748-782)
 - @brief Runs one package-manager child with captured output echoed to stderr.
 - @details Spawns `command[0]` with the remaining tokens using
 `stdio: ["inherit", "pipe", "pipe"]` (stdin inherited so interactive prompts
@@ -3916,9 +3453,9 @@ and maps to exit code 1 (REQ-128); otherwise the child exit code propagates
 - @see runPackageUpdateCommand
 - @satisfies REQ-125, REQ-128, REQ-171, REQ-228
 
-### fn `const reportSpawnFailure = (message: string): { code: number; stderr: string } =>` (L805-809)
+### fn `const reportSpawnFailure = (message: string): { code: number; stderr: string } =>` (L754-758)
 
-### fn `function runPackageUpdateCommand(command: readonly string[], deps: PackageManagerDeps): number` (L858-878)
+### fn `function runPackageUpdateCommand(command: readonly string[], deps: PackageManagerDeps): number` (L807-827)
 - @brief Runs the `--upgrade` package-update child with forced-removal ENOENT recovery.
 - @details First attempt runs the captured-stdio child
 (`runCapturedPackageManagerCommand`). When it exits non-zero and its captured
@@ -3941,56 +3478,16 @@ its outcome is reported on stderr only while the retry exit code propagates
 - @see PACKAGE_UPGRADE_COMMAND
 - @satisfies REQ-125, REQ-171, REQ-182, REQ-183, REQ-226, REQ-227, REQ-229
 
-### fn `function parsePostUpgradeCliOutcomes(raw: string | undefined): PostUpgradeCliOutcome[] | undefined` (L894-924)
-- @brief Parses the child `install` activity report into per-CLI outcomes.
-- @details Accepts the human-readable report emitted by the `install` command
-on stdout (REQ-166): lines of the form ` <cli>: <activity>` under the
-`mcp-google-api install report:` header, optionally followed by an
-`Errors:` block. A CLI is marked `ok: false` when any error diagnostic text
-contains its name (case-insensitive). Returns undefined for missing or
-unparseable output so callers fall back to the persisted enabled-CLI list
-(REQ-135). Pure; never throws.
-- @param raw {string | undefined} Captured child stdout text.
-- @return {PostUpgradeCliOutcome[] | undefined} Per-CLI entries in report order; undefined when unparseable.
-- @note Complexity: O(n + m) with n report lines and m error strings.
-- @satisfies REQ-133, REQ-135, REQ-166
-
-### fn `export function runPostUpgradeInstall(options: Pick<ManagementCommandOptions, "home">, deps: PackageManagerDeps = {}` (L946-948)
-- @brief Refreshes MCP registrations through the upgraded package after `--upgrade`.
-- @details When at least one CLI is enabled in the persisted settings, spawns
-`mcp-google-api install` — the globally installed bin of the just-upgraded
-package (`POST_UPGRADE_INSTALL_COMMAND`) — with captured child stdout
-(stderr stays inherited so child diagnostics remain visible), so the
-freshly upgraded package (not the running process, and never a stale npx
-cache copy) re-synchronizes its MCP registrations into
-every enabled CLI without echoing the child activity report (REQ-126). The captured payload is parsed into per-CLI outcomes;
-missing or unparseable output falls back to the persisted enabled-CLI list
-carrying the aggregate exit-code outcome (REQ-135). Spawn failures report
-the manual command hint on stderr and map to exit code 1 (REQ-128). With
-zero enabled CLIs the hook is a successful no-op with an empty CLI list.
-- @param options {ManagementCommandOptions} `{ home }` scoping the settings read.
-- @param deps {PackageManagerDeps} Optional spawner/logger overrides.
-- @return {PostUpgradeInstallOutcome} Child exit code plus one outcome entry per processed CLI.
-- @see loadCliSettings
-- @see parsePostUpgradeCliOutcomes
-- @satisfies REQ-126, REQ-128, REQ-133, REQ-135
-
-### fn `const reportSpawnFailure = (message: string): PostUpgradeInstallOutcome =>` (L956-960)
-
-### fn `export function renderUpgradeSummary(previousVersion: string, updatedVersion: string, outcome: PostUpgradeInstallOutcome): string` (L998-1024)
+### fn `export function renderUpgradeSummary(previousVersion: string, updatedVersion: string): string` (L838-843)
 - @brief Renders the human-readable `--upgrade` summary block.
-- @details First line states the version transition `starting -> updated`;
-the second line states the post-upgrade install outcome (success, failure
-with exit code, or skip when no CLI is enabled); with processed CLIs it
-appends one indented entry per CLI with its OK/FAILED result and the
-reported server counts when known. Pure; deterministic text.
+- @details States the version transition `starting -> updated` on stdout
+(REQ-132, REQ-134). Pure; deterministic text.
 - @param previousVersion {string} Starting (pre-upgrade) package version.
 - @param updatedVersion {string} Updated package version; `unknown` when the registry probe failed (REQ-134).
-- @param outcome {PostUpgradeInstallOutcome} Post-upgrade install outcome.
-- @return {string} Multi-line summary terminated by one trailing newline.
-- @satisfies REQ-132, REQ-133, REQ-134
+- @return {string} Single-line summary terminated by one trailing newline.
+- @satisfies REQ-132, REQ-134
 
-### fn `function resolveProbeLatestVersion(probe: LatestVersionProbe): string` (L1040-1045)
+### fn `function resolveProbeLatestVersion(probe: LatestVersionProbe): string` (L859-864)
 - @brief Maps one registry probe outcome to its latest-version text.
 - @details Both registry-reached outcomes (`newer`, `current`) map to the
 probe `latestVersion` — the version actually published on the registry —
@@ -4004,7 +3501,7 @@ published latest version is equal to, or older than, the installed one
 - @see probeLatestVersion
 - @satisfies REQ-134, REQ-162, REQ-164
 
-### fn `function renderVersionReportLine(label: string, value: string): string` (L1072-1074)
+### fn `function renderVersionReportLine(label: string, value: string): string` (L891-893)
 - @brief Renders one aligned label/value line of the `--ver`/`--version` report.
 - @details Right-pads `label` with spaces to `VERSION_REPORT_LABEL_WIDTH`
 characters, then appends ` : ` and the value, producing the exact REQ-120
@@ -4020,7 +3517,7 @@ release (REQ-163), whose failed-probe value renders as
 - @see resolveProbeLatestVersion
 - @satisfies REQ-120, REQ-192, REQ-162, REQ-163, REQ-181
 
-### fn `async function resolveUpdatedVersion(options: ManagementCommandOptions, deps: ManagementCommandDeps): Promise<string>` (L1093-1102)
+### fn `async function resolveUpdatedVersion(options: ManagementCommandOptions, deps: ManagementCommandDeps): Promise<string>` (L912-921)
 - @brief Resolves the updated package version reported by the `--upgrade` summary.
 - @details Runs one logging-free `probeLatestVersion` registry probe after the
 upgrade child succeeds, forwarding the injected idle-check dependencies, and
@@ -4037,7 +3534,7 @@ Invoked by `runUpgradeCommand` after the package-update child succeeds.
 - @see resolveProbeLatestVersion
 - @satisfies REQ-134
 
-### fn `export async function runVersionCommand(options: ManagementCommandOptions, deps: ManagementCommandDeps = {}` (L1126-1128)
+### fn `export async function runVersionCommand(options: ManagementCommandOptions, deps: ManagementCommandDeps = {}` (L945-947)
 - @brief Handles `--ver`/`--version`: dual online probe plus three-line version report.
 - @details Runs the npm packument-manifest probe (`probeLatestManifestVersion`,
 abbreviated-manifest Accept header, latest resolved from `dist-tags.latest`,
@@ -4059,61 +3556,41 @@ line as `Latest @ GitHub : unknown (<reason>)` with
 - @see resolveProbeLatestVersion
 - @satisfies REQ-120, REQ-161, REQ-162, REQ-163, REQ-164, REQ-179, REQ-180, REQ-181, REQ-192
 
-### fn `export async function runUpgradeCommand(options: ManagementCommandOptions, deps: ManagementCommandDeps = {}` (L1192-1194)
-- @brief Handles `--upgrade`: channel selection, package reinstall, then refresh MCP registrations with a stdout summary.
-- @details Develop channel (`options.channel === "develop"`, selected by the
-`--develop` option or its equivalent `--dev` alias, REQ-170): skips the
-registry comparison and the already-latest skip path entirely, always
-proceeding with the tagged GitHub update (REQ-172). It first runs one
-forced GitHub releases probe bypassing the idle cache gate (REQ-177); on
-probe failure it prints a stderr diagnostic carrying the probe message and
-returns 1 without spawning any child process (REQ-178); on success it runs
-`buildDevelopUpgradeCommand(tag, version)` (REQ-171, REQ-225) installing the
-release tarball asset of the probed tag, then the post-upgrade
-install and summary with the probed latest GitHub release version as the
-updated version (REQ-173). Default npm channel: unconditional flow with no
-pre-upgrade version comparison (REQ-146): the update path runs the
-package-update child via `runPackageUpdateCommand` with captured output
-echoed on stderr; a non-zero exit carrying an ENOENT reify diagnostic
-triggers the REQ-182 forced removal of the global package directory plus a
-single update retry and, when that retry also fails, one bounded restore
-child (REQ-183, REQ-226, REQ-227, REQ-229) while the retry exit code
-propagates unchanged without
-printing any summary; on success resolves the updated version via one
-post-upgrade registry probe (REQ-134), runs the
-captured-stdout post-upgrade install (REQ-126), prints the
-human-readable stdout summary with starting version, updated version,
-install outcome, and per-CLI entries (REQ-132, REQ-133), and returns the
-post-upgrade install exit code. When `options.force` is true (`--force`,
-REQ-187) the selected channel update child carries the package-manager
-force flag — `npm install -g mcp-google-api@latest --force` on the npm
-channel (REQ-188) and the appended npm `--force` flag on the develop
-channel (REQ-189); without it the standard unforced update child runs
-(REQ-190).
-- @param options {ManagementCommandOptions} Options carrying `currentVersion`, `home`, `channel`, and `force`.
+### fn `export async function runUpgradeCommand(options: ManagementCommandOptions, deps: ManagementCommandDeps = {}` (L992-994)
+- @brief Handles `--upgrade`: channel selection, package reinstall, and stdout summary.
+- @details Develop channel (`options.channel === "develop"`, selected by `--develop`
+or `--dev`, REQ-170): probes the GitHub releases API bypassing the idle cache
+(REQ-177), installs the release tarball asset via `buildDevelopUpgradeCommand`
+(REQ-171, REQ-172, REQ-225), and prints the version-transition summary (REQ-173).
+Default npm channel: runs `runPackageUpdateCommand` unconditionally (REQ-146)
+with ENOENT global-tree recovery (REQ-182, REQ-183, REQ-226, REQ-227, REQ-229),
+resolves the updated version via one post-upgrade registry probe (REQ-134), and
+prints the summary on stdout without invoking any CLI-agent installer (REQ-132,
+REQ-146). When `options.force` is true (`--force`, REQ-187), appends `--force`
+to the channel update command (REQ-188, REQ-189); without it runs the standard
+command (REQ-190).
+- @param options {ManagementCommandOptions} Options carrying `currentVersion`, `channel`, and `force`.
 - @param deps {ManagementCommandDeps} Optional spawner/idle-check/stdout overrides.
-- @return {Promise<number>} The upgrade exit code when non-zero, else the post-upgrade install exit code.
+- @return {Promise<number>} The upgrade exit code (0 on success, non-zero on failure).
 - @see probeLatestGitHubVersion
 - @see runPackageManagerCommand
 - @see runPackageUpdateCommand
 - @see buildDevelopUpgradeCommand
 - @see resolveUpdatedVersion
-- @see runPostUpgradeInstall
 - @see renderUpgradeSummary
-- @satisfies REQ-125, REQ-126, REQ-132, REQ-133, REQ-134, REQ-135, REQ-146, REQ-170, REQ-171, REQ-172, REQ-173, REQ-177, REQ-178, REQ-182, REQ-183, REQ-187, REQ-188, REQ-189, REQ-190, REQ-225, REQ-226, REQ-227, REQ-229
+- @satisfies REQ-125, REQ-132, REQ-134, REQ-146, REQ-170, REQ-171, REQ-172, REQ-173, REQ-177, REQ-178, REQ-182, REQ-183, REQ-187, REQ-188, REQ-189, REQ-190, REQ-225, REQ-226, REQ-227, REQ-229
 
-### fn `export function runUninstallCommand(deps: ManagementCommandDeps = {}): number` (L1241-1243)
+### fn `export function runUninstallCommand(deps: ManagementCommandDeps = {}): number` (L1038-1040)
 - @brief Handles `--uninstall`: remove the globally installed package.
 - @details Runs `npm uninstall -g mcp-google-api` with inherited stdio and
 returns the child exit code (spawn failures map to 1 with the manual
-command hint, REQ-127, REQ-128). Managed MCP removal stays the
-responsibility of the existing `uninstall` subcommand.
+command hint, REQ-127, REQ-128).
 - @param deps {ManagementCommandDeps} Optional spawner/logger overrides.
 - @return {number} Child exit code, or 1 when spawning failed.
 - @see runPackageManagerCommand
 - @satisfies REQ-127
 
-### fn `export async function runManagementCommand(command: ManagementCommandName, options: ManagementCommandOptions, deps: ManagementCommandDeps = {}` (L1261-1264)
+### fn `export async function runManagementCommand(command: ManagementCommandName, options: ManagementCommandOptions, deps: ManagementCommandDeps = {}` (L1058-1061)
 - @brief Dispatches one management command to its handler.
 - @details Single dispatch surface for the CLI entry intercept:
 `--ver`/`--version` -> `runVersionCommand` (async); `--upgrade` ->
@@ -4121,61 +3598,56 @@ responsibility of the existing `uninstall` subcommand.
 forwarded `--force` forced-reinstall option, REQ-187); `--uninstall` ->
 `runUninstallCommand`.
 - @param command {ManagementCommandName} Canonical management command name.
-- @param options {ManagementCommandOptions} Options carrying version, home, upgrade channel, and force.
+- @param options {ManagementCommandOptions} Options carrying version, upgrade channel, and force.
 - @param deps {ManagementCommandDeps} Optional dependency overrides.
 - @return {Promise<number>} Handler exit code suitable for `process.exitCode`.
 - @see runVersionCommand
 - @see runUpgradeCommand
 - @see runUninstallCommand
-- @satisfies PRJ-003, REQ-120, REQ-125, REQ-126, REQ-127, REQ-132, REQ-133, REQ-134, REQ-135, REQ-170, REQ-187
+- @satisfies PRJ-003, REQ-120, REQ-125, REQ-127, REQ-132, REQ-134, REQ-170, REQ-187
 
 ## Symbol Index
 |Symbol|Kind|Vis|Lines|Sig|
 |---|---|---|---|---|
-|`green`|fn||61-161|const green = (text: string): string => `${ANSI_GREEN}${t...|
-|`red`|fn||68-161|const red = (text: string): string => `${ANSI_RED}${text}...|
-|`buildDevelopUpgradeCommand`|fn||153-161|export function buildDevelopUpgradeCommand(tag: string, v...|
-|`PostUpgradeCliOutcome`|iface||196-203|export interface PostUpgradeCliOutcome|
-|`PostUpgradeInstallOutcome`|iface||210-215|export interface PostUpgradeInstallOutcome|
-|`VersionIdleCache`|iface||222-231|export interface VersionIdleCache|
-|`IdleFsDeps`|iface||238-245|export interface IdleFsDeps|
-|`IdleCheckDeps`|iface||252-261|export interface IdleCheckDeps extends AutoUpdateCheckerDeps|
-|`IdleCheckStatus`|type||264||
-|`IdleCheckResult`|iface||278-291|export interface IdleCheckResult|
-|`resolveIdleCachePath`|fn||302-304|export function resolveIdleCachePath(home?: string): string|
-|`loadIdleCache`|fn||315-339|export function loadIdleCache(cachePath: string, fs: Idle...|
-|`isFiniteNumber`|fn||324-335|const isFiniteNumber = (value: unknown): value is number =>|
-|`persistIdleCache`|fn||356-360|export function persistIdleCache(cachePath: string, lastS...|
-|`toIso`|fn||363-370|const toIso = (epoch: number | undefined): string | null =>|
-|`checkVersionIdle`|fn||403-461|export async function checkVersionIdle(deps: IdleCheckDep...|
-|`ManagementCommandName`|type||464||
-|`UpgradeChannel`|type||475||
-|`GlobalPackageTreeFs`|iface||484-491|export interface GlobalPackageTreeFs|
-|`PackageManagerDeps`|iface||501-510|export interface PackageManagerDeps|
-|`ManagementCommandOptions`|iface||523-532|export interface ManagementCommandOptions|
-|`ManagementCommandDeps`|iface||539-546|export interface ManagementCommandDeps extends PackageMan...|
-|`parseManagementCommand`|fn||562-592|export function parseManagementCommand(args: readonly str...|
-|`parseUpgradeChannel`|fn||605-607|export function parseUpgradeChannel(args: readonly string...|
-|`parseUpgradeForce`|fn||621-623|export function parseUpgradeForce(args: readonly string[]...|
-|`runPackageManagerCommand`|fn||644-646|export function runPackageManagerCommand(command: readonl...|
-|`reportSpawnFailure`|fn||650-654|const reportSpawnFailure = (message: string): number =>|
-|`toStreamText`|fn||688-690|function toStreamText(value: string | Buffer | undefined)...|
-|`resolveGlobalPackageDir`|fn||706-731|export function resolveGlobalPackageDir(deps: PackageMana...|
-|`purgeGlobalPackageTree`|fn||749-777|export function purgeGlobalPackageTree(deps: PackageManag...|
-|`runCapturedPackageManagerCommand`|fn||799-833|function runCapturedPackageManagerCommand(command: readon...|
-|`reportSpawnFailure`|fn||805-809|const reportSpawnFailure = (message: string): { code: num...|
-|`runPackageUpdateCommand`|fn||858-878|function runPackageUpdateCommand(command: readonly string...|
-|`parsePostUpgradeCliOutcomes`|fn||894-924|function parsePostUpgradeCliOutcomes(raw: string | undefi...|
-|`runPostUpgradeInstall`|fn||946-948|export function runPostUpgradeInstall(options: Pick<Manag...|
-|`reportSpawnFailure`|fn||956-960|const reportSpawnFailure = (message: string): PostUpgrade...|
-|`renderUpgradeSummary`|fn||998-1024|export function renderUpgradeSummary(previousVersion: str...|
-|`resolveProbeLatestVersion`|fn||1040-1045|function resolveProbeLatestVersion(probe: LatestVersionPr...|
-|`renderVersionReportLine`|fn||1072-1074|function renderVersionReportLine(label: string, value: st...|
-|`resolveUpdatedVersion`|fn||1093-1102|async function resolveUpdatedVersion(options: ManagementC...|
-|`runVersionCommand`|fn||1126-1128|export async function runVersionCommand(options: Manageme...|
-|`runUpgradeCommand`|fn||1192-1194|export async function runUpgradeCommand(options: Manageme...|
-|`runUninstallCommand`|fn||1241-1243|export function runUninstallCommand(deps: ManagementComma...|
-|`runManagementCommand`|fn||1261-1264|export async function runManagementCommand(command: Manag...|
+|`green`|fn||58-158|const green = (text: string): string => `${ANSI_GREEN}${t...|
+|`red`|fn||65-158|const red = (text: string): string => `${ANSI_RED}${text}...|
+|`buildDevelopUpgradeCommand`|fn||150-158|export function buildDevelopUpgradeCommand(tag: string, v...|
+|`VersionIdleCache`|iface||173-182|export interface VersionIdleCache|
+|`IdleFsDeps`|iface||189-196|export interface IdleFsDeps|
+|`IdleCheckDeps`|iface||203-212|export interface IdleCheckDeps extends AutoUpdateCheckerDeps|
+|`IdleCheckStatus`|type||215||
+|`IdleCheckResult`|iface||229-242|export interface IdleCheckResult|
+|`resolveIdleCachePath`|fn||253-255|export function resolveIdleCachePath(home?: string): string|
+|`loadIdleCache`|fn||266-290|export function loadIdleCache(cachePath: string, fs: Idle...|
+|`isFiniteNumber`|fn||275-286|const isFiniteNumber = (value: unknown): value is number =>|
+|`persistIdleCache`|fn||307-311|export function persistIdleCache(cachePath: string, lastS...|
+|`toIso`|fn||314-321|const toIso = (epoch: number | undefined): string | null =>|
+|`checkVersionIdle`|fn||354-412|export async function checkVersionIdle(deps: IdleCheckDep...|
+|`ManagementCommandName`|type||415||
+|`UpgradeChannel`|type||426||
+|`GlobalPackageTreeFs`|iface||435-442|export interface GlobalPackageTreeFs|
+|`PackageManagerDeps`|iface||452-461|export interface PackageManagerDeps|
+|`ManagementCommandOptions`|iface||472-481|export interface ManagementCommandOptions|
+|`ManagementCommandDeps`|iface||488-495|export interface ManagementCommandDeps extends PackageMan...|
+|`parseManagementCommand`|fn||511-541|export function parseManagementCommand(args: readonly str...|
+|`parseUpgradeChannel`|fn||554-556|export function parseUpgradeChannel(args: readonly string...|
+|`parseUpgradeForce`|fn||570-572|export function parseUpgradeForce(args: readonly string[]...|
+|`runPackageManagerCommand`|fn||593-595|export function runPackageManagerCommand(command: readonl...|
+|`reportSpawnFailure`|fn||599-603|const reportSpawnFailure = (message: string): number =>|
+|`toStreamText`|fn||637-639|function toStreamText(value: string | Buffer | undefined)...|
+|`resolveGlobalPackageDir`|fn||655-680|export function resolveGlobalPackageDir(deps: PackageMana...|
+|`purgeGlobalPackageTree`|fn||698-726|export function purgeGlobalPackageTree(deps: PackageManag...|
+|`runCapturedPackageManagerCommand`|fn||748-782|function runCapturedPackageManagerCommand(command: readon...|
+|`reportSpawnFailure`|fn||754-758|const reportSpawnFailure = (message: string): { code: num...|
+|`runPackageUpdateCommand`|fn||807-827|function runPackageUpdateCommand(command: readonly string...|
+|`renderUpgradeSummary`|fn||838-843|export function renderUpgradeSummary(previousVersion: str...|
+|`resolveProbeLatestVersion`|fn||859-864|function resolveProbeLatestVersion(probe: LatestVersionPr...|
+|`renderVersionReportLine`|fn||891-893|function renderVersionReportLine(label: string, value: st...|
+|`resolveUpdatedVersion`|fn||912-921|async function resolveUpdatedVersion(options: ManagementC...|
+|`runVersionCommand`|fn||945-947|export async function runVersionCommand(options: Manageme...|
+|`runUpgradeCommand`|fn||992-994|export async function runUpgradeCommand(options: Manageme...|
+|`runUninstallCommand`|fn||1038-1040|export function runUninstallCommand(deps: ManagementComma...|
+|`runManagementCommand`|fn||1058-1061|export async function runManagementCommand(command: Manag...|
 
 
 ---
@@ -4184,166 +3656,149 @@ forwarded `--force` forced-reinstall option, REQ-187); `--uninstall` ->
 
 | Requirement ID | Symbols |
 |---|---|
-| **CTN-003** | `src/cli.ts:handleUndispatchedEntry (L1160)` |
+| **CTN-003** | `src/cli.ts:handleUndispatchedEntry (L942)` |
 | **DES-005** | `src/utils/apiKeyManager.ts:ApiKeyManager (L13)`, `src/utils/apiKeyManager.ts:getApiKey (L60)` |
 | **DES-006** | `src/utils/apiKeyManager.ts:ApiKeyManager (L13)`, `src/utils/apiKeyManager.ts:setDefaultApiKey (L46)`, `src/utils/requestContext.ts:getCurrentApiKey (L26)`, `src/utils/requestContext.ts:runWithContext (L40)` |
-| **DES-015** | `src/utils/configResolver.ts:resolveRuntimeConfig (L81)` |
-| **DES-016** | `src/utils/configResolver.ts:maskSecret (L135)`, `src/utils/configResolver.ts:describeRuntimeConfig (L168)` |
-| **DES-017** | `src/utils/cliTargets.ts (file)` |
-| **DES-018** | `src/utils/cliSettings.ts (file)`, `src/utils/cliSettings.ts:CliSettings (L55)`, `src/utils/cliSettings.ts:resolveCliSettingsPath (L66)`, `src/utils/cliSettings.ts:readCliSettingsDocument (L148)`, `src/utils/cliSettings.ts:bootstrapCliSettings (L186)`, `src/utils/cliSettings.ts:loadCliSettings (L234)`, `src/utils/cliSettings.ts:saveCliSettings (L286)`, `src/utils/configCli.ts:loadConfigurationForRead (L231)`, `src/utils/configSchema.ts:ConfigDocument (L41)` |
-| **DES-019** | `src/utils/cliTargets.ts (file)`, `src/utils/cliTargets.ts:writeJsonConfig (L262)`, `src/utils/cliTargets.ts:writeJsonMcpServerEntry (L470)`, `src/utils/cliTargets.ts:removeJsonMcpServerEntry (L504)`, `src/utils/cliTargets.ts:writeTomlMcpServerSection (L645)`, `src/utils/cliTargets.ts:removeTomlMcpServerSection (L670)`, `src/utils/cliTargets.ts:applyServerRegistration (L880)` |
-| **DES-021** | `src/utils/cliSettings.ts (file)`, `src/utils/cliSettings.ts:resolveCliSettingsPath (L66)`, `src/utils/cliSettings.ts:loadCliSettings (L234)`, `src/utils/cliSettings.ts:saveCliSettings (L286)` |
-| **DES-023** | `src/utils/cliSettings.ts (file)`, `src/utils/cliSettings.ts:CliSettings (L55)`, `src/utils/cliSettings.ts:loadCliSettings (L234)`, `src/utils/cliSettings.ts:loadConfiguredApiKey (L264)`, `src/utils/cliSettings.ts:saveCliSettings (L286)` |
-| **DES-024** | `src/utils/cliSettings.ts (file)`, `src/utils/cliSettings.ts:CliSettings (L55)`, `src/utils/cliSettings.ts:loadCliSettings (L234)`, `src/utils/cliSettings.ts:saveCliSettings (L286)` |
-| **DES-025** | `src/utils/cliSettings.ts:CliSettings (L55)`, `src/utils/cliSettings.ts:readCliSettingsDocument (L148)`, `src/utils/configCli.ts (file)`, `src/utils/configSchema.ts (file)`, `src/utils/configSchema.ts:ConfigParameterType (L32)`, `src/utils/configSchema.ts:ConfigDocument (L41)`, `src/utils/configSchema.ts:ConfigParameter (L57)`, `src/utils/configSchema.ts:ConfigSection (L71)`, `src/utils/configSchema.ts:ConfigPathOperation (L174)`, `src/utils/configSchema.ts:ConfigPathTarget (L183)` |
-| **DES-026** | `src/utils/cliSettings.ts (file)`, `src/utils/cliSettings.ts:saveCliSettings (L286)` |
+| **DES-015** | `src/utils/configResolver.ts:ResolvedRuntimeConfig (L56)`, `src/utils/configResolver.ts:resolveRuntimeConfig (L88)` |
+| **DES-016** | `src/utils/configResolver.ts:describeRuntimeConfig (L161)`, `src/utils/logger.ts (file)`, `src/utils/logger.ts:maskSecret (L83)`, `src/utils/logger.ts:sanitizeLogText (L137)` |
+| **DES-018** | `src/utils/cliSettings.ts (file)`, `src/utils/cliSettings.ts:CliSettings (L49)`, `src/utils/cliSettings.ts:resolveCliSettingsPath (L75)`, `src/utils/cliSettings.ts:readCliSettingsDocument (L185)`, `src/utils/cliSettings.ts:bootstrapCliSettings (L223)`, `src/utils/cliSettings.ts:loadCliSettings (L251)`, `src/utils/cliSettings.ts:saveCliSettings (L304)`, `src/utils/configCli.ts:loadConfigurationForRead (L224)`, `src/utils/configSchema.ts:ConfigDocument (L39)` |
+| **DES-021** | `src/utils/cliSettings.ts (file)`, `src/utils/cliSettings.ts:resolveCliSettingsPath (L75)`, `src/utils/cliSettings.ts:loadCliSettings (L251)`, `src/utils/cliSettings.ts:saveCliSettings (L304)` |
+| **DES-023** | `src/utils/cliSettings.ts (file)`, `src/utils/cliSettings.ts:CliSettings (L49)`, `src/utils/cliSettings.ts:loadCliSettings (L251)`, `src/utils/cliSettings.ts:loadConfiguredApiKey (L282)`, `src/utils/cliSettings.ts:saveCliSettings (L304)` |
+| **DES-024** | `src/utils/cliSettings.ts (file)`, `src/utils/cliSettings.ts:CliSettings (L49)`, `src/utils/cliSettings.ts:loadCliSettings (L251)`, `src/utils/cliSettings.ts:saveCliSettings (L304)`, `src/utils/configSchema.ts:ConfigDocument (L39)` |
+| **DES-025** | `src/utils/cliSettings.ts:CliSettings (L49)`, `src/utils/cliSettings.ts:readCliSettingsDocument (L185)`, `src/utils/configCli.ts (file)`, `src/utils/configSchema.ts (file)`, `src/utils/configSchema.ts:ConfigParameterType (L31)`, `src/utils/configSchema.ts:ConfigDocument (L39)`, `src/utils/configSchema.ts:ConfigParameter (L56)`, `src/utils/configSchema.ts:ConfigSection (L70)`, `src/utils/configSchema.ts:ConfigPathOperation (L178)`, `src/utils/configSchema.ts:ConfigPathTarget (L186)` |
+| **DES-026** | `src/utils/cliSettings.ts (file)`, `src/utils/cliSettings.ts:saveCliSettings (L304)` |
 | **DES-027** | `src/utils/configRenderer.ts (file)`, `src/utils/configView.ts (file)` |
-| **DES-028** | `src/utils/configCli.ts (file)`, `src/utils/configCli.ts:runConfigCommandIfMatched (L476)` |
+| **DES-028** | `src/utils/configCli.ts (file)`, `src/utils/configCli.ts:runConfigCommandIfMatched (L467)` |
 | **DES-029** | `src/utils/configSchema.ts (file)`, `src/utils/configView.ts (file)` |
-| **DES-030** | `src/utils/installedLauncher.ts (file)`, `src/utils/installedLauncher.ts:InstalledLauncherDeps (L43)`, `src/utils/installedLauncher.ts:resolveInstalledLauncher (L158)` |
-| **DES-031** | `src/utils/installedLauncher.ts:resolveUserHome (L65)`, `src/utils/installedLauncher.ts:toHomeReference (L85)`, `src/utils/installedLauncher.ts:resolveInstalledLauncher (L158)` |
-| **LIM-010** | `src/utils/cliInstaller.ts:entryForTarget (L119)`, `src/utils/installedLauncher.ts:resolveInstalledLauncher (L158)`, `src/utils/installedLauncher.ts:toAbsoluteRegistration (L204)` |
+| **DES-031** | `src/utils/cliSettings.ts (file)`, `src/utils/cliSettings.ts:resolveUserHome (L60)`, `src/utils/cliSettings.ts:resolveCliSettingsPath (L75)`, `src/utils/serviceManager.ts (file)`, `src/utils/serviceManager.ts:resolveServiceUnitPath (L98)` |
+| **DES-032** | `src/utils/serviceManager.ts (file)`, `src/utils/serviceManager.ts:ServiceUnitOptions (L53)`, `src/utils/serviceManager.ts:ServiceCommandOptions (L72)`, `src/utils/serviceManager.ts:resolveServiceUnitPath (L98)`, `src/utils/serviceManager.ts:resolveDefaultCliEntryPath (L111)`, `src/utils/serviceManager.ts:renderServiceUnit (L195)`, `src/utils/serviceManager.ts:writeServiceUnitAtomic (L241)`, `src/utils/serviceManager.ts:runSystemctl (L272)`, `src/utils/serviceManager.ts:runServiceCommand (L321)` |
+| **DES-033** | `src/utils/serviceRuntime.ts (file)`, `src/utils/serviceRuntime.ts:startServiceRuntime (L125)` |
+| **DES-034** | `src/utils/serviceUpdater.ts (file)`, `src/utils/serviceUpdater.ts:ServiceUpdaterDeps (L79)`, `src/utils/serviceUpdater.ts:ServiceUpdater (L194)` |
 | **PKG-035** | `src/index.ts (file)` |
 | **PKG-129** | `src/index.ts (file)` |
-| **PRJ-003** | `src/cli.ts:isEntryMainModule (L1104)`, `src/utils/upgradeManager.ts:parseManagementCommand (L562)`, `src/utils/upgradeManager.ts:runManagementCommand (L1261)` |
-| **PRJ-006** | `src/config.ts:filterTools (L187)`, `src/utils/configResolver.ts:resolveEnabledToolNames (L255)` |
+| **PRJ-003** | `src/cli.ts:isEntryMainModule (L887)`, `src/utils/upgradeManager.ts:parseManagementCommand (L511)`, `src/utils/upgradeManager.ts:runManagementCommand (L1058)` |
+| **PRJ-006** | `src/config.ts:filterTools (L187)`, `src/utils/configResolver.ts:resolveEnabledToolNames (L253)` |
 | **PRJ-009** | `src/utils/toolProfiles.ts:getToolProfile (L107)`, `src/utils/toolProfiles.ts:describeToolsProfile (L133)` |
-| **PRJ-010** | `src/cli.ts:runSnippetCommand (L633)`, `src/utils/clientSnippets.ts:renderClientSnippet (L70)` |
-| **PRJ-015** | `src/utils/cliInstaller.ts (file)` |
-| **PRJ-023** | `src/utils/configCli.ts (file)`, `src/utils/configCli.ts:ConfigAction (L44)`, `src/utils/configCli.ts:ConfigCommandInvocation (L59)`, `src/utils/configCli.ts:parseConfigCommand (L159)`, `src/utils/configCli.ts:runConfigCommandInvocation (L446)`, `src/utils/configCli.ts:runConfigCommandIfMatched (L476)` |
-| **REQ-008** | `src/cli.ts:startServer (L76)`, `src/cli.ts:buildServerCommandOptions (L1334)`, `src/core/BaseMcpServer.ts:startHttpServer (L90)`, `src/utils/configResolver.ts:resolveRuntimeConfig (L81)` |
-| **REQ-009** | `src/cli.ts:startServer (L76)`, `src/utils/configResolver.ts:validateHttpEndpoint (L220)` |
-| **REQ-010** | `src/config.ts:filterTools (L187)`, `src/utils/configResolver.ts:resolveEnabledToolNames (L255)` |
-| **REQ-011** | `src/config.ts:filterTools (L187)`, `src/utils/configResolver.ts:resolveEnabledToolNames (L255)` |
-| **REQ-012** | `src/config.ts:filterTools (L187)`, `src/utils/configResolver.ts:resolveEnabledToolNames (L255)` |
-| **REQ-015** | `src/cli.ts:handleUndispatchedEntry (L1160)`, `src/index.ts (file)` |
+| **PRJ-010** | `src/cli.ts:runSnippetCommand (L623)`, `src/utils/clientSnippets.ts (file)`, `src/utils/clientSnippets.ts:renderClientSnippet (L62)` |
+| **PRJ-023** | `src/utils/configCli.ts (file)`, `src/utils/configCli.ts:ConfigAction (L42)`, `src/utils/configCli.ts:ConfigCommandInvocation (L57)`, `src/utils/configCli.ts:parseConfigCommand (L152)`, `src/utils/configCli.ts:runConfigCommandInvocation (L437)`, `src/utils/configCli.ts:runConfigCommandIfMatched (L467)` |
+| **PRJ-030** | `src/utils/serviceManager.ts (file)`, `src/utils/serviceManager.ts:runServiceCommand (L321)`, `src/utils/serviceRuntime.ts (file)`, `src/utils/serviceRuntime.ts:startServiceRuntime (L125)` |
+| **PRJ-031** | `src/utils/serviceUpdater.ts (file)`, `src/utils/serviceUpdater.ts:ServiceUpdater (L194)` |
+| **REQ-008** | `src/cli.ts:startServer (L66)`, `src/cli.ts:buildServerCommandOptions (L1116)`, `src/core/BaseMcpServer.ts:startHttpServer (L185)`, `src/utils/configResolver.ts:resolveRuntimeConfig (L88)` |
+| **REQ-009** | `src/cli.ts:startServer (L66)`, `src/utils/configResolver.ts:validateHttpEndpoint (L218)` |
+| **REQ-010** | `src/config.ts:filterTools (L187)`, `src/utils/configResolver.ts:resolveEnabledToolNames (L253)` |
+| **REQ-011** | `src/config.ts:filterTools (L187)`, `src/utils/configResolver.ts:resolveEnabledToolNames (L253)` |
+| **REQ-012** | `src/config.ts:filterTools (L187)`, `src/utils/configResolver.ts:resolveEnabledToolNames (L253)` |
+| **REQ-015** | `src/cli.ts:handleUndispatchedEntry (L942)`, `src/index.ts (file)`, `src/utils/logger.ts (file)`, `src/utils/logger.ts:LogLevel (L28)`, `src/utils/logger.ts:LoggerStream (L34)`, `src/utils/logger.ts:LoggerConfig (L44)`, `src/utils/logger.ts:emit (L159)` |
 | **REQ-016** | `src/utils/apiKeyManager.ts:ApiKeyManager (L13)`, `src/utils/apiKeyManager.ts:getApiKey (L60)` |
 | **REQ-017** | `src/utils/apiKeyManager.ts:ApiKeyManager (L13)`, `src/utils/apiKeyManager.ts:getApiKey (L60)` |
 | **REQ-018** | `src/utils/apiKeyManager.ts:ApiKeyManager (L13)`, `src/utils/apiKeyManager.ts:getApiKey (L60)`, `src/utils/requestContext.ts:getCurrentApiKey (L26)` |
 | **REQ-019** | `src/utils/apiKeyManager.ts:ApiKeyManager (L13)` |
 | **REQ-020** | `src/utils/apiKeyManager.ts:ApiKeyManager (L13)`, `src/utils/apiKeyManager.ts:isValidApiKeyFormat (L103)` |
-| **REQ-070** | `src/cli.ts:runDoctor (L518)` |
-| **REQ-071** | `src/cli.ts:runDoctor (L518)` |
-| **REQ-072** | `src/cli.ts:runDoctor (L518)` |
-| **REQ-079** | `src/cli.ts:buildServerCommandOptions (L1334)`, `src/cli.ts:runServerCommand (L1381)` |
-| **REQ-080** | `src/cli.ts:runServerCommand (L1381)` |
-| **REQ-082** | `src/cli.ts:runServerCommand (L1381)`, `src/utils/autoUpdate.ts:probeLatestVersion (L120)`, `src/utils/autoUpdate.ts:checkForUpdates (L305)` |
+| **REQ-070** | `src/cli.ts:runDoctor (L508)` |
+| **REQ-071** | `src/cli.ts:runDoctor (L508)` |
+| **REQ-072** | `src/cli.ts:runDoctor (L508)` |
+| **REQ-079** | `src/cli.ts:buildServerCommandOptions (L1116)`, `src/cli.ts:runServerCommand (L1165)` |
+| **REQ-080** | `src/cli.ts:runServerCommand (L1165)` |
+| **REQ-082** | `src/cli.ts:runServerCommand (L1165)`, `src/utils/autoUpdate.ts:probeLatestVersion (L120)`, `src/utils/autoUpdate.ts:checkForUpdates (L305)` |
 | **REQ-083** | `src/utils/autoUpdate.ts:probeLatestVersion (L120)`, `src/utils/autoUpdate.ts:isAutoUpdateDisabled (L244)`, `src/utils/autoUpdate.ts:checkForUpdates (L305)` |
 | **REQ-084** | `src/utils/autoUpdate.ts:isNewerVersion (L263)`, `src/utils/autoUpdate.ts:checkForUpdates (L305)` |
 | **REQ-085** | `src/utils/autoUpdate.ts:checkForUpdates (L305)` |
-| **REQ-089** | `src/cli.ts:runDoctor (L518)`, `src/utils/configResolver.ts:maskSecret (L135)`, `src/utils/configResolver.ts:describeRuntimeConfig (L168)`, `src/utils/configResolver.ts:formatConfigDiagnostics (L191)` |
-| **REQ-090** | `src/cli.ts:runDoctor (L518)`, `src/utils/toolProfiles.ts:describeToolsProfile (L133)` |
-| **REQ-091** | `src/cli.ts:parseDoctorProbes (L459)`, `src/cli.ts:runDoctor (L518)` |
-| **REQ-092** | `src/cli.ts:runSnippetCommand (L633)`, `src/utils/clientSnippets.ts:renderClientSnippet (L70)` |
-| **REQ-093** | `src/cli.ts:runSnippetCommand (L633)`, `src/utils/clientSnippets.ts:renderClientSnippet (L70)` |
-| **REQ-094** | `src/cli.ts:describeUndispatchedServerStart (L1132)`, `src/cli.ts:handleUndispatchedEntry (L1160)` |
-| **REQ-095** | `src/cli.ts:runServerCommand (L1381)`, `src/core/BaseMcpServer.ts:startHttpServer (L90)` |
-| **REQ-096** | `src/cli.ts:startServer (L76)`, `src/cli.ts:createShutdownHandler (L150)`, `src/cli.ts:installShutdownHandlers (L176)`, `src/core/BaseMcpServer.ts:stopHttpServer (L217)` |
-| **REQ-110** | `src/cli.ts:runEnableDisableCliCommand (L670)`, `src/utils/cliTargets.ts (file)`, `src/utils/cliTargets.ts:resolveCliTarget (L222)`, `src/utils/cliTargets.ts:supportedCliNames (L231)` |
-| **REQ-111** | `src/cli.ts:runEnableDisableCliCommand (L670)` |
-| **REQ-112** | `src/utils/cliTargets.ts (file)`, `src/utils/cliTargets.ts:writeJsonMcpServerEntry (L470)`, `src/utils/cliTargets.ts:writeTomlMcpServerSection (L645)`, `src/utils/cliTargets.ts:applyServerRegistration (L880)` |
-| **REQ-114** | `src/cli.ts:runInstallUninstallCommand (L1012)`, `src/utils/cliInstaller.ts (file)`, `src/utils/cliInstaller.ts:ServerRegistrationEntry (L54)`, `src/utils/cliInstaller.ts:buildServerRegistration (L93)`, `src/utils/cliInstaller.ts:installEnabledCliResources (L145)`, `src/utils/cliTargets.ts (file)`, `src/utils/cliTargets.ts:serializeRegistrationEntry (L410)`, `src/utils/cliTargets.ts:applyServerRegistration (L880)`, `src/utils/installedLauncher.ts (file)`, `src/utils/installedLauncher.ts:InstalledLauncherDeps (L43)`, `src/utils/installedLauncher.ts:InstalledLauncherResolution (L106)`, `src/utils/installedLauncher.ts:resolveInstalledLauncher (L158)` |
-| **REQ-115** | `src/cli.ts:runInstallUninstallCommand (L1012)`, `src/utils/cliInstaller.ts (file)`, `src/utils/cliInstaller.ts:uninstallEnabledCliResources (L176)`, `src/utils/cliTargets.ts:removeJsonMcpServerEntry (L504)`, `src/utils/cliTargets.ts:removeTomlMcpServerSection (L670)`, `src/utils/cliTargets.ts:applyServerRegistration (L880)` |
-| **REQ-116** | `src/cli.ts:runInstallUninstallCommand (L1012)`, `src/utils/cliInstaller.ts (file)`, `src/utils/cliInstaller.ts:CliOperationSummary (L34)`, `src/utils/cliInstaller.ts:installEnabledCliResources (L145)`, `src/utils/cliInstaller.ts:uninstallEnabledCliResources (L176)` |
-| **REQ-117** | `src/cli.ts:runShowCommand (L1067)`, `src/utils/cliShow.ts (file)`, `src/utils/cliShow.ts:buildCliRows (L124)`, `src/utils/cliShow.ts:buildCliShowReport (L204)` |
-| **REQ-118** | `src/cli.ts:runShowCommand (L1067)`, `src/utils/cliShow.ts (file)`, `src/utils/cliShow.ts:buildInstallRows (L150)`, `src/utils/cliShow.ts:buildCliShowReport (L204)`, `src/utils/installedLauncher.ts:formatServerRegistration (L319)` |
-| **REQ-119** | `src/cli.ts:runInstallUninstallCommand (L1012)`, `src/cli.ts:runShowCommand (L1067)`, `src/utils/cliShow.ts (file)`, `src/utils/cliShow.ts:buildCliShowReport (L204)` |
-| **REQ-120** | `src/utils/upgradeManager.ts:checkVersionIdle (L403)`, `src/utils/upgradeManager.ts:parseManagementCommand (L562)`, `src/utils/upgradeManager.ts:renderVersionReportLine (L1072)`, `src/utils/upgradeManager.ts:runVersionCommand (L1126)`, `src/utils/upgradeManager.ts:runManagementCommand (L1261)` |
-| **REQ-121** | `src/utils/upgradeManager.ts:resolveIdleCachePath (L302)`, `src/utils/upgradeManager.ts:checkVersionIdle (L403)` |
-| **REQ-122** | `src/utils/upgradeManager.ts:resolveIdleCachePath (L302)`, `src/utils/upgradeManager.ts:loadIdleCache (L315)`, `src/utils/upgradeManager.ts:persistIdleCache (L356)`, `src/utils/upgradeManager.ts:checkVersionIdle (L403)` |
-| **REQ-123** | `src/utils/upgradeManager.ts:checkVersionIdle (L403)` |
-| **REQ-124** | `src/utils/upgradeManager.ts:checkVersionIdle (L403)` |
-| **REQ-125** | `src/utils/upgradeManager.ts:parseManagementCommand (L562)`, `src/utils/upgradeManager.ts:runPackageManagerCommand (L644)`, `src/utils/upgradeManager.ts:runCapturedPackageManagerCommand (L799)`, `src/utils/upgradeManager.ts:runPackageUpdateCommand (L858)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L1192)`, `src/utils/upgradeManager.ts:runManagementCommand (L1261)` |
-| **REQ-126** | `src/utils/upgradeManager.ts:runPostUpgradeInstall (L946)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L1192)`, `src/utils/upgradeManager.ts:runManagementCommand (L1261)` |
-| **REQ-127** | `src/utils/upgradeManager.ts:parseManagementCommand (L562)`, `src/utils/upgradeManager.ts:runPackageManagerCommand (L644)`, `src/utils/upgradeManager.ts:runUninstallCommand (L1241)`, `src/utils/upgradeManager.ts:runManagementCommand (L1261)` |
-| **REQ-128** | `src/utils/upgradeManager.ts:runPackageManagerCommand (L644)`, `src/utils/upgradeManager.ts:runCapturedPackageManagerCommand (L799)`, `src/utils/upgradeManager.ts:runPostUpgradeInstall (L946)` |
-| **REQ-132** | `src/utils/upgradeManager.ts:renderUpgradeSummary (L998)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L1192)`, `src/utils/upgradeManager.ts:runManagementCommand (L1261)` |
-| **REQ-133** | `src/utils/upgradeManager.ts:parsePostUpgradeCliOutcomes (L894)`, `src/utils/upgradeManager.ts:runPostUpgradeInstall (L946)`, `src/utils/upgradeManager.ts:renderUpgradeSummary (L998)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L1192)`, `src/utils/upgradeManager.ts:runManagementCommand (L1261)` |
-| **REQ-134** | `src/utils/upgradeManager.ts:renderUpgradeSummary (L998)`, `src/utils/upgradeManager.ts:resolveProbeLatestVersion (L1040)`, `src/utils/upgradeManager.ts:resolveUpdatedVersion (L1093)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L1192)`, `src/utils/upgradeManager.ts:runManagementCommand (L1261)` |
-| **REQ-135** | `src/utils/upgradeManager.ts:parsePostUpgradeCliOutcomes (L894)`, `src/utils/upgradeManager.ts:runPostUpgradeInstall (L946)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L1192)`, `src/utils/upgradeManager.ts:runManagementCommand (L1261)` |
-| **REQ-136** | `src/cli.ts:runApiKeyCommand (L717)` |
-| **REQ-137** | `src/cli.ts:runApiKeyCommand (L717)` |
-| **REQ-138** | `src/cli.ts:runApiKeyCommand (L717)` |
-| **REQ-139** | `src/cli.ts:runApiKeyCommand (L717)` |
-| **REQ-142** | `src/cli.ts:runServerCommand (L1381)`, `src/utils/apiKeyManager.ts:setDefaultApiKey (L46)`, `src/utils/cliSettings.ts:isUnsetApiKey (L202)`, `src/utils/cliSettings.ts:loadConfiguredApiKey (L264)`, `src/utils/requestContext.ts:getCurrentApiKey (L26)` |
-| **REQ-143** | `src/cli.ts:runServerCommand (L1381)` |
-| **REQ-146** | `src/utils/upgradeManager.ts:runUpgradeCommand (L1192)` |
-| **REQ-148** | `src/cli.ts:runAutoUpdateCommand (L787)` |
-| **REQ-149** | `src/cli.ts:runAutoUpdateCommand (L787)` |
-| **REQ-150** | `src/cli.ts:runAutoUpdateCommand (L787)` |
-| **REQ-151** | `src/cli.ts:runAutoUpdateCommand (L787)` |
-| **REQ-161** | `src/utils/autoUpdate.ts:probeLatestManifestVersion (L183)`, `src/utils/autoUpdate.ts:probeLatestGitHubVersion (L421)`, `src/utils/upgradeManager.ts:runVersionCommand (L1126)` |
-| **REQ-162** | `src/utils/upgradeManager.ts:resolveProbeLatestVersion (L1040)`, `src/utils/upgradeManager.ts:renderVersionReportLine (L1072)`, `src/utils/upgradeManager.ts:runVersionCommand (L1126)` |
-| **REQ-163** | `src/utils/autoUpdate.ts:probeLatestGitHubVersion (L421)`, `src/utils/upgradeManager.ts:renderVersionReportLine (L1072)`, `src/utils/upgradeManager.ts:runVersionCommand (L1126)` |
-| **REQ-164** | `src/utils/upgradeManager.ts:resolveProbeLatestVersion (L1040)`, `src/utils/upgradeManager.ts:runVersionCommand (L1126)` |
-| **REQ-165** | `src/cli.ts:startServer (L76)`, `src/cli.ts:runServerCommand (L1381)` |
-| **REQ-166** | `src/cli.ts:runInstallUninstallCommand (L1012)`, `src/utils/cliInstaller.ts:CliOperationSummary (L34)`, `src/utils/upgradeManager.ts:parsePostUpgradeCliOutcomes (L894)` |
-| **REQ-167** | `src/cli.ts:runToolsCommand (L832)`, `src/utils/cliSettings.ts (file)`, `src/utils/cliSettings.ts:CliSettings (L55)`, `src/utils/cliSettings.ts:loadCliSettings (L234)`, `src/utils/cliSettings.ts:saveCliSettings (L286)` |
-| **REQ-168** | `src/cli.ts:runHostCommand (L889)`, `src/utils/cliSettings.ts (file)`, `src/utils/cliSettings.ts:CliSettings (L55)`, `src/utils/cliSettings.ts:loadCliSettings (L234)`, `src/utils/cliSettings.ts:saveCliSettings (L286)` |
-| **REQ-169** | `src/cli.ts:runPortCommand (L925)`, `src/utils/cliSettings.ts (file)`, `src/utils/cliSettings.ts:CliSettings (L55)`, `src/utils/cliSettings.ts:loadCliSettings (L234)`, `src/utils/cliSettings.ts:saveCliSettings (L286)` |
-| **REQ-170** | `src/utils/upgradeManager.ts:buildDevelopUpgradeCommand (L153)`, `src/utils/upgradeManager.ts:UpgradeChannel (L475)`, `src/utils/upgradeManager.ts:parseManagementCommand (L562)`, `src/utils/upgradeManager.ts:parseUpgradeChannel (L605)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L1192)`, `src/utils/upgradeManager.ts:runManagementCommand (L1261)` |
-| **REQ-171** | `src/utils/autoUpdate.ts:probeLatestGitHubVersion (L421)`, `src/utils/upgradeManager.ts:buildDevelopUpgradeCommand (L153)`, `src/utils/upgradeManager.ts:UpgradeChannel (L475)`, `src/utils/upgradeManager.ts:runCapturedPackageManagerCommand (L799)`, `src/utils/upgradeManager.ts:runPackageUpdateCommand (L858)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L1192)` |
-| **REQ-172** | `src/utils/upgradeManager.ts:buildDevelopUpgradeCommand (L153)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L1192)` |
-| **REQ-173** | `src/utils/upgradeManager.ts:runUpgradeCommand (L1192)` |
-| **REQ-177** | `src/utils/autoUpdate.ts:probeLatestGitHubVersion (L421)`, `src/utils/upgradeManager.ts:buildDevelopUpgradeCommand (L153)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L1192)` |
-| **REQ-178** | `src/utils/upgradeManager.ts:runUpgradeCommand (L1192)` |
-| **REQ-179** | `src/utils/autoUpdate.ts:probeLatestManifestVersion (L183)`, `src/utils/upgradeManager.ts:runVersionCommand (L1126)` |
-| **REQ-180** | `src/utils/autoUpdate.ts:probeLatestManifestVersion (L183)`, `src/utils/upgradeManager.ts:runVersionCommand (L1126)` |
-| **REQ-181** | `src/utils/autoUpdate.ts:readGitHubErrorDetail (L393)`, `src/utils/autoUpdate.ts:probeLatestGitHubVersion (L421)`, `src/utils/upgradeManager.ts:renderVersionReportLine (L1072)`, `src/utils/upgradeManager.ts:runVersionCommand (L1126)` |
-| **REQ-182** | `src/utils/upgradeManager.ts:runPackageUpdateCommand (L858)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L1192)` |
-| **REQ-183** | `src/utils/upgradeManager.ts:runPackageUpdateCommand (L858)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L1192)` |
-| **REQ-184** | `src/cli.ts:runEnableDisableCliCommand (L670)` |
-| **REQ-185** | `src/utils/cliShow.ts (file)`, `src/utils/cliShow.ts:renderAsciiTable (L89)` |
-| **REQ-186** | `src/utils/cliShow.ts (file)`, `src/utils/cliShow.ts:renderAsciiTable (L89)` |
-| **REQ-187** | `src/utils/upgradeManager.ts:parseManagementCommand (L562)`, `src/utils/upgradeManager.ts:parseUpgradeForce (L621)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L1192)`, `src/utils/upgradeManager.ts:runManagementCommand (L1261)` |
-| **REQ-188** | `src/utils/upgradeManager.ts:runUpgradeCommand (L1192)` |
-| **REQ-189** | `src/utils/upgradeManager.ts:buildDevelopUpgradeCommand (L153)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L1192)` |
-| **REQ-190** | `src/utils/upgradeManager.ts:buildDevelopUpgradeCommand (L153)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L1192)` |
-| **REQ-192** | `src/utils/upgradeManager.ts:renderVersionReportLine (L1072)`, `src/utils/upgradeManager.ts:runVersionCommand (L1126)` |
-| **REQ-193** | `src/utils/cliSettings.ts:CliSettings (L55)`, `src/utils/configSchema.ts (file)`, `src/utils/configSchema.ts:ConfigDocument (L41)`, `src/utils/configSchema.ts:ConfigParameter (L57)`, `src/utils/configSchema.ts:ConfigSection (L71)` |
-| **REQ-194** | `src/utils/configCli.ts:runConfigGetCommand (L348)`, `src/utils/configSchema.ts (file)`, `src/utils/configSchema.ts:ConfigPathOperation (L174)`, `src/utils/configSchema.ts:ConfigPathTarget (L183)`, `src/utils/configSchema.ts:parseConfigPath (L296)` |
-| **REQ-195** | `src/utils/configSchema.ts:ConfigPathResult (L197)`, `src/utils/configSchema.ts:parseIndexToken (L272)`, `src/utils/configSchema.ts:parseConfigPath (L296)` |
-| **REQ-196** | `src/utils/configCli.ts:runConfigSetCommand (L378)`, `src/utils/configCli.ts:runConfigUnsetCommand (L413)`, `src/utils/configSchema.ts:parseIndexToken (L272)`, `src/utils/configSchema.ts:readConfigValue (L616)`, `src/utils/configSchema.ts:applyConfigSet (L658)`, `src/utils/configSchema.ts:applyConfigUnset (L750)` |
-| **REQ-197** | `src/utils/configSchema.ts:describeIndexRangeError (L382)`, `src/utils/configSchema.ts:readConfigValue (L616)`, `src/utils/configSchema.ts:applyConfigSet (L658)`, `src/utils/configSchema.ts:applyConfigUnset (L750)` |
-| **REQ-198** | `src/utils/configSchema.ts:ConfigParameterType (L32)`, `src/utils/configSchema.ts:ConfigPathOperation (L174)`, `src/utils/configSchema.ts:parseConfigPath (L296)`, `src/utils/configSchema.ts:readConfigValue (L616)`, `src/utils/configSchema.ts:applyConfigUnset (L750)`, `src/utils/configView.ts:buildConfigPrintView (L310)`, `src/utils/configView.ts:buildConfigInfoView (L354)` |
-| **REQ-199** | `src/utils/cliSettings.ts:bootstrapCliSettings (L186)`, `src/utils/configCli.ts (file)`, `src/utils/configCli.ts:ConfigCommandOptions (L102)`, `src/utils/configCli.ts:loadConfigurationForRead (L231)`, `src/utils/configCli.ts:loadConfigurationForWrite (L252)`, `src/utils/configCli.ts:runConfigPrintRawCommand (L320)` |
-| **REQ-200** | `src/utils/configCli.ts (file)`, `src/utils/configCli.ts:runConfigPrintCommand (L285)`, `src/utils/configView.ts (file)`, `src/utils/configView.ts:buildPrintSectionNode (L111)`, `src/utils/configView.ts:buildConfigPrintView (L310)` |
-| **REQ-201** | `src/utils/configCli.ts:runConfigPrintCommand (L285)`, `src/utils/configView.ts (file)`, `src/utils/configView.ts:buildConfigInfoView (L354)` |
-| **REQ-202** | `src/utils/configCli.ts:ConfigOutputStream (L82)`, `src/utils/configCli.ts:runConfigPrintRawCommand (L320)` |
-| **REQ-203** | `src/utils/configCli.ts:runConfigGetCommand (L348)`, `src/utils/configSchema.ts:readConfigValue (L616)` |
-| **REQ-204** | `src/utils/configCli.ts:runConfigSetCommand (L378)`, `src/utils/configSchema.ts:ConfigMutationResult (L217)`, `src/utils/configSchema.ts:parseConfigInput (L504)`, `src/utils/configSchema.ts:validateConfigDocument (L557)`, `src/utils/configSchema.ts:applyConfigSet (L658)` |
-| **REQ-205** | `src/utils/configCli.ts:runConfigUnsetCommand (L413)`, `src/utils/configSchema.ts:ConfigMutationResult (L217)`, `src/utils/configSchema.ts:applyConfigUnset (L750)` |
-| **REQ-206** | `src/utils/cliSettings.ts:readCliSettingsDocument (L148)`, `src/utils/cliSettings.ts:saveCliSettings (L286)`, `src/utils/configCli.ts:loadConfigurationForWrite (L252)`, `src/utils/configCli.ts:runConfigSetCommand (L378)`, `src/utils/configCli.ts:runConfigUnsetCommand (L413)`, `src/utils/configSchema.ts:ConfigParseResult (L207)`, `src/utils/configSchema.ts:validateConfigValue (L407)`, `src/utils/configSchema.ts:parseConfigInput (L504)`, `src/utils/configSchema.ts:validateConfigDocument (L557)` |
-| **REQ-207** | `src/utils/configCli.ts:runConfigSetCommand (L378)`, `src/utils/configCli.ts:runConfigUnsetCommand (L413)`, `src/utils/configSchema.ts:ConfigPathTarget (L183)`, `src/utils/configSchema.ts:ConfigMutationResult (L217)` |
-| **REQ-208** | `src/utils/configCli.ts (file)`, `src/utils/configCli.ts:ConfigCommandParse (L71)`, `src/utils/configCli.ts:ConfigCommandStreams (L91)`, `src/utils/configCli.ts:parseConfigCommand (L159)`, `src/utils/configCli.ts:reportConfigFailure (L217)`, `src/utils/configCli.ts:runConfigGetCommand (L348)`, `src/utils/configCli.ts:runConfigCommandInvocation (L446)`, `src/utils/configCli.ts:runConfigCommandIfMatched (L476)`, `src/utils/configView.ts:ConfigViewResult (L57)` |
-| **REQ-209** | `src/utils/configCli.ts:runConfigPrintCommand (L285)`, `src/utils/configRenderer.ts (file)`, `src/utils/configRenderer.ts:ConfigRenderNode (L33)`, `src/utils/configRenderer.ts:emitConfigNode (L230)`, `src/utils/configRenderer.ts:renderConfigTree (L260)` |
-| **REQ-210** | `src/utils/configRenderer.ts (file)`, `src/utils/configRenderer.ts:ConfigDetail (L23)`, `src/utils/configRenderer.ts:ConfigRenderNode (L33)`, `src/utils/configRenderer.ts:escapeDetailText (L129)`, `src/utils/configRenderer.ts:emitConfigNode (L230)`, `src/utils/configRenderer.ts:renderConfigTree (L260)`, `src/utils/configView.ts:sectionHeading (L95)` |
-| **REQ-211** | `src/utils/configSchema.ts:ConfigSection (L71)`, `src/utils/configView.ts:sectionHeading (L95)`, `src/utils/configView.ts:buildInfoSectionNode (L236)` |
-| **REQ-212** | `src/utils/configCli.ts:runConfigPrintCommand (L285)`, `src/utils/configRenderer.ts:renderConfigTree (L260)`, `src/utils/configView.ts:buildConfigPrintView (L310)`, `src/utils/configView.ts:buildConfigInfoView (L354)` |
-| **REQ-213** | `src/utils/configSchema.ts:formatConfigDisplayValue (L243)`, `src/utils/configView.ts:buildPrintSectionNode (L111)`, `src/utils/configView.ts:buildPrintParameterNode (L138)` |
-| **REQ-214** | `src/utils/configView.ts:buildPrintSectionNode (L111)`, `src/utils/configView.ts:buildPrintParameterNode (L138)` |
-| **REQ-215** | `src/utils/configSchema.ts:ConfigParameter (L57)`, `src/utils/configSchema.ts:describeConfigType (L257)`, `src/utils/configView.ts:quoteShellLiteral (L72)`, `src/utils/configView.ts:enabledAllowedValuesTable (L190)`, `src/utils/configView.ts:enabledToolsAllowedValuesTable (L216)`, `src/utils/configView.ts:buildInfoSectionNode (L236)`, `src/utils/configView.ts:buildInfoParameterNode (L258)` |
-| **REQ-216** | `src/utils/configSchema.ts:parseConfigItem (L533)`, `src/utils/configSchema.ts:applyConfigSet (L658)`, `src/utils/configView.ts:quoteShellLiteral (L72)`, `src/utils/configView.ts:enabledAllowedValuesTable (L190)`, `src/utils/configView.ts:buildInfoParameterNode (L258)` |
-| **REQ-217** | `src/utils/configRenderer.ts (file)`, `src/utils/configRenderer.ts:ConfigTable (L46)`, `src/utils/configRenderer.ts:codePointWidth (L76)`, `src/utils/configRenderer.ts:displayWidth (L111)`, `src/utils/configRenderer.ts:escapeDetailText (L129)`, `src/utils/configRenderer.ts:padCell (L158)`, `src/utils/configRenderer.ts:renderConfigTable (L178)`, `src/utils/configRenderer.ts:asConfigTableDetail (L282)` |
-| **REQ-218** | `src/utils/configRenderer.ts:ConfigTable (L46)`, `src/utils/configRenderer.ts:renderConfigTable (L178)`, `src/utils/configRenderer.ts:asConfigTableDetail (L282)`, `src/utils/configSchema.ts:formatConfigDisplayValue (L243)`, `src/utils/configView.ts:buildPrintParameterNode (L138)` |
-| **REQ-219** | `src/utils/configCli.ts:reportConfigFailure (L217)` |
-| **REQ-221** | `src/utils/configCli.ts:createConfigSchemaContext (L139)`, `src/utils/configSchema.ts:ConfigSchemaContext (L163)`, `src/utils/configSchema.ts:validateConfigValue (L407)`, `src/utils/configSchema.ts:parseConfigItem (L533)`, `src/utils/configView.ts:enabledAllowedValuesTable (L190)` |
-| **REQ-222** | `src/utils/configCli.ts:createConfigSchemaContext (L139)`, `src/utils/configSchema.ts:ConfigSchemaContext (L163)`, `src/utils/configSchema.ts:validateConfigValue (L407)`, `src/utils/configView.ts:enabledToolsAllowedValuesTable (L216)`, `src/utils/configView.ts:buildInfoParameterNode (L258)` |
-| **REQ-224** | `src/cli.ts:wrapHelpText (L1209)`, `src/cli.ts:formatHelpEntry (L1249)` |
-| **REQ-225** | `src/utils/upgradeManager.ts:buildDevelopUpgradeCommand (L153)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L1192)` |
-| **REQ-226** | `src/utils/upgradeManager.ts:GlobalPackageTreeFs (L484)`, `src/utils/upgradeManager.ts:resolveGlobalPackageDir (L706)`, `src/utils/upgradeManager.ts:purgeGlobalPackageTree (L749)`, `src/utils/upgradeManager.ts:runPackageUpdateCommand (L858)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L1192)` |
-| **REQ-227** | `src/utils/upgradeManager.ts:resolveGlobalPackageDir (L706)`, `src/utils/upgradeManager.ts:purgeGlobalPackageTree (L749)`, `src/utils/upgradeManager.ts:runPackageUpdateCommand (L858)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L1192)` |
-| **REQ-228** | `src/utils/upgradeManager.ts:runCapturedPackageManagerCommand (L799)` |
-| **REQ-229** | `src/utils/upgradeManager.ts:runPackageUpdateCommand (L858)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L1192)` |
-| **REQ-232** | `src/utils/cliInstaller.ts:buildServerRegistration (L93)`, `src/utils/cliInstaller.ts:installEnabledCliResources (L145)`, `src/utils/cliTargets.ts:isLegacyCommandArgsEntry (L378)`, `src/utils/cliTargets.ts:writeJsonMcpServerEntry (L470)`, `src/utils/cliTargets.ts:applyServerRegistration (L880)` |
-| **REQ-233** | `src/utils/installedLauncher.ts (file)` |
-| **REQ-234** | `src/utils/cliInstaller.ts:buildServerRegistration (L93)`, `src/utils/cliInstaller.ts:installEnabledCliResources (L145)`, `src/utils/installedLauncher.ts (file)`, `src/utils/installedLauncher.ts:resolveInstalledLauncher (L158)` |
-| **REQ-235** | `src/cli.ts:resolveGlobalInstallLauncher (L965)`, `src/cli.ts:reportLauncherRefusal (L991)`, `src/utils/installedLauncher.ts (file)`, `src/utils/installedLauncher.ts:InstalledLauncherDeps (L43)`, `src/utils/installedLauncher.ts:describeEntrypointBinding (L233)` |
-| **REQ-236** | `src/cli.ts:resolveGlobalInstallLauncher (L965)`, `src/cli.ts:reportLauncherRefusal (L991)`, `src/utils/cliInstaller.ts:buildServerRegistration (L93)`, `src/utils/cliInstaller.ts:installEnabledCliResources (L145)`, `src/utils/installedLauncher.ts (file)`, `src/utils/installedLauncher.ts:InstalledLauncherResolution (L106)`, `src/utils/installedLauncher.ts:resolveInstalledLauncher (L158)` |
-| **REQ-237** | `src/utils/cliShow.ts:buildInstallRows (L150)`, `src/utils/cliShow.ts:resolveExpectedLauncher (L181)`, `src/utils/cliShow.ts:buildCliShowReport (L204)`, `src/utils/cliTargets.ts:decodeRegistrationEntry (L431)`, `src/utils/cliTargets.ts:StoredServerRegistration (L767)`, `src/utils/cliTargets.ts:readStoredServerRegistration (L787)`, `src/utils/cliTargets.ts:readServerRegistration (L830)`, `src/utils/cliTargets.ts:isServerRegistered (L848)`, `src/utils/installedLauncher.ts (file)`, `src/utils/installedLauncher.ts:compareServerRegistration (L278)`, `src/utils/installedLauncher.ts:formatServerRegistration (L319)` |
-| **REQ-238** | `src/cli.ts:resolveGlobalInstallLauncher (L965)`, `src/utils/cliInstaller.ts (file)`, `src/utils/cliInstaller.ts:ServerRegistrationEntry (L54)`, `src/utils/cliInstaller.ts:buildServerRegistration (L93)`, `src/utils/cliInstaller.ts:entryForTarget (L119)`, `src/utils/cliInstaller.ts:installEnabledCliResources (L145)`, `src/utils/installedLauncher.ts (file)`, `src/utils/installedLauncher.ts:resolveUserHome (L65)`, `src/utils/installedLauncher.ts:toHomeReference (L85)`, `src/utils/installedLauncher.ts:InstalledLauncherResolution (L106)`, `src/utils/installedLauncher.ts:toHomeReferencedRegistration (L128)`, `src/utils/installedLauncher.ts:resolveInstalledLauncher (L158)`, `src/utils/installedLauncher.ts:toAbsoluteRegistration (L204)` |
-| **REQ-239** | `src/utils/installedLauncher.ts:toHomeReference (L85)`, `src/utils/installedLauncher.ts:toHomeReferencedRegistration (L128)`, `src/utils/installedLauncher.ts:resolveInstalledLauncher (L158)` |
-| **REQ-240** | `src/utils/cliShow.ts:buildCliRows (L124)`, `src/utils/cliShow.ts:buildInstallRows (L150)`, `src/utils/installedLauncher.ts:resolveUserHome (L65)`, `src/utils/installedLauncher.ts:toHomeReference (L85)`, `src/utils/installedLauncher.ts:formatServerRegistration (L319)` |
-| **REQ-241** | `src/utils/cliShow.ts:buildInstallRows (L150)`, `src/utils/cliTargets.ts:decodeRegistrationEntry (L431)`, `src/utils/cliTargets.ts:readStoredServerRegistration (L787)`, `src/utils/cliTargets.ts:readServerRegistration (L830)`, `src/utils/installedLauncher.ts:compareServerRegistration (L278)` |
-| **REQ-242** | `src/utils/cliShow.ts:renderAsciiTable (L89)`, `src/utils/configRenderer.ts:renderConfigTable (L178)` |
-| **REQ-243** | `src/utils/cliShow.ts:renderAsciiTable (L89)`, `src/utils/configRenderer.ts:renderConfigTable (L178)` |
+| **REQ-089** | `src/cli.ts:runDoctor (L508)`, `src/utils/configResolver.ts:describeRuntimeConfig (L161)`, `src/utils/configResolver.ts:formatConfigDiagnostics (L188)`, `src/utils/logger.ts:maskSecret (L83)` |
+| **REQ-090** | `src/cli.ts:runDoctor (L508)`, `src/utils/toolProfiles.ts:describeToolsProfile (L133)` |
+| **REQ-091** | `src/cli.ts:parseDoctorProbes (L449)`, `src/cli.ts:runDoctor (L508)` |
+| **REQ-092** | `src/cli.ts:runSnippetCommand (L623)`, `src/utils/clientSnippets.ts (file)`, `src/utils/clientSnippets.ts:renderClientSnippet (L62)` |
+| **REQ-093** | `src/cli.ts:runSnippetCommand (L623)`, `src/utils/clientSnippets.ts (file)`, `src/utils/clientSnippets.ts:renderClientSnippet (L62)` |
+| **REQ-094** | `src/cli.ts:describeUndispatchedServerStart (L914)`, `src/cli.ts:handleUndispatchedEntry (L942)` |
+| **REQ-095** | `src/cli.ts:runServerCommand (L1165)`, `src/core/BaseMcpServer.ts:startHttpServer (L185)` |
+| **REQ-096** | `src/cli.ts:startServer (L66)`, `src/cli.ts:createShutdownHandler (L140)`, `src/cli.ts:installShutdownHandlers (L166)`, `src/core/BaseMcpServer.ts:stopHttpServer (L349)` |
+| **REQ-120** | `src/utils/upgradeManager.ts:checkVersionIdle (L354)`, `src/utils/upgradeManager.ts:parseManagementCommand (L511)`, `src/utils/upgradeManager.ts:renderVersionReportLine (L891)`, `src/utils/upgradeManager.ts:runVersionCommand (L945)`, `src/utils/upgradeManager.ts:runManagementCommand (L1058)` |
+| **REQ-121** | `src/utils/upgradeManager.ts:resolveIdleCachePath (L253)`, `src/utils/upgradeManager.ts:checkVersionIdle (L354)` |
+| **REQ-122** | `src/utils/upgradeManager.ts:resolveIdleCachePath (L253)`, `src/utils/upgradeManager.ts:loadIdleCache (L266)`, `src/utils/upgradeManager.ts:persistIdleCache (L307)`, `src/utils/upgradeManager.ts:checkVersionIdle (L354)` |
+| **REQ-123** | `src/utils/upgradeManager.ts:checkVersionIdle (L354)` |
+| **REQ-124** | `src/utils/upgradeManager.ts:checkVersionIdle (L354)` |
+| **REQ-125** | `src/utils/upgradeManager.ts:parseManagementCommand (L511)`, `src/utils/upgradeManager.ts:runPackageManagerCommand (L593)`, `src/utils/upgradeManager.ts:runCapturedPackageManagerCommand (L748)`, `src/utils/upgradeManager.ts:runPackageUpdateCommand (L807)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L992)`, `src/utils/upgradeManager.ts:runManagementCommand (L1058)` |
+| **REQ-127** | `src/utils/upgradeManager.ts:parseManagementCommand (L511)`, `src/utils/upgradeManager.ts:runPackageManagerCommand (L593)`, `src/utils/upgradeManager.ts:runUninstallCommand (L1038)`, `src/utils/upgradeManager.ts:runManagementCommand (L1058)` |
+| **REQ-128** | `src/utils/upgradeManager.ts:runPackageManagerCommand (L593)`, `src/utils/upgradeManager.ts:runCapturedPackageManagerCommand (L748)` |
+| **REQ-132** | `src/utils/upgradeManager.ts:renderUpgradeSummary (L838)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L992)`, `src/utils/upgradeManager.ts:runManagementCommand (L1058)` |
+| **REQ-134** | `src/utils/upgradeManager.ts:renderUpgradeSummary (L838)`, `src/utils/upgradeManager.ts:resolveProbeLatestVersion (L859)`, `src/utils/upgradeManager.ts:resolveUpdatedVersion (L912)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L992)`, `src/utils/upgradeManager.ts:runManagementCommand (L1058)` |
+| **REQ-136** | `src/cli.ts:runApiKeyCommand (L659)` |
+| **REQ-137** | `src/cli.ts:runApiKeyCommand (L659)` |
+| **REQ-139** | `src/cli.ts:runApiKeyCommand (L659)` |
+| **REQ-142** | `src/cli.ts:runServerCommand (L1165)`, `src/utils/apiKeyManager.ts:setDefaultApiKey (L46)`, `src/utils/cliSettings.ts:isUnsetApiKey (L239)`, `src/utils/cliSettings.ts:loadConfiguredApiKey (L282)`, `src/utils/requestContext.ts:getCurrentApiKey (L26)` |
+| **REQ-143** | `src/cli.ts:runServerCommand (L1165)` |
+| **REQ-146** | `src/utils/upgradeManager.ts:runUpgradeCommand (L992)` |
+| **REQ-148** | `src/cli.ts:runAutoUpdateCommand (L703)` |
+| **REQ-149** | `src/cli.ts:runAutoUpdateCommand (L703)` |
+| **REQ-150** | `src/cli.ts:runAutoUpdateCommand (L703)` |
+| **REQ-151** | `src/cli.ts:runAutoUpdateCommand (L703)` |
+| **REQ-161** | `src/utils/autoUpdate.ts:probeLatestManifestVersion (L183)`, `src/utils/autoUpdate.ts:probeLatestGitHubVersion (L421)`, `src/utils/upgradeManager.ts:runVersionCommand (L945)` |
+| **REQ-162** | `src/utils/upgradeManager.ts:resolveProbeLatestVersion (L859)`, `src/utils/upgradeManager.ts:renderVersionReportLine (L891)`, `src/utils/upgradeManager.ts:runVersionCommand (L945)` |
+| **REQ-163** | `src/utils/autoUpdate.ts:probeLatestGitHubVersion (L421)`, `src/utils/upgradeManager.ts:renderVersionReportLine (L891)`, `src/utils/upgradeManager.ts:runVersionCommand (L945)` |
+| **REQ-164** | `src/utils/upgradeManager.ts:resolveProbeLatestVersion (L859)`, `src/utils/upgradeManager.ts:runVersionCommand (L945)` |
+| **REQ-165** | `src/cli.ts:startServer (L66)`, `src/cli.ts:runServerCommand (L1165)` |
+| **REQ-167** | `src/cli.ts:runToolsCommand (L748)`, `src/utils/cliSettings.ts (file)`, `src/utils/cliSettings.ts:CliSettings (L49)`, `src/utils/cliSettings.ts:loadCliSettings (L251)`, `src/utils/cliSettings.ts:saveCliSettings (L304)` |
+| **REQ-168** | `src/cli.ts:runHostCommand (L805)`, `src/utils/cliSettings.ts (file)`, `src/utils/cliSettings.ts:CliSettings (L49)`, `src/utils/cliSettings.ts:loadCliSettings (L251)`, `src/utils/cliSettings.ts:saveCliSettings (L304)` |
+| **REQ-169** | `src/cli.ts:runPortCommand (L841)`, `src/utils/cliSettings.ts (file)`, `src/utils/cliSettings.ts:CliSettings (L49)`, `src/utils/cliSettings.ts:loadCliSettings (L251)`, `src/utils/cliSettings.ts:saveCliSettings (L304)` |
+| **REQ-170** | `src/utils/upgradeManager.ts:buildDevelopUpgradeCommand (L150)`, `src/utils/upgradeManager.ts:UpgradeChannel (L426)`, `src/utils/upgradeManager.ts:parseManagementCommand (L511)`, `src/utils/upgradeManager.ts:parseUpgradeChannel (L554)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L992)`, `src/utils/upgradeManager.ts:runManagementCommand (L1058)` |
+| **REQ-171** | `src/utils/autoUpdate.ts:probeLatestGitHubVersion (L421)`, `src/utils/upgradeManager.ts:buildDevelopUpgradeCommand (L150)`, `src/utils/upgradeManager.ts:UpgradeChannel (L426)`, `src/utils/upgradeManager.ts:runCapturedPackageManagerCommand (L748)`, `src/utils/upgradeManager.ts:runPackageUpdateCommand (L807)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L992)` |
+| **REQ-172** | `src/utils/upgradeManager.ts:buildDevelopUpgradeCommand (L150)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L992)` |
+| **REQ-173** | `src/utils/upgradeManager.ts:runUpgradeCommand (L992)` |
+| **REQ-177** | `src/utils/autoUpdate.ts:probeLatestGitHubVersion (L421)`, `src/utils/upgradeManager.ts:buildDevelopUpgradeCommand (L150)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L992)` |
+| **REQ-178** | `src/utils/upgradeManager.ts:runUpgradeCommand (L992)` |
+| **REQ-179** | `src/utils/autoUpdate.ts:probeLatestManifestVersion (L183)`, `src/utils/upgradeManager.ts:runVersionCommand (L945)` |
+| **REQ-180** | `src/utils/autoUpdate.ts:probeLatestManifestVersion (L183)`, `src/utils/upgradeManager.ts:runVersionCommand (L945)` |
+| **REQ-181** | `src/utils/autoUpdate.ts:readGitHubErrorDetail (L393)`, `src/utils/autoUpdate.ts:probeLatestGitHubVersion (L421)`, `src/utils/upgradeManager.ts:renderVersionReportLine (L891)`, `src/utils/upgradeManager.ts:runVersionCommand (L945)` |
+| **REQ-182** | `src/utils/upgradeManager.ts:runPackageUpdateCommand (L807)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L992)` |
+| **REQ-183** | `src/utils/upgradeManager.ts:runPackageUpdateCommand (L807)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L992)` |
+| **REQ-187** | `src/utils/upgradeManager.ts:parseManagementCommand (L511)`, `src/utils/upgradeManager.ts:parseUpgradeForce (L570)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L992)`, `src/utils/upgradeManager.ts:runManagementCommand (L1058)` |
+| **REQ-188** | `src/utils/upgradeManager.ts:runUpgradeCommand (L992)` |
+| **REQ-189** | `src/utils/upgradeManager.ts:buildDevelopUpgradeCommand (L150)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L992)` |
+| **REQ-190** | `src/utils/upgradeManager.ts:buildDevelopUpgradeCommand (L150)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L992)` |
+| **REQ-192** | `src/utils/upgradeManager.ts:renderVersionReportLine (L891)`, `src/utils/upgradeManager.ts:runVersionCommand (L945)` |
+| **REQ-193** | `src/utils/cliSettings.ts:CliSettings (L49)`, `src/utils/configSchema.ts (file)`, `src/utils/configSchema.ts:ConfigParameterType (L31)`, `src/utils/configSchema.ts:ConfigDocument (L39)`, `src/utils/configSchema.ts:ConfigParameter (L56)`, `src/utils/configSchema.ts:ConfigSection (L70)` |
+| **REQ-194** | `src/utils/configCli.ts:runConfigGetCommand (L341)`, `src/utils/configSchema.ts (file)`, `src/utils/configSchema.ts:ConfigPathOperation (L178)`, `src/utils/configSchema.ts:ConfigPathTarget (L186)`, `src/utils/configSchema.ts:parseConfigPath (L274)` |
+| **REQ-195** | `src/utils/configSchema.ts:ConfigPathResult (L199)`, `src/utils/configSchema.ts:parseConfigPath (L274)` |
+| **REQ-199** | `src/utils/cliSettings.ts:bootstrapCliSettings (L223)`, `src/utils/configCli.ts (file)`, `src/utils/configCli.ts:ConfigCommandOptions (L100)`, `src/utils/configCli.ts:loadConfigurationForRead (L224)`, `src/utils/configCli.ts:loadConfigurationForWrite (L245)`, `src/utils/configCli.ts:runConfigPrintRawCommand (L313)` |
+| **REQ-200** | `src/utils/configCli.ts (file)`, `src/utils/configCli.ts:runConfigPrintCommand (L278)`, `src/utils/configView.ts (file)`, `src/utils/configView.ts:buildPrintSectionNode (L93)`, `src/utils/configView.ts:buildConfigPrintView (L253)` |
+| **REQ-201** | `src/utils/configCli.ts:runConfigPrintCommand (L278)`, `src/utils/configView.ts (file)`, `src/utils/configView.ts:buildConfigInfoView (L290)` |
+| **REQ-202** | `src/utils/configCli.ts:ConfigOutputStream (L80)`, `src/utils/configCli.ts:runConfigPrintRawCommand (L313)` |
+| **REQ-203** | `src/utils/configCli.ts:runConfigGetCommand (L341)`, `src/utils/configSchema.ts:readConfigValue (L503)` |
+| **REQ-204** | `src/utils/configCli.ts:runConfigSetCommand (L370)`, `src/utils/configSchema.ts:ConfigMutationResult (L219)`, `src/utils/configSchema.ts:parseConfigInput (L414)`, `src/utils/configSchema.ts:validateConfigDocument (L444)`, `src/utils/configSchema.ts:applyConfigSet (L527)` |
+| **REQ-205** | `src/utils/configCli.ts:runConfigUnsetCommand (L404)`, `src/utils/configSchema.ts:ConfigMutationResult (L219)`, `src/utils/configSchema.ts:applyConfigUnset (L572)` |
+| **REQ-206** | `src/utils/cliSettings.ts:readCliSettingsDocument (L185)`, `src/utils/cliSettings.ts:saveCliSettings (L304)`, `src/utils/configCli.ts:loadConfigurationForWrite (L245)`, `src/utils/configCli.ts:runConfigSetCommand (L370)`, `src/utils/configCli.ts:runConfigUnsetCommand (L404)`, `src/utils/configSchema.ts:ConfigParseResult (L209)`, `src/utils/configSchema.ts:validateConfigValue (L325)`, `src/utils/configSchema.ts:parseConfigInput (L414)`, `src/utils/configSchema.ts:validateConfigDocument (L444)`, `src/utils/configSchema.ts:applyConfigSet (L527)` |
+| **REQ-207** | `src/utils/configCli.ts:runConfigSetCommand (L370)`, `src/utils/configCli.ts:runConfigUnsetCommand (L404)`, `src/utils/configSchema.ts:ConfigPathTarget (L186)`, `src/utils/configSchema.ts:ConfigMutationResult (L219)` |
+| **REQ-208** | `src/utils/configCli.ts (file)`, `src/utils/configCli.ts:ConfigCommandParse (L69)`, `src/utils/configCli.ts:ConfigCommandStreams (L89)`, `src/utils/configCli.ts:parseConfigCommand (L152)`, `src/utils/configCli.ts:reportConfigFailure (L210)`, `src/utils/configCli.ts:runConfigGetCommand (L341)`, `src/utils/configCli.ts:runConfigCommandInvocation (L437)`, `src/utils/configCli.ts:runConfigCommandIfMatched (L467)`, `src/utils/configView.ts:ConfigViewResult (L41)` |
+| **REQ-209** | `src/utils/configCli.ts:runConfigPrintCommand (L278)`, `src/utils/configRenderer.ts (file)`, `src/utils/configRenderer.ts:ConfigRenderNode (L33)`, `src/utils/configRenderer.ts:emitConfigNode (L230)`, `src/utils/configRenderer.ts:renderConfigTree (L260)` |
+| **REQ-210** | `src/utils/configRenderer.ts (file)`, `src/utils/configRenderer.ts:ConfigDetail (L23)`, `src/utils/configRenderer.ts:ConfigRenderNode (L33)`, `src/utils/configRenderer.ts:escapeDetailText (L129)`, `src/utils/configRenderer.ts:emitConfigNode (L230)`, `src/utils/configRenderer.ts:renderConfigTree (L260)`, `src/utils/configView.ts:sectionHeading (L78)` |
+| **REQ-211** | `src/utils/configSchema.ts:ConfigSection (L70)`, `src/utils/configView.ts:sectionHeading (L78)`, `src/utils/configView.ts:buildInfoSectionNode (L193)` |
+| **REQ-212** | `src/utils/configCli.ts:runConfigPrintCommand (L278)`, `src/utils/configRenderer.ts:renderConfigTree (L260)`, `src/utils/configView.ts:buildConfigPrintView (L253)`, `src/utils/configView.ts:buildConfigInfoView (L290)` |
+| **REQ-213** | `src/utils/configSchema.ts:formatConfigDisplayValue (L245)`, `src/utils/configView.ts:buildPrintSectionNode (L93)`, `src/utils/configView.ts:buildPrintParameterNode (L118)` |
+| **REQ-215** | `src/utils/configSchema.ts:ConfigParameter (L56)`, `src/utils/configSchema.ts:describeConfigType (L259)`, `src/utils/configView.ts:quoteShellLiteral (L55)`, `src/utils/configView.ts:enabledToolsAllowedValuesTable (L148)`, `src/utils/configView.ts:logLevelAllowedValuesTable (L166)`, `src/utils/configView.ts:buildInfoSectionNode (L193)`, `src/utils/configView.ts:buildInfoParameterNode (L215)` |
+| **REQ-217** | `src/utils/configRenderer.ts (file)`, `src/utils/configRenderer.ts:ConfigTable (L46)`, `src/utils/configRenderer.ts:codePointWidth (L76)`, `src/utils/configRenderer.ts:displayWidth (L111)`, `src/utils/configRenderer.ts:escapeDetailText (L129)`, `src/utils/configRenderer.ts:padCell (L158)`, `src/utils/configRenderer.ts:renderConfigTable (L178)`, `src/utils/configRenderer.ts:asConfigTableDetail (L282)`, `src/utils/configView.ts:buildInfoParameterNode (L215)` |
+| **REQ-218** | `src/utils/configRenderer.ts:ConfigTable (L46)`, `src/utils/configRenderer.ts:renderConfigTable (L178)`, `src/utils/configRenderer.ts:asConfigTableDetail (L282)`, `src/utils/configSchema.ts:formatConfigDisplayValue (L245)`, `src/utils/configView.ts:buildPrintParameterNode (L118)` |
+| **REQ-219** | `src/utils/configCli.ts:reportConfigFailure (L210)` |
+| **REQ-222** | `src/utils/configCli.ts:createConfigSchemaContext (L136)`, `src/utils/configSchema.ts:ConfigSchemaContext (L169)`, `src/utils/configSchema.ts:validateConfigValue (L325)`, `src/utils/configView.ts:enabledToolsAllowedValuesTable (L148)`, `src/utils/configView.ts:logLevelAllowedValuesTable (L166)`, `src/utils/configView.ts:buildInfoParameterNode (L215)`, `src/utils/logger.ts:LogLevel (L28)`, `src/utils/logger.ts:isLogLevel (L100)` |
+| **REQ-223** | `src/utils/configCli.ts (file)` |
+| **REQ-224** | `src/cli.ts:wrapHelpText (L991)`, `src/cli.ts:formatHelpEntry (L1031)` |
+| **REQ-225** | `src/utils/upgradeManager.ts:buildDevelopUpgradeCommand (L150)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L992)` |
+| **REQ-226** | `src/utils/upgradeManager.ts:GlobalPackageTreeFs (L435)`, `src/utils/upgradeManager.ts:resolveGlobalPackageDir (L655)`, `src/utils/upgradeManager.ts:purgeGlobalPackageTree (L698)`, `src/utils/upgradeManager.ts:runPackageUpdateCommand (L807)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L992)` |
+| **REQ-227** | `src/utils/upgradeManager.ts:resolveGlobalPackageDir (L655)`, `src/utils/upgradeManager.ts:purgeGlobalPackageTree (L698)`, `src/utils/upgradeManager.ts:runPackageUpdateCommand (L807)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L992)` |
+| **REQ-228** | `src/utils/upgradeManager.ts:runCapturedPackageManagerCommand (L748)` |
+| **REQ-229** | `src/utils/upgradeManager.ts:runPackageUpdateCommand (L807)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L992)` |
+| **REQ-242** | `src/utils/configRenderer.ts:renderConfigTable (L178)` |
+| **REQ-243** | `src/utils/configRenderer.ts:renderConfigTable (L178)` |
+| **REQ-245** | `src/index.ts (file)`, `src/utils/logger.ts (file)`, `src/utils/logger.ts:LogLevel (L28)`, `src/utils/logger.ts:LoggerStream (L34)`, `src/utils/logger.ts:LoggerConfig (L44)`, `src/utils/logger.ts:maskSecret (L83)`, `src/utils/logger.ts:isLogLevel (L100)`, `src/utils/logger.ts:isJournalActive (L119)`, `src/utils/logger.ts:sanitizeLogText (L137)`, `src/utils/logger.ts:emit (L159)` |
+| **REQ-246** | `src/core/BaseMcpServer.ts:startHttpServer (L185)`, `src/core/BaseMcpServer.ts:stopHttpServer (L349)` |
+| **REQ-247** | `src/core/BaseMcpServer.ts:waitForRequestDrain (L145)`, `src/core/BaseMcpServer.ts:startHttpServer (L185)`, `src/core/BaseMcpServer.ts:stopHttpServer (L349)` |
+| **REQ-248** | `src/cli.ts:buildServerCommandOptions (L1116)`, `src/cli.ts:runServerCommand (L1165)`, `src/utils/serviceRuntime.ts (file)`, `src/utils/serviceRuntime.ts:startServiceRuntime (L125)` |
+| **REQ-249** | `src/utils/serviceRuntime.ts (file)`, `src/utils/serviceRuntime.ts:startServiceRuntime (L125)`, `src/utils/serviceUpdater.ts:stop (L243)` |
+| **REQ-250** | `src/utils/cliSettings.ts:readCliSettingsDocument (L185)`, `src/utils/configSchema.ts:validateConfigDocument (L444)`, `src/utils/serviceRuntime.ts (file)`, `src/utils/serviceRuntime.ts:startServiceRuntime (L125)` |
+| **REQ-251** | `src/core/BaseMcpServer.ts:updateTools (L65)`, `src/utils/serviceRuntime.ts (file)`, `src/utils/serviceRuntime.ts:startServiceRuntime (L125)`, `src/utils/serviceUpdater.ts:reconfigure (L256)` |
+| **REQ-252** | `src/utils/serviceRuntime.ts (file)`, `src/utils/serviceRuntime.ts:startServiceRuntime (L125)` |
+| **REQ-253** | `src/utils/serviceManager.ts (file)`, `src/utils/serviceManager.ts:ServiceUnitOptions (L53)`, `src/utils/serviceManager.ts:ServiceCommandOptions (L72)`, `src/utils/serviceManager.ts:resolveServiceUnitPath (L98)`, `src/utils/serviceManager.ts:resolveDefaultCliEntryPath (L111)`, `src/utils/serviceManager.ts:buildServicePathEnv (L150)`, `src/utils/serviceManager.ts:resolveKillBinary (L172)`, `src/utils/serviceManager.ts:renderServiceUnit (L195)`, `src/utils/serviceManager.ts:writeServiceUnitAtomic (L241)`, `src/utils/serviceManager.ts:runSystemctl (L272)`, `src/utils/serviceManager.ts:runServiceCommand (L321)` |
+| **REQ-254** | `src/utils/serviceManager.ts (file)`, `src/utils/serviceManager.ts:ServiceAction (L34)`, `src/utils/serviceManager.ts:ServiceCommandOptions (L72)`, `src/utils/serviceManager.ts:runSystemctl (L272)`, `src/utils/serviceManager.ts:runServiceCommand (L321)` |
+| **REQ-255** | `src/utils/serviceUpdater.ts (file)`, `src/utils/serviceUpdater.ts:ServiceUpdater (L194)`, `src/utils/serviceUpdater.ts:start (L221)`, `src/utils/serviceUpdater.ts:stop (L243)`, `src/utils/serviceUpdater.ts:reconfigure (L256)`, `src/utils/serviceUpdater.ts:checkOnce (L296)` |
+| **REQ-256** | `src/utils/serviceUpdater.ts (file)`, `src/utils/serviceUpdater.ts:resolveGlobalPackageDirAsync (L154)`, `src/utils/serviceUpdater.ts:ServiceUpdater (L194)`, `src/utils/serviceUpdater.ts:checkOnce (L296)` |
+| **REQ-257** | `src/utils/serviceUpdater.ts (file)`, `src/utils/serviceUpdater.ts:runAsyncPackageCommand (L110)`, `src/utils/serviceUpdater.ts:ServiceUpdater (L194)`, `src/utils/serviceUpdater.ts:checkOnce (L296)` |
+| **REQ-258** | `src/utils/serviceUpdater.ts (file)`, `src/utils/serviceUpdater.ts:ServiceUpdater (L194)`, `src/utils/serviceUpdater.ts:checkOnce (L296)` |
+| **REQ-259** | `src/utils/serviceUpdater.ts (file)`, `src/utils/serviceUpdater.ts:ServiceUpdater (L194)`, `src/utils/serviceUpdater.ts:checkOnce (L296)` |

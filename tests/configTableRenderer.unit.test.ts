@@ -4,8 +4,8 @@
  * characters align by terminal display width, that wide and combining characters
  * are measured correctly, that control characters are escaped instead of
  * breaking the layout, and that empty collections render no table at all
- * (TST-027). Deterministic by construction: pure functions only.
- * @satisfies REQ-217, REQ-218, TST-027
+ * (TST-027, TST-039). Deterministic by construction: pure functions only.
+ * @satisfies REQ-217, REQ-218, REQ-242, REQ-243, TST-027, TST-039
  */
 
 import assert from "node:assert/strict";
@@ -24,7 +24,6 @@ import type { ConfigSchemaContext } from "../src/utils/configSchema.js";
 
 /** @brief Schema context used to render the real `--info` tables. */
 const CONTEXT: ConfigSchemaContext = {
-  cliNames: ["antigravity", "claude", "codex", "copilot", "openclaw", "opencode", "pi"],
   toolNames: ["maps_geocode", "maps_search_places"],
 };
 
@@ -72,7 +71,8 @@ function analyzeLine(line: string): { separators: number[]; width: number; edges
 /**
  * @brief Validates every box-drawing table inside rendered lines.
  * @details Asserts consistent column counts, identical separator offsets across
- * all border and data lines, shared first/last border characters, and that each
+ * all border and data lines, shared first/last border characters, rounded-corner
+ * borders with `╞═╪═╡` header separator (REQ-242, REQ-243), and that each
  * physical table line starts with the owning detail prefix (REQ-217).
  * @param lines {string[]} Rendered output lines.
  * @param label {string} Diagnostic label of the rendered output.
@@ -109,6 +109,7 @@ function validateTables(lines: string[], label: string): number {
       assert.ok(["╮", "╡", "╯", "│"].includes(entry.edges[1]), `${label}: malformed right border`);
     }
     assert.ok(block[0].startsWith("╭") && block[0].endsWith("╮"), `${label}: malformed top border`);
+    assert.ok(block[2].startsWith("╞") && block[2].endsWith("╡"), `${label}: malformed header separator`);
     assert.ok(block[block.length - 1].startsWith("╰") && block[block.length - 1].endsWith("╯"), `${label}: malformed bottom border`);
     assert.equal(displayWidth(block[0]), displayWidth(block[block.length - 1]), `${label}: border widths must match`);
     tables += 1;
@@ -128,17 +129,17 @@ test("test_config_table_renderer_emits_rectangular_borders_padded_on_both_sides"
   const table: ConfigTable = {
     headers: ["Idx", "Value"],
     rows: [
-      ["0", '"pi"'],
-      ["1", '"claude"'],
+      ["0", '"debug"'],
+      ["1", '"info"'],
     ],
   };
   assert.deepEqual(renderConfigTable(table), [
-    "╭─────┬──────────╮",
-    "│ Idx │ Value    │",
-    "╞═════╪══════════╡",
-    '│ 0   │ "pi"     │',
-    '│ 1   │ "claude" │',
-    "╰─────┴──────────╯",
+    "╭─────┬─────────╮",
+    "│ Idx │ Value   │",
+    "╞═════╪═════════╡",
+    '│ 0   │ "debug" │',
+    '│ 1   │ "info"  │',
+    "╰─────┴─────────╯",
   ]);
 });
 
@@ -182,13 +183,16 @@ test("test_config_info_tables_are_rectangular_and_anchored_to_their_owner", () =
   const view = buildConfigInfoView(CONTEXT);
   assert.ok(view.ok);
   const lines = renderConfigTree(view.root);
+  // Two Allowed Values tables: enabledTools and logLevel.
   assert.equal(validateTables(lines, "info view"), 2);
 
-  const enabledRows = lines.filter(
-    (line) => line.startsWith("    │   │ ") && line.includes('--set Settings:enabled:+ "')
+  const toolRows = lines.filter(
+    (line) => line.startsWith("    │   │ ") && line.includes("registered MCP tool")
   );
-  assert.equal(enabledRows.length, CONTEXT.cliNames.length);
-  for (const row of enabledRows) {
-    assert.ok(row.startsWith("    │   │ "), `enabled table rows must carry the owner detail prefix: ${row}`);
-  }
+  assert.equal(toolRows.length, CONTEXT.toolNames.length);
+
+  const logLevelRows = lines.filter(
+    (line) => line.startsWith("        │ ") && (line.includes("debug") || line.includes("info") || line.includes("warn") || line.includes("error"))
+  );
+  assert.ok(logLevelRows.length >= 4, "logLevel table rows must carry the terminal owner indent");
 });

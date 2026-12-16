@@ -8,12 +8,13 @@
  * `Settings` so every consumer (path resolution, `--print`, `--info`, `--get`,
  * `--set`, `--unset`, and the CLI help) reads the same node set (REQ-193,
  * REQ-220). Sections and parameters are declared in the on-disk key order
- * (`enabled`, `apiKey`, `autoUpdate`, `enabledTools`, `host`, `port`).
+ * (`apiKey`, `autoUpdate`, `autoUpdateIntervalMinutes`, `enabledTools`, `host`,
+ * `port`, `logLevel`).
  * @note Pure module: no filesystem, network, or process access.
  * @satisfies DES-025, DES-029, REQ-193, REQ-194
  */
 
-import { resolveCliTarget } from "./cliTargets.js";
+import { LOG_LEVELS, isLogLevel, type LogLevel } from "./logger.js";
 
 /**
  * @brief Virtual display root label of every rendered configuration tree.
@@ -24,27 +25,25 @@ import { resolveCliTarget } from "./cliTargets.js";
 export const CONFIG_ROOT_LABEL = "Application_Configuration";
 
 /**
- * @brief Scalar/collection type tag of one configuration parameter.
- * @details `StringArray` models a primitive array of strings addressed by
- * `:<Idx>`, `:+`, `:append`, and `:insert:<Idx>` (REQ-198).
- * @satisfies DES-025, REQ-198
+ * @brief Scalar type tag of one configuration parameter.
+ * @satisfies DES-025, REQ-193
  */
-export type ConfigParameterType = "String" | "Boolean" | "Integer" | "StringArray";
+export type ConfigParameterType = "String" | "Boolean" | "Integer";
 
 /**
  * @brief Typed configuration document persisted at the settings path.
  * @details Mirrors the DES-018 JSON shape exactly; every field is required and
- * carries a schema default. `enabled` element order is the persistence order of
- * enabled CLI agents (REQ-221).
- * @satisfies DES-018, DES-025, REQ-193
+ * carries a schema default (DES-018, DES-024, DES-025, REQ-193).
+ * @satisfies DES-018, DES-024, DES-025, REQ-193
  */
 export interface ConfigDocument {
-  enabled: string[];
   apiKey: string;
   autoUpdate: boolean;
+  autoUpdateIntervalMinutes: number;
   enabledTools: string;
   host: string;
   port: number;
+  logLevel: LogLevel;
 }
 
 /**
@@ -59,7 +58,7 @@ export interface ConfigParameter {
   readonly type: ConfigParameterType;
   readonly constraints: string;
   readonly description: string;
-  readonly example: string | boolean | number | readonly string[];
+  readonly example: string | boolean | number;
 }
 
 /**
@@ -86,13 +85,6 @@ export const CONFIG_SECTION: ConfigSection = {
   description: "Persisted mcp-google-api configuration",
   parameters: [
     {
-      token: "enabled",
-      type: "StringArray",
-      constraints: "CLI names",
-      description: "CLI agents receiving MCP server registration",
-      example: ["pi"],
-    },
-    {
       token: "apiKey",
       type: "String",
       constraints: "any string",
@@ -103,8 +95,15 @@ export const CONFIG_SECTION: ConfigSection = {
       token: "autoUpdate",
       type: "Boolean",
       constraints: "true or false",
-      description: "Automatic npm update check at server startup",
+      description: "Automatic npm update check (startup and periodic service updates)",
       example: false,
+    },
+    {
+      token: "autoUpdateIntervalMinutes",
+      type: "Integer",
+      constraints: "1-1440",
+      description: "Periodic service auto-update check interval in minutes",
+      example: 15,
     },
     {
       token: "enabledTools",
@@ -127,6 +126,13 @@ export const CONFIG_SECTION: ConfigSection = {
       description: "HTTP listen port",
       example: 3100,
     },
+    {
+      token: "logLevel",
+      type: "String",
+      constraints: "debug, info, warn, or error",
+      description: "Diagnostic log verbosity level",
+      example: "debug",
+    },
   ],
 };
 
@@ -141,50 +147,46 @@ export const CONFIG_SECTIONS: readonly ConfigSection[] = [CONFIG_SECTION];
  * @brief Schema defaults of every configuration field.
  * @details Single source of truth for load-time defaults, `--unset` restores,
  * and `--print` `(default)` status (DES-025, REQ-205, REQ-213). Values match
- * DES-018.
- * @satisfies DES-018, DES-025, REQ-205
+ * DES-018 and DES-024.
+ * @satisfies DES-018, DES-024, DES-025, REQ-205
  */
 export const CONFIG_DEFAULTS: ConfigDocument = {
-  enabled: [],
   apiKey: "",
   autoUpdate: true,
+  autoUpdateIntervalMinutes: 5,
   enabledTools: "*",
   host: "127.0.0.1",
   port: 3000,
+  logLevel: "info",
 };
 
 /**
  * @brief Runtime registry inputs required by constraint validation.
- * @details `cliNames` lists the supported CLI agents (REQ-110, REQ-221);
- * `toolNames` lists the registered MCP tool names (PRJ-001, REQ-222). Injected
- * by the caller so this module stays free of registry/model imports.
- * @satisfies REQ-221, REQ-222
+ * @details `toolNames` lists the registered MCP tool names (PRJ-001, REQ-222).
+ * Injected by the caller so this module stays free of registry/model imports.
+ * @satisfies REQ-222
  */
 export interface ConfigSchemaContext {
-  readonly cliNames: readonly string[];
   readonly toolNames: readonly string[];
 }
 
 /**
  * @brief Address form of one resolved canonical configuration path.
- * @details `value` addresses a section or a whole parameter; `index` a single
- * array element; `append`/`insert` are write-only operations (REQ-198).
- * @satisfies DES-025, REQ-194, REQ-198
+ * @details `value` addresses a section or a whole scalar parameter (REQ-194).
+ * @satisfies DES-025, REQ-194
  */
-export type ConfigPathOperation = "value" | "index" | "append" | "insert";
+export type ConfigPathOperation = "value";
 
 /**
  * @brief Resolved target of one canonical configuration path.
- * @details `parameter` is absent for a section target; `index` is present for
- * `index` and `insert` operations; `canonicalPath` echoes the normalized path
- * used in confirmations and diagnostics (REQ-207).
+ * @details `parameter` is absent for a section target; `canonicalPath` echoes
+ * the normalized path used in confirmations and diagnostics (REQ-207).
  * @satisfies DES-025, REQ-194, REQ-207
  */
 export interface ConfigPathTarget {
   readonly section: ConfigSection;
   readonly parameter?: ConfigParameter;
   readonly operation: ConfigPathOperation;
-  readonly index?: number;
   readonly canonicalPath: string;
 }
 
@@ -233,7 +235,7 @@ export function formatConfigPath(section: ConfigSection, parameter: ConfigParame
 /**
  * @brief Encodes one configuration value for human-readable display.
  * @details Strings become JSON-quoted strings (so newlines render as `\n`),
- * booleans/numbers JSON literals, arrays/objects JSON text (REQ-213, REQ-218).
+ * booleans/numbers JSON literals, objects JSON text (REQ-213, REQ-218).
  * Never masks or truncates the value (REQ-218).
  * @param value {unknown} Typed configuration value.
  * @return {string} Single-line display encoding.
@@ -259,39 +261,15 @@ export function describeConfigType(parameter: ConfigParameter): string {
 }
 
 /**
- * @brief Parses one non-negative array index token.
- * @details Accepts only a decimal non-negative integer (REQ-196); rejects
- * negatives, fractions, empty tokens, and non-numeric text with an English
- * diagnostic naming the owning path (REQ-195).
- * @param token {string} Raw path segment.
- * @param ownerPath {string} Canonical path of the owning array parameter.
- * @return {number | string} Parsed index, or the diagnostic message.
- * @note Complexity O(n) in token length. Pure.
- * @satisfies REQ-195, REQ-196
- */
-function parseIndexToken(token: string, ownerPath: string): number | string {
-  if (!/^\d+$/.test(token)) {
-    return `"${token}" is not a valid array index for ${ownerPath}; expected a non-negative decimal index (0..len-1), ":+" to append, or ":insert:<Idx>" to insert`;
-  }
-  const index = Number(token);
-  if (!Number.isSafeInteger(index)) {
-    return `array index "${token}" for ${ownerPath} is out of the supported integer range`;
-  }
-  return index;
-}
-
-/**
  * @brief Resolves a canonical colon-separated configuration path.
- * @details Grammar: `Settings`, `Settings:<Parameter>`, and for the
- * `StringArray` parameter `Settings:enabled:<Idx>`, `Settings:enabled:+`,
- * `Settings:enabled:append`, `Settings:enabled:insert:<Idx>` (REQ-194,
- * REQ-198). Tokens are case-sensitive and matched against the schema only,
- * never against rendered labels (REQ-194). Unresolvable tokens yield an
- * English diagnostic listing the valid alternatives (REQ-195).
+ * @details Grammar: `Settings` or `Settings:<Parameter>` (REQ-194). Tokens are
+ * case-sensitive and matched against the schema only, never against rendered
+ * labels (REQ-194). Unresolvable tokens or extra path segments yield an English
+ * diagnostic listing the valid alternatives (REQ-195).
  * @param path {string} Raw path argument from the command line.
  * @return {ConfigPathResult} Resolved target, or the diagnostic message.
  * @note Complexity O(sections * parameters). Pure.
- * @satisfies REQ-194, REQ-195, REQ-198
+ * @satisfies REQ-194, REQ-195
  */
 export function parseConfigPath(path: string): ConfigPathResult {
   const raw = (path ?? "").trim();
@@ -325,84 +303,24 @@ export function parseConfigPath(path: string): ConfigPathResult {
   if (tokens.length === 2) {
     return { ok: true, target: { section, parameter, operation: "value", canonicalPath: ownerPath } };
   }
-  if (parameter.type !== "StringArray") {
-    return {
-      ok: false,
-      error: `${ownerPath} is a ${parameter.type} parameter and accepts no further path segments`,
-    };
-  }
-  const operation = tokens[2];
-  if (operation === "+" || operation === "append") {
-    if (tokens.length !== 3) {
-      return { ok: false, error: `${ownerPath}:${operation} accepts no further path segments` };
-    }
-    return {
-      ok: true,
-      target: { section, parameter, operation: "append", canonicalPath: `${ownerPath}:${operation}` },
-    };
-  }
-  if (operation === "insert") {
-    if (tokens.length !== 4) {
-      return { ok: false, error: `insert requires exactly one index: ${ownerPath}:insert:<Idx>` };
-    }
-    const index = parseIndexToken(tokens[3], ownerPath);
-    if (typeof index === "string") {
-      return { ok: false, error: index };
-    }
-    return {
-      ok: true,
-      target: { section, parameter, operation: "insert", index, canonicalPath: `${ownerPath}:insert:${index}` },
-    };
-  }
-  if (tokens.length !== 3) {
-    return { ok: false, error: `${ownerPath}:<Idx> accepts no further path segments` };
-  }
-  const index = parseIndexToken(operation, ownerPath);
-  if (typeof index === "string") {
-    return { ok: false, error: index };
-  }
   return {
-    ok: true,
-    target: { section, parameter, operation: "index", index, canonicalPath: `${ownerPath}:${index}` },
+    ok: false,
+    error: `${ownerPath} is a ${parameter.type} parameter and accepts no further path segments`,
   };
 }
 
 /**
- * @brief Builds the out-of-range diagnostic of one array index path.
- * @details Names the full path, the rejected index, the valid range, and the
- * `:+` append alternative (REQ-197).
- * @param ownerPath {string} Canonical path of the owning array parameter.
- * @param index {number} Rejected index.
- * @param length {number} Current array length.
- * @param allowEnd {boolean} True for insertion, where `Idx == length` is valid.
- * @return {string} English diagnostic message.
- * @note Complexity O(1). Pure.
- * @satisfies REQ-197
- */
-export function describeIndexRangeError(
-  ownerPath: string,
-  index: number,
-  length: number,
-  allowEnd: boolean
-): string {
-  const upper = allowEnd ? length : length - 1;
-  const range = length === 0 && !allowEnd ? "none (the list is empty)" : `0..${upper}`;
-  return `${ownerPath}: index ${index} is out of range; valid indices: ${range}; append with --set ${ownerPath}:+ <value>`;
-}
-
-/**
  * @brief Validates one candidate value against its parameter constraints.
- * @details Enforces the `enabled` CLI-name allowlist with canonical lowercase
- * normalization and duplicate rejection (REQ-221), the `enabledTools`
- * `*`/comma-list tool registry constraint (REQ-222), the `port` integer range
- * (REQ-222), the non-empty `host` constraint, the boolean `autoUpdate`
- * constraint, and the plain-string `apiKey` constraint (REQ-193).
+ * @details Enforces the `enabledTools` `*`/comma-list tool registry constraint,
+ * `port` integer range 1..65535, `autoUpdateIntervalMinutes` integer range
+ * 1..1440, `logLevel` enum (`debug|info|warn|error`), non-empty `host`,
+ * boolean `autoUpdate`, and plain-string `apiKey` (REQ-193, REQ-206, REQ-222).
  * @param parameter {ConfigParameter} Addressed parameter.
  * @param value {unknown} Candidate typed value.
- * @param context {ConfigSchemaContext} Supported CLI and tool name registries.
- * @return {{ ok: true; value: unknown } | { ok: false; error: string }} Normalized value or diagnostic.
+ * @param context {ConfigSchemaContext} Registered MCP tool name registry.
+ * @return {ConfigParseResult<unknown>} Normalized value or diagnostic.
  * @note Complexity O(n) in list length. Pure.
- * @satisfies REQ-206, REQ-221, REQ-222
+ * @satisfies REQ-206, REQ-222
  */
 export function validateConfigValue(
   parameter: ConfigParameter,
@@ -410,30 +328,6 @@ export function validateConfigValue(
   context: ConfigSchemaContext
 ): ConfigParseResult<unknown> {
   switch (parameter.token) {
-    case "enabled": {
-      if (!Array.isArray(value)) {
-        return { ok: false, error: `must be a JSON array of CLI names, received ${formatConfigDisplayValue(value)}` };
-      }
-      const result: string[] = [];
-      for (const item of value) {
-        if (typeof item !== "string") {
-          return { ok: false, error: `entry ${formatConfigDisplayValue(item)} is not a string` };
-        }
-        const target = resolveCliTarget(item);
-        if (target === undefined && !context.cliNames.includes(item.trim().toLowerCase())) {
-          return {
-            ok: false,
-            error: `entry "${item}" is not a supported CLI name; supported names: ${context.cliNames.join(", ")}`,
-          };
-        }
-        const canonical = target?.id ?? item.trim().toLowerCase();
-        if (result.includes(canonical)) {
-          return { ok: false, error: `entry "${canonical}" is duplicated` };
-        }
-        result.push(canonical);
-      }
-      return { ok: true, value: result };
-    }
     case "apiKey": {
       if (typeof value !== "string") {
         return { ok: false, error: `must be a string, received ${formatConfigDisplayValue(value)}` };
@@ -443,6 +337,12 @@ export function validateConfigValue(
     case "autoUpdate": {
       if (typeof value !== "boolean") {
         return { ok: false, error: `must be the JSON boolean true or false, received ${formatConfigDisplayValue(value)}` };
+      }
+      return { ok: true, value };
+    }
+    case "autoUpdateIntervalMinutes": {
+      if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 1440) {
+        return { ok: false, error: `must be an integer in 1..1440, received ${formatConfigDisplayValue(value)}` };
       }
       return { ok: true, value };
     }
@@ -482,6 +382,16 @@ export function validateConfigValue(
       }
       return { ok: true, value };
     }
+    case "logLevel": {
+      if (typeof value !== "string") {
+        return { ok: false, error: `must be one of ${LOG_LEVELS.join(", ")}, received ${formatConfigDisplayValue(value)}` };
+      }
+      const normalized = value.trim().toLowerCase();
+      if (!isLogLevel(normalized)) {
+        return { ok: false, error: `must be one of ${LOG_LEVELS.join(", ")}, received ${formatConfigDisplayValue(value)}` };
+      }
+      return { ok: true, value: normalized };
+    }
     default: {
       return { ok: false, error: `unsupported configuration parameter "${String(parameter.token)}"` };
     }
@@ -493,10 +403,10 @@ export function validateConfigValue(
  * @details String parameters take the raw argument verbatim (`apiKey` may be
  * empty); every other type requires a valid JSON literal, so numbers and
  * booleans stay typed and malformed JSON fails without mutation (REQ-204,
- * REQ-206). A `StringArray` parameter requires a JSON array.
+ * REQ-206).
  * @param parameter {ConfigParameter} Addressed parameter.
  * @param raw {string} Raw argument text.
- * @param context {ConfigSchemaContext} Supported CLI and tool name registries.
+ * @param context {ConfigSchemaContext} Registered MCP tool name registry.
  * @return {ConfigParseResult<unknown>} Parsed and validated value, or diagnostic.
  * @note Complexity O(n) in argument length. Pure.
  * @satisfies REQ-204, REQ-206
@@ -513,33 +423,10 @@ export function parseConfigInput(
   try {
     parsed = JSON.parse(raw);
   } catch {
-    const expected = parameter.type === "Boolean" ? "the JSON boolean true or false" : parameter.type === "Integer" ? "a JSON integer" : "a JSON array of CLI names";
+    const expected = parameter.type === "Boolean" ? "the JSON boolean true or false" : "a JSON integer";
     return { ok: false, error: `${parameter.token} expects ${expected}, received malformed JSON ${formatConfigDisplayValue(raw)}` };
   }
   return validateConfigValue(parameter, parsed, context);
-}
-
-/**
- * @brief Parses one raw `--set` argument as a single array element.
- * @details Used by `:+`, `:append`, `:insert:<Idx>`, and `:<Idx>` so a single
- * item is supplied per operation rather than an array (REQ-216).
- * @param parameter {ConfigParameter} Addressed `StringArray` parameter.
- * @param raw {string} Raw argument text carrying exactly one CLI name.
- * @param context {ConfigSchemaContext} Supported CLI and tool name registries.
- * @return {ConfigParseResult<string>} Canonical element, or diagnostic.
- * @note Complexity O(n). Pure.
- * @satisfies REQ-216, REQ-221
- */
-export function parseConfigItem(
-  parameter: ConfigParameter,
-  raw: string,
-  context: ConfigSchemaContext
-): ConfigParseResult<string> {
-  const validated = validateConfigValue(parameter, [raw], context);
-  if (!validated.ok) {
-    return { ok: false, error: validated.error };
-  }
-  return { ok: true, value: (validated.value as string[])[0] };
 }
 
 /**
@@ -547,12 +434,12 @@ export function parseConfigItem(
  * @details Reads every schema field, applies the schema default when the key is
  * absent, validates each value, and returns a normalized typed document. Unknown
  * keys are not part of the schema and are dropped on the next persistence
- * (REQ-206). Diagnostics name the offending canonical path.
+ * (REQ-206, REQ-250). Diagnostics name the offending canonical path.
  * @param document {unknown} Parsed JSON document.
- * @param context {ConfigSchemaContext} Supported CLI and tool name registries.
+ * @param context {ConfigSchemaContext} Registered MCP tool name registry.
  * @return {ConfigParseResult<ConfigDocument>} Normalized document, or diagnostic.
  * @note Complexity O(parameters * value size). Pure.
- * @satisfies REQ-204, REQ-206
+ * @satisfies REQ-204, REQ-206, REQ-250
  */
 export function validateConfigDocument(
   document: unknown,
@@ -563,12 +450,13 @@ export function validateConfigDocument(
   }
   const record = document as Record<string, unknown>;
   const settings: ConfigDocument = {
-    enabled: [...CONFIG_DEFAULTS.enabled],
     apiKey: CONFIG_DEFAULTS.apiKey,
     autoUpdate: CONFIG_DEFAULTS.autoUpdate,
+    autoUpdateIntervalMinutes: CONFIG_DEFAULTS.autoUpdateIntervalMinutes,
     enabledTools: CONFIG_DEFAULTS.enabledTools,
     host: CONFIG_DEFAULTS.host,
     port: CONFIG_DEFAULTS.port,
+    logLevel: CONFIG_DEFAULTS.logLevel,
   };
   for (const section of CONFIG_SECTIONS) {
     for (const parameter of section.parameters) {
@@ -587,31 +475,30 @@ export function validateConfigDocument(
 /**
  * @brief Copies a configuration document into a mutable independent object.
  * @param settings {ConfigDocument} Source document.
- * @return {ConfigDocument} Shallow copy with a copied `enabled` array.
- * @note Complexity O(n) in the `enabled` length. Pure.
+ * @return {ConfigDocument} Independent copy of the configuration document.
+ * @note Complexity O(1). Pure.
  */
 function copyConfigDocument(settings: ConfigDocument): ConfigDocument {
   return {
-    enabled: [...settings.enabled],
     apiKey: settings.apiKey,
     autoUpdate: settings.autoUpdate,
+    autoUpdateIntervalMinutes: settings.autoUpdateIntervalMinutes,
     enabledTools: settings.enabledTools,
     host: settings.host,
     port: settings.port,
+    logLevel: settings.logLevel,
   };
 }
 
 /**
  * @brief Reads the value addressed by one resolved canonical path.
  * @details Section targets yield a JSON object in schema key order; parameter
- * targets yield the whole typed value; `index` targets yield one element;
- * `append`/`insert` are write-only and are rejected (REQ-198). Out-of-range
- * indices produce the REQ-197 diagnostic.
+ * targets yield the whole typed value (REQ-203).
  * @param settings {ConfigDocument} Validated configuration document.
  * @param target {ConfigPathTarget} Resolved canonical path.
- * @return {ConfigParseResult<unknown>} Addressed value, or diagnostic.
- * @note Complexity O(1) plus O(n) for the section projection. Pure.
- * @satisfies REQ-196, REQ-197, REQ-198, REQ-203
+ * @return {ConfigParseResult<unknown>} Addressed value.
+ * @note Complexity O(parameters) for section projection; O(1) for parameter. Pure.
+ * @satisfies REQ-203
  */
 export function readConfigValue(settings: ConfigDocument, target: ConfigPathTarget): ConfigParseResult<unknown> {
   if (target.parameter === undefined) {
@@ -621,39 +508,21 @@ export function readConfigValue(settings: ConfigDocument, target: ConfigPathTarg
     }
     return { ok: true, value: projection };
   }
-  const parameter = target.parameter;
-  const ownerPath = formatConfigPath(target.section, parameter);
-  const value = settings[parameter.token];
-  if (target.operation === "value") {
-    return { ok: true, value };
-  }
-  if (target.operation !== "index") {
-    return {
-      ok: false,
-      error: `${ownerPath}:${target.canonicalPath.split(":").slice(2).join(":")} is a write-only array operation and cannot be read; read ${ownerPath} instead`,
-    };
-  }
-  const items = value as readonly unknown[];
-  const index = target.index as number;
-  if (index >= items.length) {
-    return { ok: false, error: describeIndexRangeError(ownerPath, index, items.length, false) };
-  }
-  return { ok: true, value: items[index] };
+  return { ok: true, value: settings[target.parameter.token] };
 }
 
 /**
  * @brief Applies one `--set` operation to a configuration document.
  * @details Section targets require a full JSON object validated against the
- * schema; parameter targets parse the raw argument into the schema type;
- * `index` replaces one element, `append` appends one element, and `insert`
- * inserts one element at an in-range position (REQ-196, REQ-204, REQ-216).
+ * schema; parameter targets parse the raw argument into the schema type
+ * (REQ-204, REQ-206).
  * @param settings {ConfigDocument} Currently validated document.
  * @param target {ConfigPathTarget} Resolved canonical path.
  * @param rawValue {string} Raw command-line value.
- * @param context {ConfigSchemaContext} Supported CLI and tool name registries.
+ * @param context {ConfigSchemaContext} Registered MCP tool name registry.
  * @return {ConfigMutationResult} Mutated document plus confirmation, or diagnostic.
- * @note Complexity O(n) in the `enabled` length. Pure.
- * @satisfies REQ-196, REQ-197, REQ-204, REQ-216
+ * @note Complexity O(parameters). Pure.
+ * @satisfies REQ-204, REQ-206
  */
 export function applyConfigSet(
   settings: ConfigDocument,
@@ -677,75 +546,28 @@ export function applyConfigSet(
   const parameter = target.parameter;
   const ownerPath = formatConfigPath(target.section, parameter);
   const next = copyConfigDocument(settings);
-  if (target.operation === "value") {
-    const parsed = parseConfigInput(parameter, rawValue, context);
-    if (!parsed.ok) {
-      return { ok: false, error: `${ownerPath}: ${parsed.error}` };
-    }
-    (next as unknown as Record<string, unknown>)[parameter.token] = parsed.value;
-    return {
-      ok: true,
-      settings: next,
-      description: `${ownerPath} = ${formatConfigDisplayValue(parsed.value)}`,
-    };
-  }
-  const items = next[parameter.token] as string[];
-  if (target.operation === "append") {
-    const parsed = parseConfigItem(parameter, rawValue, context);
-    if (!parsed.ok) {
-      return { ok: false, error: `${ownerPath}: ${parsed.error}` };
-    }
-    items.push(parsed.value);
-    return {
-      ok: true,
-      settings: next,
-      description: `${ownerPath}:${items.length - 1} = ${formatConfigDisplayValue(parsed.value)}`,
-    };
-  }
-  if (target.operation === "insert") {
-    const index = target.index as number;
-    if (index > items.length) {
-      return { ok: false, error: describeIndexRangeError(ownerPath, index, items.length, true) };
-    }
-    const parsed = parseConfigItem(parameter, rawValue, context);
-    if (!parsed.ok) {
-      return { ok: false, error: `${ownerPath}: ${parsed.error}` };
-    }
-    items.splice(index, 0, parsed.value);
-    return {
-      ok: true,
-      settings: next,
-      description: `${ownerPath}:${index} inserted ${formatConfigDisplayValue(parsed.value)}`,
-    };
-  }
-  const index = target.index as number;
-  if (index >= items.length) {
-    return { ok: false, error: describeIndexRangeError(ownerPath, index, items.length, false) };
-  }
-  const parsed = parseConfigItem(parameter, rawValue, context);
+  const parsed = parseConfigInput(parameter, rawValue, context);
   if (!parsed.ok) {
     return { ok: false, error: `${ownerPath}: ${parsed.error}` };
   }
-  items[index] = parsed.value;
+  (next as unknown as Record<string, unknown>)[parameter.token] = parsed.value;
   return {
     ok: true,
     settings: next,
-    description: `${ownerPath}:${index} = ${formatConfigDisplayValue(parsed.value)}`,
+    description: `${ownerPath} = ${formatConfigDisplayValue(parsed.value)}`,
   };
 }
 
 /**
  * @brief Applies one `--unset` operation to a configuration document.
  * @details Section targets restore every schema default; parameter targets
- * restore the parameter default; `index` targets delete one element and compact
- * the remaining indices (REQ-196, REQ-205). Write-only operations are rejected
- * (REQ-198).
+ * restore the parameter default (REQ-205).
  * @param settings {ConfigDocument} Currently validated document.
  * @param target {ConfigPathTarget} Resolved canonical path.
- * @param context {ConfigSchemaContext} Supported CLI and tool name registries.
+ * @param context {ConfigSchemaContext} Registered MCP tool name registry.
  * @return {ConfigMutationResult} Mutated document plus confirmation, or diagnostic.
- * @note Complexity O(n) in the `enabled` length. Pure.
- * @satisfies REQ-196, REQ-197, REQ-198, REQ-205
+ * @note Complexity O(parameters). Pure.
+ * @satisfies REQ-205
  */
 export function applyConfigUnset(
   settings: ConfigDocument,
@@ -762,27 +584,10 @@ export function applyConfigUnset(
   const parameter = target.parameter;
   const ownerPath = formatConfigPath(target.section, parameter);
   const next = copyConfigDocument(settings);
-  if (target.operation === "value") {
-    (next as unknown as Record<string, unknown>)[parameter.token] = Array.isArray(CONFIG_DEFAULTS[parameter.token])
-      ? [...(CONFIG_DEFAULTS[parameter.token] as string[])]
-      : CONFIG_DEFAULTS[parameter.token];
-    return {
-      ok: true,
-      settings: next,
-      description: `${ownerPath} restored to default ${formatConfigDisplayValue(CONFIG_DEFAULTS[parameter.token])}`,
-    };
-  }
-  if (target.operation !== "index") {
-    return {
-      ok: false,
-      error: `${target.canonicalPath} is a write-only array operation; --unset accepts ${ownerPath} or ${ownerPath}:<Idx>`,
-    };
-  }
-  const items = next[parameter.token] as string[];
-  const index = target.index as number;
-  if (index >= items.length) {
-    return { ok: false, error: describeIndexRangeError(ownerPath, index, items.length, false) };
-  }
-  items.splice(index, 1);
-  return { ok: true, settings: next, description: `${target.canonicalPath} removed` };
+  (next as unknown as Record<string, unknown>)[parameter.token] = CONFIG_DEFAULTS[parameter.token];
+  return {
+    ok: true,
+    settings: next,
+    description: `${ownerPath} restored to default ${formatConfigDisplayValue(CONFIG_DEFAULTS[parameter.token])}`,
+  };
 }

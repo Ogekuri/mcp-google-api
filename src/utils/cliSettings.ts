@@ -1,20 +1,22 @@
 /**
  * @file cliSettings.ts
- * @brief Persist the program configuration file for the CLI configuration-management commands.
- * @details Stores `{"enabled": ["<cli>", ...], "apiKey": "<key>", "autoUpdate": true, "enabledTools": "*", "host": "127.0.0.1", "port": 3000}` at
- * `<home>/.config/<SETTINGS_PROGRAM_NAME>/config.json`. The settings directory
+ * @brief Persist the program configuration file for the CLI and service runtime.
+ * @details Stores `{"apiKey": "", "autoUpdate": true, "autoUpdateIntervalMinutes": 5, "enabledTools": "*", "host": "127.0.0.1", "port": 3000, "logLevel": "info"}`
+ * at `<home>/.config/<SETTINGS_PROGRAM_NAME>/config.json`. The settings directory
  * segment is the distribution program name `mcp-google-api` (DES-021):
  * program-owned, never a shared or generic directory such as `skills`.
  * Loading tolerates missing, unreadable, non-object, or malformed content by
  * returning normalized defaults; saving serializes with two-space
  * indentation plus a trailing newline, writes a sibling temporary file,
- * and replaces the target atomically.
- * @satisfies DES-018, DES-021, DES-023, DES-024, DES-026, REQ-167, REQ-168, REQ-169
+ * fsyncs, and replaces the target atomically (DES-026).
+ * @satisfies DES-018, DES-021, DES-023, DES-024, DES-026, DES-031, REQ-167, REQ-168, REQ-169
  */
 
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { CONFIG_DEFAULTS, CONFIG_SECTION, type ConfigDocument } from "./configSchema.js";
+import { isLogLevel, type LogLevel } from "./logger.js";
 
 /**
  * @brief Distribution program name owning the settings directory.
@@ -35,37 +37,43 @@ export const SETTINGS_PROGRAM_NAME = "mcp-google-api";
 const CLI_SETTINGS_RELATIVE = [".config", SETTINGS_PROGRAM_NAME, "config.json"] as const;
 
 /**
- * @brief Canonical server key used in every CLI MCP configuration.
- * @details Registered and removed under this exact name in JSON `mcpServers`
- * maps and TOML `mcp_servers` tables.
- */
-export const MCP_SERVER_NAME = "mcp-google-api";
-
-/**
- * @brief Program configuration shape loaded at bootstrap and persisted by the configuration commands.
- * @details `enabled` lists canonical CLI names in persistence order; `apiKey`
- * is the Google Maps API key (DES-023) and defaults to the empty string;
- * `autoUpdate` gates the automatic update check (DES-024) and defaults to
- * true; `enabledTools` is the tool allowlist (`*` = full set, REQ-167);
- * `host` is the HTTP bind address (REQ-168); `port` is the HTTP port
- * (REQ-169). The configuration file is the only configuration source
- * (CTN-002, DES-015, REQ-083, REQ-142).
+ * @brief Program configuration shape loaded at bootstrap and persisted by configuration commands.
+ * @details `apiKey` is the Google Maps API key (DES-023, default `""`);
+ * `autoUpdate` gates automatic update checks (DES-024, default `true`);
+ * `autoUpdateIntervalMinutes` sets the service periodic update interval (1..1440,
+ * default 5); `enabledTools` is the tool allowlist (`*` = full set, REQ-167);
+ * `host` is the HTTP bind address (REQ-168); `port` is the HTTP port (REQ-169);
+ * `logLevel` sets the stderr log verbosity (`debug|info|warn|error`, default `"info"`).
  * @satisfies DES-018, DES-023, DES-024, DES-025, REQ-167, REQ-168, REQ-169, REQ-193
  */
-export interface CliSettings extends ConfigDocument {}
+export type CliSettings = ConfigDocument;
+
+/**
+ * @brief Resolves the user home root used by settings, cache, and systemd unit paths.
+ * @details Priority: explicit non-empty override -> `HOME` environment variable ->
+ * `os.homedir()`. Strips trailing path separators so path joins stay clean (DES-031).
+ * @param home {string | undefined} Optional home-directory override.
+ * @return {string} Home root without a trailing separator.
+ * @note Complexity O(1). Pure; no filesystem access.
+ * @satisfies DES-031
+ */
+export function resolveUserHome(home?: string): string {
+  const candidate = home !== undefined && home.length > 0 ? home : process.env.HOME;
+  const root = candidate !== undefined && candidate.length > 0 ? candidate : homedir();
+  return root.replace(/[\\/]+$/, "");
+}
 
 /**
  * @brief Resolve the user settings file path for a home root.
- * @details Joins the effective home directory with
+ * @details Joins the effective home directory (`resolveUserHome`) with
  * `.config/<SETTINGS_PROGRAM_NAME>/config.json` — the program-owned path
- * derived from the distribution name, never a shared directory (DES-021).
- * @param home {string | undefined} Home-directory override; defaults to `os.homedir()`.
+ * derived from the distribution name, never a shared directory (DES-021, DES-031).
+ * @param home {string | undefined} Home-directory override; defaults to `resolveUserHome()`.
  * @return {string} Absolute settings file path.
- * @satisfies DES-018, DES-021
+ * @satisfies DES-018, DES-021, DES-031
  */
 export function resolveCliSettingsPath(home?: string): string {
-  const root = home ?? (process.env.HOME ?? process.cwd());
-  return resolve(root, ...CLI_SETTINGS_RELATIVE);
+  return resolve(resolveUserHome(home), ...CLI_SETTINGS_RELATIVE);
 }
 
 /**
@@ -116,6 +124,35 @@ function normalizePort(value: unknown): number {
 }
 
 /**
+ * @brief Normalize an arbitrary parsed `autoUpdateIntervalMinutes` value.
+ * @details Accepts finite integers in 1..1440; any other value yields the
+ * default 5-minute interval (DES-018, DES-024). Pure; complexity O(1).
+ * @param value {unknown} Candidate JSON value.
+ * @return {number} Normalized interval in minutes.
+ */
+function normalizeAutoUpdateIntervalMinutes(value: unknown): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 1440) {
+    return CONFIG_DEFAULTS.autoUpdateIntervalMinutes;
+  }
+  return value;
+}
+
+/**
+ * @brief Normalize an arbitrary parsed `logLevel` value.
+ * @details Accepts case-insensitive `debug`, `info`, `warn`, `error`; any other
+ * value yields the default `"info"` (DES-018, REQ-222). Pure; complexity O(1).
+ * @param value {unknown} Candidate JSON value.
+ * @return {LogLevel} Normalized log level.
+ */
+function normalizeLogLevel(value: unknown): LogLevel {
+  if (typeof value !== "string") {
+    return CONFIG_DEFAULTS.logLevel;
+  }
+  const normalized = value.trim().toLowerCase();
+  return isLogLevel(normalized) ? normalized : CONFIG_DEFAULTS.logLevel;
+}
+
+/**
  * @brief Build the normalized default configuration.
  * @details Single source of the load-time defaults shared by every error and
  * miss path of `loadCliSettings` (DES-018). Complexity O(1); pure.
@@ -123,27 +160,27 @@ function normalizePort(value: unknown): number {
  */
 function defaultSettings(): CliSettings {
   return {
-    enabled: [...CONFIG_DEFAULTS.enabled],
     apiKey: CONFIG_DEFAULTS.apiKey,
     autoUpdate: CONFIG_DEFAULTS.autoUpdate,
+    autoUpdateIntervalMinutes: CONFIG_DEFAULTS.autoUpdateIntervalMinutes,
     enabledTools: CONFIG_DEFAULTS.enabledTools,
     host: CONFIG_DEFAULTS.host,
     port: CONFIG_DEFAULTS.port,
+    logLevel: CONFIG_DEFAULTS.logLevel,
   };
 }
 
 /**
  * @brief Read the persisted settings document without normalizing it.
- * @details Returns the parsed JSON object so configuration mutations can
- * validate the whole document strictly before writing (REQ-204, REQ-206). A
- * missing file yields an empty object with `exists: false`; unreadable or
- * malformed content yields a diagnostic instead of silent defaults, so a
- * `--set`/`--unset` never rewrites a file it could not parse.
+ * @details Returns the parsed JSON object so configuration mutations and SIGHUP
+ * reloads can validate the whole document strictly (REQ-204, REQ-206, REQ-250).
+ * A missing file yields an empty object with `exists: false`; unreadable or
+ * malformed content yields a diagnostic instead of silent defaults.
  * @param home {string | undefined} Home-directory override.
  * @return {{ ok: true; document: Record<string, unknown>; exists: boolean } | { ok: false; error: string }} Parsed document or diagnostic.
  * @note Complexity O(file size).
  * @see validateConfigDocument
- * @satisfies DES-018, DES-025, REQ-206
+ * @satisfies DES-018, DES-025, REQ-206, REQ-250
  */
 export function readCliSettingsDocument(
   home?: string
@@ -204,29 +241,9 @@ export function isUnsetApiKey(value: string | undefined | null): boolean {
 }
 
 /**
- * @brief Normalize an arbitrary parsed value into unique non-empty strings.
- * @param value {unknown} Candidate JSON value.
- * @return {string[]} Unique strings in first-seen order; empty for non-lists.
- */
-function uniqueStrings(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  const result: string[] = [];
-  for (const item of value) {
-    if (typeof item === "string" && item.length > 0 && !result.includes(item)) {
-      result.push(item);
-    }
-  }
-  return result;
-}
-
-/**
  * @brief Load the program configuration with normalized defaults.
  * @details Reads JSON from `resolveCliSettingsPath`; missing, unreadable,
- * malformed, or non-object content yields the normalized defaults. `apiKey`
- * is accepted only as a string, defaulting to the empty string
- * (DES-023); `autoUpdate` is accepted only as a boolean, defaulting to true
- * (DES-024); `enabledTools`, `host`, and `port` are normalized per their
- * dedicated helpers (REQ-167, REQ-168, REQ-169). Never throws.
+ * malformed, or non-object content yields the normalized defaults. Never throws.
  * @param home {string | undefined} Home-directory override.
  * @return {CliSettings} Normalized configuration object.
  * @satisfies DES-018, DES-021, DES-023, DES-024, REQ-167, REQ-168, REQ-169
@@ -239,12 +256,13 @@ export function loadCliSettings(home?: string): CliSettings {
     }
     const record = raw as Record<string, unknown>;
     return {
-      enabled: uniqueStrings(record.enabled),
       apiKey: typeof record.apiKey === "string" ? record.apiKey : "",
       autoUpdate: typeof record.autoUpdate === "boolean" ? record.autoUpdate : true,
+      autoUpdateIntervalMinutes: normalizeAutoUpdateIntervalMinutes(record.autoUpdateIntervalMinutes),
       enabledTools: normalizeEnabledTools(record.enabledTools),
       host: normalizeHost(record.host),
       port: normalizePort(record.port),
+      logLevel: normalizeLogLevel(record.logLevel),
     };
   } catch {
     return defaultSettings();
@@ -287,12 +305,13 @@ export function saveCliSettings(settings: CliSettings, home?: string): string {
   const path = resolveCliSettingsPath(home);
   const temporary = `${path}.tmp`;
   const normalized: CliSettings = {
-    enabled: uniqueStrings(settings.enabled),
     apiKey: typeof settings.apiKey === "string" ? settings.apiKey : "",
     autoUpdate: settings.autoUpdate === true,
+    autoUpdateIntervalMinutes: normalizeAutoUpdateIntervalMinutes(settings.autoUpdateIntervalMinutes),
     enabledTools: normalizeEnabledTools(settings.enabledTools),
     host: normalizeHost(settings.host),
     port: normalizePort(settings.port),
+    logLevel: normalizeLogLevel(settings.logLevel),
   };
   const payload: Record<string, unknown> = {};
   for (const parameter of CONFIG_SECTION.parameters) {

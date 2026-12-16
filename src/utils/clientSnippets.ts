@@ -1,5 +1,10 @@
-/** @brief Supported MCP client targets; selects the documented target file. */
-export type SnippetClient = "generic" | "claude" | "cursor" | "pi";
+/**
+ * @file clientSnippets.ts
+ * @brief Generic MCP-client registration snippet renderer for stdio and Streamable HTTP.
+ * @details Produces valid JSON `mcpServers` registration snippets without targeting
+ * specific CLI agents or modifying any file on disk (PRJ-010, REQ-092, REQ-093).
+ * @satisfies PRJ-010, REQ-092, REQ-093
+ */
 
 /** @brief Supported MCP transports for the generated registration entry. */
 export type SnippetTransport = "stdio" | "http";
@@ -8,12 +13,11 @@ export type SnippetTransport = "stdio" | "http";
 export type SnippetLauncher = "npx" | "node" | "bin";
 
 /**
- * @brief Options controlling snippet rendering.
- * @details All fields optional; defaults: client `generic`, transport `stdio`,
- * launcher `npx`, serverName `mcp-google-api`, HTTP host `127.0.0.1`, port 3000.
+ * @brief Options controlling generic snippet rendering.
+ * @details All fields optional; defaults: transport `stdio`, launcher `npx`,
+ * serverName `mcp-google-api`, HTTP host `127.0.0.1`, port 3000.
  */
 export interface SnippetOptions {
-  client?: SnippetClient;
   transport?: SnippetTransport;
   launcher?: SnippetLauncher;
   commandPath?: string;
@@ -40,19 +44,7 @@ const SNIPPET_DEFAULT_HOST = "127.0.0.1";
 const SNIPPET_DEFAULT_PORT = 3000;
 
 /**
- * @brief Target configuration file documented per `SnippetClient`.
- * @details Drives the stderr note that tells the user where to paste the
- * snippet; the JSON shape (`mcpServers`) is identical for all clients.
- */
-const SNIPPET_CLIENT_TARGETS: Readonly<Record<SnippetClient, string>> = {
-  generic: "your MCP client configuration file",
-  claude: "Claude Desktop: claude_desktop_config.json",
-  cursor: "Cursor: .cursor/mcp.json",
-  pi: "pi CLI: ~/.pi/agent/mcp.json (user) or .pi/mcp.json (project)",
-};
-
-/**
- * @brief Renders a valid MCP-client registration snippet without writing files.
+ * @brief Renders a valid generic MCP-client registration snippet without writing files.
  * @details stdio transport: launcher `npx` -> `npx -y mcp-google-api start
  * --stdio`; `bin` -> installed `mcp-google-api start --stdio`; `node` ->
  * `node <commandPath> start --stdio` and throws when `commandPath` is
@@ -68,19 +60,20 @@ const SNIPPET_CLIENT_TARGETS: Readonly<Record<SnippetClient, string>> = {
  * @satisfies PRJ-010, REQ-092, REQ-093
  */
 export function renderClientSnippet(options: SnippetOptions = {}): SnippetResult {
-  const client = options.client ?? "generic";
   const transport = options.transport ?? "stdio";
   const serverName = options.serverName ?? "mcp-google-api";
 
-  const notes: string[] = [`Paste this snippet into ${SNIPPET_CLIENT_TARGETS[client]}.`];
-  notes.push("This command prints the snippet only; it never writes or edits configuration files.");
+  const notes: string[] = [
+    "Paste this snippet into your MCP client configuration file.",
+    "This command prints the snippet only; it never writes or edits configuration files.",
+  ];
 
   let entry: Record<string, unknown>;
   if (transport === "http") {
     const host = options.host ?? SNIPPET_DEFAULT_HOST;
     const port = options.port ?? SNIPPET_DEFAULT_PORT;
     entry = { url: `http://${host}:${port}/mcp` };
-    notes.push(`Start the server first: mcp-google-api start --host ${host} --port ${port}.`);
+    notes.push(`Start the server first: mcp-google-api start --host ${host} --port ${port} (or run as a systemd user service).`);
   } else {
     const launcher = options.launcher ?? "npx";
     if (launcher === "node" && !options.commandPath) {

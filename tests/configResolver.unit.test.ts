@@ -1,3 +1,7 @@
+/**
+ * @fileoverview HDT unit suite for typed runtime configuration resolution and secret masking.
+ * @satisfies DES-015, DES-016, REQ-089, TST-012
+ */
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -85,9 +89,14 @@ test("describeRuntimeConfig reports masked values with per-field sources", () =>
   assert.equal(diagnostics.httpPort.source, "settings");
   assert.equal(diagnostics.enabledTools.value, "*");
   assert.equal(diagnostics.autoUpdateCheck.enabled, true);
+  assert.equal(diagnostics.autoUpdateCheck.intervalMinutes, 5);
+  assert.equal(diagnostics.logLevel.value, "info");
+  assert.equal(diagnostics.logLevel.source, "settings");
 
   const line = formatConfigDiagnostics(diagnostics);
   assert.match(line, /apiKey=AIza\*\*\*\*2345 \(settings\)/);
+  assert.match(line, /logLevel=info \(settings\)/);
+  assert.match(line, /updateCheck=enabled \(5m\)/);
   assert.equal(line.includes("VerySecret"), false);
 });
 

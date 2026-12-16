@@ -8,10 +8,9 @@
  * against the canonical schema (REQ-194), renders through the shared tree and
  * table renderers (REQ-209, REQ-217), writes valid output to stdout, English
  * diagnostics to stderr, and returns exit code 0 or 1 (REQ-208, REQ-219).
- * @note No business logic of the MCP server, Google API clients, or existing
- * settings subcommands is changed; they keep writing through the same settings
- * module (REQ-223).
- * @satisfies DES-025, DES-028, PRJ-023, REQ-199, REQ-200, REQ-208
+ * @note Existing settings subcommands (`tools`, `host`, `port`, `auto-update`,
+ * `api-key`) keep writing through the same settings module (REQ-223).
+ * @satisfies DES-025, DES-028, PRJ-023, REQ-199, REQ-200, REQ-208, REQ-223
  */
 
 import { readFileSync } from "node:fs";
@@ -33,7 +32,6 @@ import {
   readCliSettingsDocument,
   saveCliSettings,
 } from "./cliSettings.js";
-import { supportedCliNames } from "./cliTargets.js";
 
 /**
  * @brief Configuration interface action selected by the first argument.
@@ -117,31 +115,26 @@ export const CONFIG_CLI_USAGE =
   "  --print-raw           Print the raw settings file bytes unchanged\n" +
   "  --get Path            Print one value as JSON (pipeable, no decoration)\n" +
   "  --set Path Value      Set a value (JSON literal for non-string parameters)\n" +
-  "  --unset Path          Restore a default, or delete one array element\n" +
+  "  --unset Path          Restore a parameter or section to its schema default\n" +
   "Examples:\n" +
   "  mcp-google-api --print\n" +
   "  mcp-google-api --print Settings\n" +
-  "  mcp-google-api --info Settings:enabled\n" +
+  "  mcp-google-api --info Settings:logLevel\n" +
   "  mcp-google-api --get Settings:port\n" +
   "  mcp-google-api --set Settings:port 3100\n" +
-  '  mcp-google-api --set Settings:enabled:+ "pi"\n' +
+  "  mcp-google-api --set Settings:autoUpdateIntervalMinutes 15\n" +
   "  mcp-google-api --unset Settings:host";
 
 /**
- * @brief Builds the schema validation context from the live registries.
- * @details Supported CLI names come from the CLI adapter registry (REQ-110,
- * REQ-221); tool names come from the registered MCP tool registry (PRJ-001,
+ * @brief Builds the schema validation context from the live MCP tool registry.
+ * @details Tool names come from the registered MCP tool registry (PRJ-001,
  * REQ-222).
  * @return {ConfigSchemaContext} Registry inputs for constraint validation.
  * @note Complexity O(n) in registry size.
- * @satisfies REQ-221, REQ-222
+ * @satisfies REQ-222
  */
 export function createConfigSchemaContext(): ConfigSchemaContext {
   return {
-    cliNames: supportedCliNames()
-      .split(",")
-      .map((name) => name.trim())
-      .filter((name) => name.length > 0),
     toolNames: serverConfigs[0].tools.map((tool) => tool.name),
   };
 }
@@ -245,7 +238,7 @@ function loadConfigurationForRead(
  * whole document against the schema so an invalid file is reported instead of
  * silently rewritten (REQ-206).
  * @param home {string | undefined} Home-directory override.
- * @param context {ConfigSchemaContext} Supported CLI and tool name registries.
+ * @param context {ConfigSchemaContext} Registered tool name registry.
  * @return {{ ok: true; settings: ConfigDocument } | { ok: false; error: string }} Validated settings or diagnostic.
  * @satisfies REQ-199, REQ-206
  */
@@ -339,7 +332,7 @@ export function runConfigPrintRawCommand(options: ConfigCommandOptions = {}): nu
  * @brief Emits one addressed configuration value as bare JSON.
  * @details No labels, tree decoration, prompts, or confirmations, so the output
  * pipes into JSON tooling directly (REQ-203). Section targets yield a JSON
- * object, parameter targets their typed value, and index targets one element.
+ * object; parameter targets yield their typed value.
  * @param path {string} Canonical path argument.
  * @param options {ConfigCommandOptions} Handler options.
  * @return {number} Exit code 0 on success, 1 on failure.
@@ -365,15 +358,14 @@ export function runConfigGetCommand(path: string, options: ConfigCommandOptions 
 
 /**
  * @brief Applies one validated `--set` mutation and persists it atomically.
- * @details Parses the value into the schema type, applies the addressed
- * operation (`value`, `index`, `append`, `insert`), validates the resulting
+ * @details Parses the value into the schema type, validates the resulting
  * document, persists it durably, and prints an English confirmation naming the
- * full canonical path (REQ-196, REQ-204, REQ-206, REQ-207).
+ * full canonical path (REQ-204, REQ-206, REQ-207).
  * @param path {string} Canonical path argument.
  * @param rawValue {string} Raw value argument.
  * @param options {ConfigCommandOptions} Handler options.
  * @return {number} Exit code 0 on success, 1 on failure.
- * @satisfies REQ-196, REQ-204, REQ-206, REQ-207
+ * @satisfies REQ-204, REQ-206, REQ-207
  */
 export function runConfigSetCommand(path: string, rawValue: string, options: ConfigCommandOptions = {}): number {
   const streams = resolveStreams(options);
@@ -401,14 +393,13 @@ export function runConfigSetCommand(path: string, rawValue: string, options: Con
 
 /**
  * @brief Applies one validated `--unset` mutation and persists it atomically.
- * @details Restores the schema default of a parameter or section, deletes one
- * array element for an index path and compacts the remaining indices, then
- * persists durably and prints an English confirmation naming the full canonical
- * path (REQ-196, REQ-205, REQ-206, REQ-207).
+ * @details Restores the schema default of a parameter or section, persists it
+ * durably, and prints an English confirmation naming the full canonical path
+ * (REQ-205, REQ-206, REQ-207).
  * @param path {string} Canonical path argument.
  * @param options {ConfigCommandOptions} Handler options.
  * @return {number} Exit code 0 on success, 1 on failure.
- * @satisfies REQ-196, REQ-205, REQ-206, REQ-207
+ * @satisfies REQ-205, REQ-206, REQ-207
  */
 export function runConfigUnsetCommand(path: string, options: ConfigCommandOptions = {}): number {
   const streams = resolveStreams(options);

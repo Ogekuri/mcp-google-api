@@ -1,4 +1,7 @@
 import { isUnsetApiKey, type CliSettings } from "./cliSettings.js";
+import { maskSecret, type LogLevel } from "./logger.js";
+
+export { maskSecret };
 
 /**
  * @brief Minimum Node.js major version required by `package.json` `engines`.
@@ -36,6 +39,7 @@ export interface RuntimeConfigOverrides {
   apiKey?: string;
   host?: string;
   port?: number;
+  logLevel?: LogLevel;
 }
 
 /** @brief Origin tag attached to each resolved configuration field. */
@@ -44,9 +48,10 @@ export type RuntimeConfigSource = "flag" | "settings";
 /**
  * @brief Typed snapshot of every runtime configuration field with per-field source.
  * @details Produced exclusively by `resolveRuntimeConfig`; consumed by all CLI
- * commands and `doctor` diagnostics (DES-015). `port` is undefined when the
- * configured value cannot be used as a listen port; `portRaw` preserves the
- * original value rendering for remediation messages.
+ * commands, service runtime, and `doctor` diagnostics (DES-015). `port` is
+ * undefined when the configured value cannot be used as a listen port;
+ * `portRaw` preserves the original value rendering for remediation messages.
+ * @satisfies DES-015
  */
 export interface ResolvedRuntimeConfig {
   apiKey: string | undefined;
@@ -59,6 +64,9 @@ export interface ResolvedRuntimeConfig {
   enabledToolsRaw: string;
   enabledToolsSource: RuntimeConfigSource;
   autoUpdateDisabled: boolean;
+  autoUpdateIntervalMinutes: number;
+  logLevel: LogLevel;
+  logLevelSource: RuntimeConfigSource;
 }
 
 /**
@@ -68,10 +76,9 @@ export interface ResolvedRuntimeConfig {
  * source (DES-015); no environment variable is consulted. Port handling:
  * flag port used as-is; settings port kept when it is an integer in 1..65535,
  * otherwise left undefined with the raw rendering preserved in `portRaw`.
- * `apiKey` normalizes unset settings values to undefined
- * (DES-023). `autoUpdateDisabled` is the negation of the persisted
- * `autoUpdate` field (DES-024). Pure: reads inputs only, mutates nothing.
- * Complexity O(1).
+ * `apiKey` normalizes unset settings values to undefined (DES-023).
+ * `autoUpdateDisabled` is the negation of the persisted `autoUpdate` field
+ * (DES-024). Pure: reads inputs only, mutates nothing. Complexity O(1).
  * @param settings {CliSettings} Persisted settings loaded via `loadCliSettings`.
  * @param overrides {RuntimeConfigOverrides} Flag-derived overrides; defaults to none.
  * @return {ResolvedRuntimeConfig} Fully typed configuration with per-field sources.
@@ -82,9 +89,10 @@ export function resolveRuntimeConfig(
   settings: CliSettings,
   overrides: RuntimeConfigOverrides = {}
 ): ResolvedRuntimeConfig {
-  const settingsPort = Number.isInteger(settings.port) && settings.port >= 1 && settings.port <= 65535
-    ? settings.port
-    : undefined;
+  const settingsPort =
+    Number.isInteger(settings.port) && settings.port >= 1 && settings.port <= 65535
+      ? settings.port
+      : undefined;
 
   let port: number | undefined;
   let portRaw: string | undefined;
@@ -120,26 +128,10 @@ export function resolveRuntimeConfig(
     enabledToolsRaw: settings.enabledTools,
     enabledToolsSource: "settings",
     autoUpdateDisabled: settings.autoUpdate !== true,
+    autoUpdateIntervalMinutes: settings.autoUpdateIntervalMinutes,
+    logLevel: overrides.logLevel ?? settings.logLevel,
+    logLevelSource: overrides.logLevel !== undefined ? "flag" : "settings",
   };
-}
-
-/**
- * @brief Masks a secret value for safe inclusion in reports and diagnostics.
- * @details `undefined`/empty -> `unset`; length <= 8 -> `****`; otherwise first
- * four characters + `****` + last four characters. The raw secret never
- * appears in the output. Pure; complexity O(n) in value length.
- * @param value {string | undefined} Secret to mask (e.g. Google Maps API key).
- * @return {string} Masked representation safe for stderr/stdout reports.
- * @satisfies DES-016, REQ-089
- */
-export function maskSecret(value: string | undefined): string {
-  if (!value) {
-    return "unset";
-  }
-  if (value.length <= 8) {
-    return "****";
-  }
-  return `${value.slice(0, 4)}****${value.slice(-4)}`;
 }
 
 /**
@@ -153,7 +145,8 @@ export interface ConfigDiagnostics {
   httpHost: { value: string; source: RuntimeConfigSource };
   httpPort: { value: number | null; raw: string | null; source: RuntimeConfigSource };
   enabledTools: { value: string; source: RuntimeConfigSource };
-  autoUpdateCheck: { enabled: boolean };
+  autoUpdateCheck: { enabled: boolean; intervalMinutes: number };
+  logLevel: { value: LogLevel; source: RuntimeConfigSource };
 }
 
 /**
@@ -175,7 +168,11 @@ export function describeRuntimeConfig(config: ResolvedRuntimeConfig): ConfigDiag
       source: config.portSource,
     },
     enabledTools: { value: config.enabledToolsRaw, source: config.enabledToolsSource },
-    autoUpdateCheck: { enabled: !config.autoUpdateDisabled },
+    autoUpdateCheck: {
+      enabled: !config.autoUpdateDisabled,
+      intervalMinutes: config.autoUpdateIntervalMinutes,
+    },
+    logLevel: { value: config.logLevel, source: config.logLevelSource },
   };
 }
 
@@ -194,7 +191,8 @@ export function formatConfigDiagnostics(diagnostics: ConfigDiagnostics): string 
     `port=${diagnostics.httpPort.value ?? "invalid"} (raw: ${diagnostics.httpPort.raw ?? "n/a"}, ${diagnostics.httpPort.source})`,
     `apiKey=${diagnostics.apiKey.value} (${diagnostics.apiKey.source})`,
     `enabledTools=${diagnostics.enabledTools.value} (${diagnostics.enabledTools.source})`,
-    `updateCheck=${diagnostics.autoUpdateCheck.enabled ? "enabled" : "disabled"}`,
+    `logLevel=${diagnostics.logLevel.value} (${diagnostics.logLevel.source})`,
+    `updateCheck=${diagnostics.autoUpdateCheck.enabled ? `enabled (${diagnostics.autoUpdateCheck.intervalMinutes}m)` : "disabled"}`,
   ].join("; ");
 }
 

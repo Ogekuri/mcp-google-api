@@ -15,11 +15,8 @@
  * channel-specific package-manager force flag (REQ-187, REQ-188, REQ-189,
  * REQ-190); in the default npm channel it reinstalls
  * the latest package via npm in every invocation without any pre-upgrade
- * version comparison (REQ-125, REQ-146), re-runs the upgraded
- * package's `install` child command with captured stdout so MCP registrations
- * refresh from the upgraded package (REQ-125, REQ-126),
- * and prints a human-readable stdout summary with starting/updated versions,
- * install outcome, and per-CLI results (REQ-132, REQ-133, REQ-134, REQ-135);
+ * version comparison (REQ-125, REQ-146), and prints a human-readable stdout
+ * summary stating the starting and updated versions (REQ-132, REQ-134);
  * `--uninstall` removes the globally installed package (REQ-127). Package-update
  * children run with captured output echoed on stderr and self-heal the
  * `spawn sh ENOENT` global-reify corruption class by force-removing the global
@@ -44,7 +41,7 @@ import {
   type GitHubProbeDeps,
   type LatestVersionProbe,
 } from "./autoUpdate.js";
-import { loadCliSettings } from "./cliSettings.js";
+import { resolveUserHome } from "./cliSettings.js";
 
 /** ANSI SGR sequence selecting bright-green foreground text. */
 const ANSI_GREEN = "\u001b[92m";
@@ -169,52 +166,6 @@ export const PACKAGE_UNINSTALL_COMMAND: readonly string[] = [
 ];
 
 /**
- * @brief Child command refreshing MCP registrations after `--upgrade` (REQ-126).
- * @details Invokes the globally installed bin of the package JUST upgraded by
- * `PACKAGE_UPGRADE_COMMAND` (REQ-125): the executable already on `PATH` in the
- * exact scenario where `--upgrade` runs, guaranteed to match the upgraded
- * version. MUST NOT be an unversioned `npx -y mcp-google-api` spec: npx
- * resolves from its own cache/registry rather than the upgraded global
- * install, so a stale cached copy of the CLI could execute instead — on
- * pre-`$0`-gating releases the default command starts the MCP HTTP server,
- * which never exits and blocks the parent `spawnSync` forever (observed
- * defect: `--upgrade` appears to launch the MCP server instead of running
- * `install`). Windows spawns run through a shell, so `mcp-google-api.cmd`
- * resolves via `PATHEXT` exactly like the `npm` executable.
- * @satisfies REQ-126
- */
-export const POST_UPGRADE_INSTALL_COMMAND: readonly string[] = [
-  DEFAULT_PACKAGE_NAME,
-  "install",
-];
-
-/**
- * @brief Per-CLI result entry of the post-upgrade install consumed by the `--upgrade` summary.
- * @details One entry per CLI processed by the child `install` command (REQ-133);
- * counts are present only when the child activity report was parseable.
- */
-export interface PostUpgradeCliOutcome {
-  /** Canonical CLI name as reported by the child `install` summary or the persisted settings. */
-  cli: string;
-  /** True when no child error diagnostic references this CLI and no fallback failure applies. */
-  ok: boolean;
-  /** Registered-server count from the child `install` summary; undefined when unknown. */
-  server?: number;
-}
-
-/**
- * @brief Aggregate outcome of the post-upgrade `install` child command (REQ-126, REQ-132).
- * @details `clis` is empty only when no CLI is enabled (successful no-op);
- * `exitCode` is the child exit code, 0 for the no-op and success cases.
- */
-export interface PostUpgradeInstallOutcome {
-  /** Child `install` exit code; 0 for the zero-enabled-CLI no-op and full success. */
-  exitCode: number;
-  /** One entry per processed CLI, in child-summary or persisted-settings order. */
-  clis: PostUpgradeCliOutcome[];
-}
-
-/**
  * @brief Persisted idle-cache shape (snake_case keys, reference-CLI layout).
  * @details `*_epoch` fields are POSIX milliseconds since the Unix epoch;
  * `*_human` fields are their ISO-8601 UTC renderings (REQ-122).
@@ -300,7 +251,7 @@ export interface IdleCheckResult {
  * @satisfies REQ-121, REQ-122
  */
 export function resolveIdleCachePath(home?: string): string {
-  return join(home ?? homedir(), ".cache", IDLE_CACHE_DIR_NAME, IDLE_CACHE_FILE_NAME);
+  return join(resolveUserHome(home), ".cache", IDLE_CACHE_DIR_NAME, IDLE_CACHE_FILE_NAME);
 }
 
 /**
@@ -512,18 +463,16 @@ export interface PackageManagerDeps {
 /**
  * @brief Options consumed by the management command handlers.
  * @details `currentVersion` backs the `--ver`/`--version` output, the forced
- * online check, and the starting version of the `--upgrade` summary; `home`
- * scopes the enabled-CLI settings read performed by the post-upgrade MCP
- * registration refresh; `channel` selects the `--upgrade` install source (`npm`
- * default; `develop` = latest tagged GitHub release, REQ-170, REQ-177);
- * `force` selects the `--upgrade` forced package re-download and complete
- * reinstallation via the channel-specific package-manager force flag
- * (REQ-187, REQ-188, REQ-189).
+ * online check, and the starting version of the `--upgrade` summary;
+ * `channel` selects the `--upgrade` install source (`npm` default; `develop` =
+ * latest tagged GitHub release, REQ-170, REQ-177); `force` selects the
+ * `--upgrade` forced package re-download and complete reinstallation via the
+ * channel-specific package-manager force flag (REQ-187, REQ-188, REQ-189).
  */
 export interface ManagementCommandOptions {
   /** Running package version printed by `--ver`/`--version`. */
   currentVersion: string;
-  /** Home-directory override for the enabled-CLI settings read. */
+  /** Home-directory override (optional). */
   home?: string;
   /** `--upgrade` install channel; `develop` selects the latest tagged GitHub release (REQ-170, REQ-177). Default: `npm`. */
   channel?: UpgradeChannel;
@@ -674,10 +623,10 @@ export function runPackageManagerCommand(
  * global install reifies the destination tree more than once, so dependency
  * lifecycle scripts (e.g. the protobufjs postinstall) start in directories
  * removed mid-reify; the signature gates the REQ-182 forced-removal recovery in
- * `runPackageUpdateCommand`.
- * @satisfies REQ-182
+ * `runPackageUpdateCommand` and `ServiceUpdater` (REQ-257).
+ * @satisfies REQ-182, REQ-257
  */
-const REIFY_ENOENT_SIGNATURE = /\bENOENT\b/;
+export const REIFY_ENOENT_SIGNATURE = /\bENOENT\b/;
 
 /**
  * @brief Renders a captured child-process stream chunk as UTF-8 text.
@@ -878,149 +827,19 @@ function runPackageUpdateCommand(
 }
 
 /**
- * @brief Parses the child `install` activity report into per-CLI outcomes.
- * @details Accepts the human-readable report emitted by the `install` command
- * on stdout (REQ-166): lines of the form `  <cli>: <activity>` under the
- * `mcp-google-api install report:` header, optionally followed by an
- * `Errors:` block. A CLI is marked `ok: false` when any error diagnostic text
- * contains its name (case-insensitive). Returns undefined for missing or
- * unparseable output so callers fall back to the persisted enabled-CLI list
- * (REQ-135). Pure; never throws.
- * @param raw {string | undefined} Captured child stdout text.
- * @return {PostUpgradeCliOutcome[] | undefined} Per-CLI entries in report order; undefined when unparseable.
- * @satisfies REQ-133, REQ-135, REQ-166
- * @note Complexity: O(n + m) with n report lines and m error strings.
- */
-function parsePostUpgradeCliOutcomes(
-  raw: string | undefined
-): PostUpgradeCliOutcome[] | undefined {
-  if (raw === undefined || !raw.includes("install report:")) {
-    return undefined;
-  }
-  const lines = raw.split(/\r?\n/);
-  const cliLine = /^\s{2,}([a-z][a-z0-9-]*):\s+/;
-  const outcomes: PostUpgradeCliOutcome[] = [];
-  for (const line of lines) {
-    const match = cliLine.exec(line);
-    if (match) {
-      outcomes.push({ cli: match[1], ok: true });
-    }
-  }
-  if (outcomes.length === 0) {
-    return undefined;
-  }
-  const errorBlockIndex = lines.findIndex((line) => line.trim() === "Errors:");
-  const errorTexts =
-    errorBlockIndex >= 0
-      ? lines.slice(errorBlockIndex + 1).filter((line) => line.trim().length > 0)
-      : [];
-  for (const outcome of outcomes) {
-    const lowered = outcome.cli.toLowerCase();
-    if (errorTexts.some((text) => text.toLowerCase().includes(lowered))) {
-      outcome.ok = false;
-    }
-  }
-  return outcomes;
-}
-
-/**
- * @brief Refreshes MCP registrations through the upgraded package after `--upgrade`.
- * @details When at least one CLI is enabled in the persisted settings, spawns
- * `mcp-google-api install` — the globally installed bin of the just-upgraded
- * package (`POST_UPGRADE_INSTALL_COMMAND`) — with captured child stdout
- * (stderr stays inherited so child diagnostics remain visible), so the
- * freshly upgraded package (not the running process, and never a stale npx
- * cache copy) re-synchronizes its MCP registrations into
- * every enabled CLI without echoing the child activity report (REQ-126). The captured payload is parsed into per-CLI outcomes;
- * missing or unparseable output falls back to the persisted enabled-CLI list
- * carrying the aggregate exit-code outcome (REQ-135). Spawn failures report
- * the manual command hint on stderr and map to exit code 1 (REQ-128). With
- * zero enabled CLIs the hook is a successful no-op with an empty CLI list.
- * @param options {ManagementCommandOptions} `{ home }` scoping the settings read.
- * @param deps {PackageManagerDeps} Optional spawner/logger overrides.
- * @return {PostUpgradeInstallOutcome} Child exit code plus one outcome entry per processed CLI.
- * @satisfies REQ-126, REQ-128, REQ-133, REQ-135
- * @see loadCliSettings
- * @see parsePostUpgradeCliOutcomes
- */
-export function runPostUpgradeInstall(
-  options: Pick<ManagementCommandOptions, "home">,
-  deps: PackageManagerDeps = {}
-): PostUpgradeInstallOutcome {
-  const enabled = loadCliSettings(options.home).enabled;
-  if (enabled.length === 0) {
-    return { exitCode: 0, clis: [] };
-  }
-  const logger = deps.logger ?? Logger;
-  const spawnImpl = deps.spawn ?? spawnSync;
-  const reportSpawnFailure = (message: string): PostUpgradeInstallOutcome => {
-    logger.error(`Error executing ${POST_UPGRADE_INSTALL_COMMAND[0]}: ${message}`);
-    logger.log(`Warning: run this command manually: ${POST_UPGRADE_INSTALL_COMMAND.join(" ")}`);
-    return { exitCode: 1, clis: enabled.map((cli) => ({ cli, ok: false })) };
-  };
-  try {
-    const result = spawnImpl(
-      POST_UPGRADE_INSTALL_COMMAND[0],
-      [...POST_UPGRADE_INSTALL_COMMAND.slice(1)],
-      {
-        stdio: ["ignore", "pipe", "inherit"],
-        shell: process.platform === "win32",
-      }
-    );
-    if (result.error) {
-      return reportSpawnFailure(result.error.message);
-    }
-    const exitCode = result.status ?? 1;
-    const stdoutText = result.stdout === undefined ? undefined : String(result.stdout);
-    const clis =
-      parsePostUpgradeCliOutcomes(stdoutText) ??
-      enabled.map((cli) => ({ cli, ok: exitCode === 0 }));
-    return { exitCode, clis };
-  } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : String(error);
-    return reportSpawnFailure(message);
-  }
-}
-
-/**
  * @brief Renders the human-readable `--upgrade` summary block.
- * @details First line states the version transition `starting -> updated`;
- * the second line states the post-upgrade install outcome (success, failure
- * with exit code, or skip when no CLI is enabled); with processed CLIs it
- * appends one indented entry per CLI with its OK/FAILED result and the
- * reported server counts when known. Pure; deterministic text.
+ * @details States the version transition `starting -> updated` on stdout
+ * (REQ-132, REQ-134). Pure; deterministic text.
  * @param previousVersion {string} Starting (pre-upgrade) package version.
  * @param updatedVersion {string} Updated package version; `unknown` when the registry probe failed (REQ-134).
- * @param outcome {PostUpgradeInstallOutcome} Post-upgrade install outcome.
- * @return {string} Multi-line summary terminated by one trailing newline.
- * @satisfies REQ-132, REQ-133, REQ-134
+ * @return {string} Single-line summary terminated by one trailing newline.
+ * @satisfies REQ-132, REQ-134
  */
 export function renderUpgradeSummary(
   previousVersion: string,
-  updatedVersion: string,
-  outcome: PostUpgradeInstallOutcome
+  updatedVersion: string
 ): string {
-  const lines: string[] = [
-    `mcp-google-api upgrade completed: ${previousVersion} -> ${updatedVersion}`,
-  ];
-  if (outcome.clis.length === 0) {
-    lines.push(
-      outcome.exitCode === 0
-        ? "Post-upgrade install: skipped (no CLI enabled)."
-        : `Post-upgrade install: FAILED (exit code ${outcome.exitCode}).`
-    );
-    return `${lines.join("\n")}\n`;
-  }
-  lines.push(
-    outcome.exitCode === 0
-      ? "Post-upgrade install: completed successfully on the following CLI(s):"
-      : `Post-upgrade install: FAILED (exit code ${outcome.exitCode}) for the following CLI(s):`
-  );
-  for (const entry of outcome.clis) {
-    const counts = entry.server === undefined ? "" : ` (server: ${entry.server})`;
-    lines.push(`  - ${entry.cli}: ${entry.ok ? "OK" : "FAILED"}${counts}`);
-  }
-  return `${lines.join("\n")}\n`;
+  return `mcp-google-api upgrade completed: ${previousVersion} -> ${updatedVersion}\n`;
 }
 
 /**
@@ -1147,46 +966,27 @@ export async function runVersionCommand(
 }
 
 /**
- * @brief Handles `--upgrade`: channel selection, package reinstall, then refresh MCP registrations with a stdout summary.
- * @details Develop channel (`options.channel === "develop"`, selected by the
- * `--develop` option or its equivalent `--dev` alias, REQ-170): skips the
- * registry comparison and the already-latest skip path entirely, always
- * proceeding with the tagged GitHub update (REQ-172). It first runs one
- * forced GitHub releases probe bypassing the idle cache gate (REQ-177); on
- * probe failure it prints a stderr diagnostic carrying the probe message and
- * returns 1 without spawning any child process (REQ-178); on success it runs
- * `buildDevelopUpgradeCommand(tag, version)` (REQ-171, REQ-225) installing the
- * release tarball asset of the probed tag, then the post-upgrade
- * install and summary with the probed latest GitHub release version as the
- * updated version (REQ-173). Default npm channel: unconditional flow with no
- * pre-upgrade version comparison (REQ-146): the update path runs the
- * package-update child via `runPackageUpdateCommand` with captured output
- * echoed on stderr; a non-zero exit carrying an ENOENT reify diagnostic
- * triggers the REQ-182 forced removal of the global package directory plus a
- * single update retry and, when that retry also fails, one bounded restore
- * child (REQ-183, REQ-226, REQ-227, REQ-229) while the retry exit code
- * propagates unchanged without
- * printing any summary; on success resolves the updated version via one
- * post-upgrade registry probe (REQ-134), runs the
- * captured-stdout post-upgrade install (REQ-126), prints the
- * human-readable stdout summary with starting version, updated version,
- * install outcome, and per-CLI entries (REQ-132, REQ-133), and returns the
- * post-upgrade install exit code. When `options.force` is true (`--force`,
- * REQ-187) the selected channel update child carries the package-manager
- * force flag — `npm install -g mcp-google-api@latest --force` on the npm
- * channel (REQ-188) and the appended npm `--force` flag on the develop
- * channel (REQ-189); without it the standard unforced update child runs
- * (REQ-190).
- * @param options {ManagementCommandOptions} Options carrying `currentVersion`, `home`, `channel`, and `force`.
+ * @brief Handles `--upgrade`: channel selection, package reinstall, and stdout summary.
+ * @details Develop channel (`options.channel === "develop"`, selected by `--develop`
+ * or `--dev`, REQ-170): probes the GitHub releases API bypassing the idle cache
+ * (REQ-177), installs the release tarball asset via `buildDevelopUpgradeCommand`
+ * (REQ-171, REQ-172, REQ-225), and prints the version-transition summary (REQ-173).
+ * Default npm channel: runs `runPackageUpdateCommand` unconditionally (REQ-146)
+ * with ENOENT global-tree recovery (REQ-182, REQ-183, REQ-226, REQ-227, REQ-229),
+ * resolves the updated version via one post-upgrade registry probe (REQ-134), and
+ * prints the summary on stdout without invoking any CLI-agent installer (REQ-132,
+ * REQ-146). When `options.force` is true (`--force`, REQ-187), appends `--force`
+ * to the channel update command (REQ-188, REQ-189); without it runs the standard
+ * command (REQ-190).
+ * @param options {ManagementCommandOptions} Options carrying `currentVersion`, `channel`, and `force`.
  * @param deps {ManagementCommandDeps} Optional spawner/idle-check/stdout overrides.
- * @return {Promise<number>} The upgrade exit code when non-zero, else the post-upgrade install exit code.
- * @satisfies REQ-125, REQ-126, REQ-132, REQ-133, REQ-134, REQ-135, REQ-146, REQ-170, REQ-171, REQ-172, REQ-173, REQ-177, REQ-178, REQ-182, REQ-183, REQ-187, REQ-188, REQ-189, REQ-190, REQ-225, REQ-226, REQ-227, REQ-229
+ * @return {Promise<number>} The upgrade exit code (0 on success, non-zero on failure).
+ * @satisfies REQ-125, REQ-132, REQ-134, REQ-146, REQ-170, REQ-171, REQ-172, REQ-173, REQ-177, REQ-178, REQ-182, REQ-183, REQ-187, REQ-188, REQ-189, REQ-190, REQ-225, REQ-226, REQ-227, REQ-229
  * @see probeLatestGitHubVersion
  * @see runPackageManagerCommand
  * @see runPackageUpdateCommand
  * @see buildDevelopUpgradeCommand
  * @see resolveUpdatedVersion
- * @see runPostUpgradeInstall
  * @see renderUpgradeSummary
  */
 export async function runUpgradeCommand(
@@ -1206,10 +1006,9 @@ export async function runUpgradeCommand(
     if (upgraded !== 0) {
       return upgraded;
     }
-    const outcome = runPostUpgradeInstall(options, deps);
     const stdout = deps.stdout ?? process.stdout;
-    stdout.write(renderUpgradeSummary(options.currentVersion, githubProbe.version, outcome));
-    return outcome.exitCode;
+    stdout.write(renderUpgradeSummary(options.currentVersion, githubProbe.version));
+    return 0;
   }
   // REQ-146: unconditional package update — no pre-upgrade version comparison.
   // REQ-190: the standard child carries no force flag; REQ-188 appends the npm
@@ -1221,18 +1020,16 @@ export async function runUpgradeCommand(
     return upgraded;
   }
   const updatedVersion = await resolveUpdatedVersion(options, deps);
-  const outcome = runPostUpgradeInstall(options, deps);
   const stdout = deps.stdout ?? process.stdout;
-  stdout.write(renderUpgradeSummary(options.currentVersion, updatedVersion, outcome));
-  return outcome.exitCode;
+  stdout.write(renderUpgradeSummary(options.currentVersion, updatedVersion));
+  return 0;
 }
 
 /**
  * @brief Handles `--uninstall`: remove the globally installed package.
  * @details Runs `npm uninstall -g mcp-google-api` with inherited stdio and
  * returns the child exit code (spawn failures map to 1 with the manual
- * command hint, REQ-127, REQ-128). Managed MCP removal stays the
- * responsibility of the existing `uninstall` subcommand.
+ * command hint, REQ-127, REQ-128).
  * @param deps {ManagementCommandDeps} Optional spawner/logger overrides.
  * @return {number} Child exit code, or 1 when spawning failed.
  * @satisfies REQ-127
@@ -1250,10 +1047,10 @@ export function runUninstallCommand(deps: ManagementCommandDeps = {}): number {
  * forwarded `--force` forced-reinstall option, REQ-187); `--uninstall` ->
  * `runUninstallCommand`.
  * @param command {ManagementCommandName} Canonical management command name.
- * @param options {ManagementCommandOptions} Options carrying version, home, upgrade channel, and force.
+ * @param options {ManagementCommandOptions} Options carrying version, upgrade channel, and force.
  * @param deps {ManagementCommandDeps} Optional dependency overrides.
  * @return {Promise<number>} Handler exit code suitable for `process.exitCode`.
- * @satisfies PRJ-003, REQ-120, REQ-125, REQ-126, REQ-127, REQ-132, REQ-133, REQ-134, REQ-135, REQ-170, REQ-187
+ * @satisfies PRJ-003, REQ-120, REQ-125, REQ-127, REQ-132, REQ-134, REQ-170, REQ-187
  * @see runVersionCommand
  * @see runUpgradeCommand
  * @see runUninstallCommand

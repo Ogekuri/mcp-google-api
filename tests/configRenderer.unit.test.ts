@@ -6,10 +6,10 @@
  * (TST-026). Golden cases cover one root child, two root siblings, nested
  * first/middle/last siblings, a non-last parameter with several details, a last
  * parameter with several details, a branch owning details plus real children,
- * a selection table, an object-array table, an empty collection hint, and a
- * requested subtree. Deterministic by construction: no clock, randomness,
- * network, or environment dependence.
- * @satisfies REQ-209, REQ-210, REQ-211, REQ-212, TST-025, TST-026
+ * a selection table, an object-array table, and a requested subtree.
+ * Deterministic by construction: no clock, randomness, network, or environment
+ * dependence.
+ * @satisfies REQ-209, REQ-210, REQ-211, REQ-212, REQ-242, REQ-243, TST-025, TST-026, TST-039
  */
 
 import assert from "node:assert/strict";
@@ -18,7 +18,6 @@ import test from "node:test";
 import {
   asConfigTableDetail,
   displayWidth,
-  renderConfigTable,
   renderConfigTree,
   TREE_BRANCH,
   TREE_CONTINUE,
@@ -40,9 +39,8 @@ function node(heading: string, details: string[][] = [], children: ConfigRenderN
   return { heading, details: details.map((lines) => ({ lines })), children };
 }
 
-/** @brief Schema context matching the real registries for view construction. */
+/** @brief Schema context matching the real tool registry for view construction. */
 const CONTEXT: ConfigSchemaContext = {
-  cliNames: ["antigravity", "claude", "codex", "copilot", "openclaw", "opencode", "pi"],
   toolNames: ["maps_geocode", "maps_search_places"],
 };
 
@@ -225,7 +223,7 @@ test("test_config_tree_renderer_attaches_a_selection_table_to_its_owner", () => 
   );
   assert.deepEqual(lines, [
     "Root",
-    "└── mode = \"automatic\" (default)",
+    '└── mode = "automatic" (default)',
     "    ╭─────┬───────────╮",
     "    │ Sel │ Value     │",
     "    ╞═════╪═══════════╡",
@@ -243,7 +241,7 @@ test("test_config_tree_renderer_attaches_an_object_array_table", () => {
         heading: "rows = (1 row | cell target: Section:rows:<Idx>:<Field> | add: Section:rows:+)",
         details: asConfigTableDetail({
           headers: ["Idx", "pattern", "regex"],
-          rows: [["0", "\"VERSION\"", "\"[0-9]+\""]],
+          rows: [["0", '"VERSION"', '"[0-9]+"']],
         }),
         children: [],
       },
@@ -261,24 +259,21 @@ test("test_config_tree_renderer_attaches_an_object_array_table", () => {
   validateTreeStructure(lines, "object array table");
 });
 
-test("test_config_print_view_renders_an_empty_collection_hint_without_a_table", () => {
-  const settings: ConfigDocument = { ...CONFIG_DEFAULTS, enabled: [] };
-  const view = buildConfigPrintView(settings, CONTEXT);
-  assert.ok(view.ok);
-  const lines = renderConfigTree(view.root);
-  const enabledLine = lines.find((line) => line.includes("enabled = "));
-  assert.equal(enabledLine, '    ├── enabled = (empty list | add: --set Settings:enabled:+ "pi")');
-  assert.ok(!lines.some((line) => line.includes("╭")), "no table may be rendered for an empty collection");
-  validateTreeStructure(lines, "empty collection");
-});
-
 test("test_config_print_view_renders_values_and_a_requested_parameter_subtree", () => {
-  const settings: ConfigDocument = { ...CONFIG_DEFAULTS, port: 3100, apiKey: "AIzaPlainTextKey0123456789" };
+  const settings: ConfigDocument = {
+    ...CONFIG_DEFAULTS,
+    port: 3100,
+    apiKey: "AIzaPlainTextKey0123456789",
+    autoUpdateIntervalMinutes: 15,
+    logLevel: "debug",
+  };
   const full = buildConfigPrintView(settings, CONTEXT);
   assert.ok(full.ok);
   const fullLines = renderConfigTree(full.root);
   assert.equal(fullLines[0], "Application_Configuration - Current configuration");
-  assert.ok(fullLines.includes('    └── port = 3100 (custom | default: 3000)'));
+  assert.ok(fullLines.includes("    ├── port = 3100 (custom | default: 3000)"));
+  assert.ok(fullLines.includes("    ├── autoUpdateIntervalMinutes = 15 (custom | default: 5)"));
+  assert.ok(fullLines.includes('    └── logLevel = "debug" (custom | default: "info")'));
   assert.ok(
     fullLines.includes('    ├── apiKey = "AIzaPlainTextKey0123456789" (custom | default: "")'),
     "stored values must never be masked"
@@ -303,17 +298,17 @@ test("test_config_info_view_renders_the_schema_tree_with_a_complete_command_set"
   const lines = renderConfigTree(view.root);
   assert.equal(lines[0], "Application_Configuration - Configuration schema");
   assert.ok(lines.includes("    Reset block : --unset Settings"));
-  assert.ok(lines.includes('    ├── enabledTools - [String: \'*\' or comma-separated tool names] Exposed MCP tool allowlist'));
-  assert.ok(lines.includes('        Set cmd : --set Settings:port 3100'));
-  assert.ok(lines.includes('    │   Add item : --set Settings:enabled:+ "pi"'));
-  assert.ok(lines.includes("    │   Full overwrite : --set Settings:enabled '[\"pi\"]'"));
+  assert.ok(lines.includes("    ├── enabledTools - [String: '*' or comma-separated tool names] Exposed MCP tool allowlist"));
+  assert.ok(lines.includes("    │   Set cmd : --set Settings:port 3100"));
+  assert.ok(lines.includes("    │   Set cmd : --set Settings:autoUpdateIntervalMinutes 15"));
+  assert.ok(lines.includes('        Set cmd : --set Settings:logLevel "debug"'));
   validateTreeStructure(lines, "info full");
 
-  const parameter = buildConfigInfoView(CONTEXT, "Settings:enabled");
+  const parameter = buildConfigInfoView(CONTEXT, "Settings:logLevel");
   assert.ok(parameter.ok);
   const parameterLines = renderConfigTree(parameter.root);
-  assert.equal(parameterLines[0], "enabled - [StringArray: CLI names] CLI agents receiving MCP server registration");
-  assert.equal(parameterLines[1], '    Default : [] (restored via: --unset Settings:enabled)');
+  assert.equal(parameterLines[0], "logLevel - [String: debug, info, warn, or error] Diagnostic log verbosity level");
+  assert.equal(parameterLines[1], '    Default : "info" (restored via: --unset Settings:logLevel)');
   validateTreeStructure(parameterLines, "info parameter");
 
   const section = buildConfigInfoView(CONTEXT, "Settings");
@@ -330,13 +325,9 @@ test("test_config_renderer_reports_unresolvable_paths_without_rendering", () => 
   assert.ok(!unknownParameter.ok);
   assert.match(unknownParameter.error, /unknown configuration parameter "nope"/);
 
-  const writeOnly = buildConfigPrintView(CONFIG_DEFAULTS, CONTEXT, "Settings:enabled:+");
-  assert.ok(!writeOnly.ok);
-  assert.match(writeOnly.error, /write-only array operation/);
-
-  const indexed = buildConfigPrintView(CONFIG_DEFAULTS, CONTEXT, "Settings:enabled:0");
-  assert.ok(!indexed.ok);
-  assert.match(indexed.error, /write-only array operation/);
+  const extraSegment = buildConfigPrintView(CONFIG_DEFAULTS, CONTEXT, "Settings:port:0");
+  assert.ok(!extraSegment.ok);
+  assert.match(extraSegment.error, /accepts no further path segments/);
 
   assert.equal(displayWidth("│   "), 4, "continuation segments are four display columns");
 });

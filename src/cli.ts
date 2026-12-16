@@ -22,22 +22,12 @@ import {
   type ResolvedRuntimeConfig,
 } from "./utils/configResolver.js";
 import { describeToolsProfile } from "./utils/toolProfiles.js";
-import { renderClientSnippet, type SnippetClient, type SnippetOptions } from "./utils/clientSnippets.js";
+import { renderClientSnippet, type SnippetOptions } from "./utils/clientSnippets.js";
 import { ApiKeyManager } from "./utils/apiKeyManager.js";
 import { loadCliSettings, loadConfiguredApiKey, saveCliSettings } from "./utils/cliSettings.js";
-import { resolveCliTarget, supportedCliNames, type McpServerRegistration } from "./utils/cliTargets.js";
-import {
-  installEnabledCliResources,
-  uninstallEnabledCliResources,
-  type CliOperationResult,
-} from "./utils/cliInstaller.js";
-import {
-  describeEntrypointBinding,
-  GLOBAL_INSTALL_REMEDIATION,
-  resolveInstalledLauncher,
-} from "./utils/installedLauncher.js";
-import { buildCliShowReport } from "./utils/cliShow.js";
 import { CONFIG_CLI_USAGE, runConfigCommandIfMatched } from "./utils/configCli.js";
+import { SERVICE_ACTIONS, runServiceCommand, type ServiceAction } from "./utils/serviceManager.js";
+import { startServiceRuntime } from "./utils/serviceRuntime.js";
 
 // Get the directory of the current module
 const __filename = fileURLToPath(import.meta.url);
@@ -649,79 +639,29 @@ export function runSnippetCommand(
   }
 }
 
-// --------------- CLI Configuration Management ---------------
+// --------------- CLI Settings Management ---------------
 
 /**
- * @brief Enables or disables one supported CLI in the persisted settings.
- * @details Resolves the CLI adapter case-insensitively; unsupported names
- * exit 2 with a JSON stderr error listing supported names (REQ-110).
- * Idempotent: enabling an enabled CLI and disabling a disabled CLI succeed
- * without rewriting the settings file (REQ-111). Success prints a
- * human-readable stdout confirmation naming the resolved CLI and the
- * resulting enabled state (REQ-184, human-readable exception to PRJ-008).
- * @param name {string} CLI name from the command line.
- * @param enable {boolean} True to enable; false to disable.
- * @param options {object} `{ home?, streams? }`; streams default to process streams.
- * @return {number} Exit code: 0 on success, 2 for an unsupported CLI.
- * @see loadCliSettings
- * @see saveCliSettings
- * @satisfies REQ-110, REQ-111, REQ-184
- */
-export function runEnableDisableCliCommand(
-  name: string,
-  enable: boolean,
-  options: { home?: string; streams?: ExecStreams } = {}
-): number {
-  const streams = options.streams ?? { stdout: process.stdout, stderr: process.stderr };
-  const target = resolveCliTarget(name);
-  if (target === undefined) {
-    streams.stderr.write(
-      JSON.stringify({ error: `Unsupported CLI: ${name}. Supported: ${supportedCliNames()}.` }, null, 2) + "\n"
-    );
-    return 2;
-  }
-  const settings = loadCliSettings(options.home);
-  const already = settings.enabled.includes(target.id);
-  if (enable === already) {
-    streams.stdout.write(`${target.id} is already ${enable ? "enabled" : "disabled"}.\n`);
-    return 0;
-  }
-  settings.enabled = enable
-    ? [...settings.enabled, target.id]
-    : settings.enabled.filter((item) => item !== target.id);
-  saveCliSettings(settings, options.home);
-  streams.stdout.write(`${enable ? "Enabled" : "Disabled"} ${target.id}.\n`);
-  return 0;
-}
-
-/**
- * @brief Saves the Google Maps API key in the persisted settings and refreshes enabled-CLI registrations.
+ * @brief Saves the Google Maps API key in the persisted settings file.
  * @details Validates the key first (REQ-020 format via `ApiKeyManager`),
  * rejecting empty, whitespace-only, or malformed input with a human-readable
  * stderr error and non-zero exit before any write (REQ-137); persists the key
- * as the settings `apiKey` field atomically (REQ-136, DES-023); then runs the
- * install operation for every enabled CLI with REQ-116 and REQ-119 semantics
- * (REQ-138). Prints a human-readable
- * operation report on stdout (REQ-139,
- * human-readable exception to PRJ-008): the configured-key confirmation with
- * the DES-016 masked key, then one line per processed CLI with its install
- * result, or the enable hint when zero CLIs are enabled.
+ * as the settings `apiKey` field atomically (REQ-136, DES-023); then prints a
+ * human-readable confirmation stating the DES-016 masked key on stdout (REQ-139,
+ * human-readable exception to PRJ-008).
  * @param key {string | undefined} Raw key argument from the command line.
- * @param options {object} `{ home?, streams?, launcher?, absoluteLauncher? }`; streams default to process streams.
- * @return {number} Exit code: 0 on success or zero enabled CLIs, 1 on validation, persistence, or install failure.
+ * @param options {object} `{ home?, streams? }`; streams default to process streams.
+ * @return {number} Exit code: 0 on success, 1 on validation or persistence failure.
  * @see loadCliSettings
  * @see saveCliSettings
- * @see installEnabledCliResources
- * @satisfies REQ-136, REQ-137, REQ-138, REQ-139
+ * @satisfies REQ-136, REQ-137, REQ-139
  */
 export function runApiKeyCommand(
   key: string | undefined,
   options: {
     home?: string;
     streams?: ExecStreams;
-    launcher?: McpServerRegistration;
-    absoluteLauncher?: McpServerRegistration;
-  }
+  } = {}
 ): number {
   const streams = options.streams ?? { stdout: process.stdout, stderr: process.stderr };
   const trimmed = (key ?? "").trim();
@@ -742,31 +682,7 @@ export function runApiKeyCommand(
     return 1;
   }
   streams.stdout.write(`API key configured (${maskSecret(trimmed)}).\n`);
-  let install: CliOperationResult;
-  try {
-    install = installEnabledCliResources({
-      home: options.home,
-      ...(options.launcher === undefined ? {} : { launcher: options.launcher }),
-      ...(options.absoluteLauncher === undefined ? {} : { absoluteLauncher: options.absoluteLauncher }),
-    });
-  } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : String(error);
-    streams.stderr.write(`api-key: install failed: ${message}\n`);
-    return 1;
-  }
-  if (install.summaries.length === 0 && install.errors.length === 0) {
-    streams.stdout.write("No CLI agent enabled. Run 'mcp-google-api enable <cli name>' first.\n");
-    return 0;
-  }
-  for (const summary of install.summaries) {
-    streams.stdout.write(
-      `${summary.cli}: MCP connector installed (server entries: ${summary.server}).\n`
-    );
-  }
-  for (const error of install.errors) {
-    streams.stdout.write(`${error}\n`);
-  }
-  return install.errors.length > 0 ? 1 : 0;
+  return 0;
 }
 
 /**
@@ -946,139 +862,6 @@ export function runPortCommand(
   return 0;
 }
 
-/**
- * @brief Resolve the global launcher required by install-kind commands.
- * @details Runs `resolveInstalledLauncher` and then classifies the running
- * package root (`<module dir>/..`) through `describeEntrypointBinding`: a
- * source checkout or an npm `_npx` cache copy refuses registration
- * (REQ-235), and an unresolvable or absent global root refuses as well
- * (REQ-236). Every refusal names `npm install -g mcp-google-api@latest`. The
- * resolved launcher is returned in both path forms so the opencode entry
- * keeps absolute paths whatever `--home` overrides the configuration root
- * (REQ-238).
- * @return {{ launcher?: McpServerRegistration; absoluteLauncher?: McpServerRegistration; error?: string }} Launcher in both path forms or refusal diagnostic.
- * @note Complexity O(1) plus one child round-trip. Pure decision logic.
- * @see resolveInstalledLauncher
- * @see describeEntrypointBinding
- * @satisfies REQ-235, REQ-236, REQ-238
- */
-function resolveGlobalInstallLauncher(): {
-  launcher?: McpServerRegistration;
-  absoluteLauncher?: McpServerRegistration;
-  error?: string;
-} {
-  const resolution = resolveInstalledLauncher();
-  if (!resolution.ok) {
-    return { error: resolution.error };
-  }
-  const bindingError = describeEntrypointBinding(resolve(__dirname, ".."), resolution.globalPackageDir);
-  if (bindingError !== undefined) {
-    return { error: bindingError };
-  }
-  return { launcher: resolution.launcher, absoluteLauncher: resolution.absoluteLauncher };
-}
-
-/**
- * @brief Report an install-kind launcher refusal on stderr.
- * @details Writes exactly one JSON object carrying the diagnostic and the
- * global-refresh remediation command, reserving stdout for the normal report,
- * and returns exit code 1 (REQ-235, REQ-236).
- * @param error {string} Refusal diagnostic produced by the launcher resolution.
- * @return {number} Exit code 1.
- * @note Complexity O(n) in message length.
- * @satisfies REQ-235, REQ-236
- */
-function reportLauncherRefusal(error: string): number {
-  process.stderr.write(JSON.stringify({ error, remediation: GLOBAL_INSTALL_REMEDIATION }, null, 2) + "\n");
-  return 1;
-}
-
-/**
- * @brief Shared handler for the `install` and `uninstall` commands.
- * @details Runs the requested operation over every enabled CLI and prints a
- * human-readable per-CLI activity report on stdout (REQ-166): one header
- * line `mcp-google-api <operation> report:`, one indented line per processed
- * CLI stating the server registration outcome, and an `Errors:` block
- * listing every collected diagnostic; exits 1 when any per-CLI failure was
- * collected (REQ-116). With zero enabled CLIs prints the enable hint and
- * exits 0 (REQ-119).
- * @param operation {"install" | "uninstall"} Requested reciprocal operation.
- * @param options {object} `{ home?, streams?, launcher?, absoluteLauncher? }`.
- * @return {number} Exit code: 0 on success or zero enabled CLIs, 1 on failures.
- * @see installEnabledCliResources
- * @see uninstallEnabledCliResources
- * @satisfies REQ-114, REQ-115, REQ-116, REQ-119, REQ-166
- */
-export function runInstallUninstallCommand(
-  operation: "install" | "uninstall",
-  options: {
-    home?: string;
-    streams?: ExecStreams;
-    launcher?: McpServerRegistration;
-    absoluteLauncher?: McpServerRegistration;
-  }
-): number {
-  const streams = options.streams ?? { stdout: process.stdout, stderr: process.stderr };
-  if (loadCliSettings(options.home).enabled.length === 0) {
-    streams.stdout.write("No CLI agent enabled. Run 'mcp-google-api enable <cli name>' first.\n");
-    return 0;
-  }
-  let result: CliOperationResult;
-  try {
-    result =
-      operation === "install"
-        ? installEnabledCliResources({
-            home: options.home,
-            ...(options.launcher === undefined ? {} : { launcher: options.launcher }),
-            ...(options.absoluteLauncher === undefined ? {} : { absoluteLauncher: options.absoluteLauncher }),
-          })
-        : uninstallEnabledCliResources({ home: options.home });
-  } catch (error: unknown) {
-    streams.stderr.write(
-      `${operation} failed: ${error instanceof Error ? error.message : String(error)}\n`
-    );
-    return 1;
-  }
-  streams.stdout.write(`mcp-google-api ${operation} report:\n`);
-  for (const summary of result.summaries) {
-    streams.stdout.write(
-      `  ${summary.cli}: MCP server ${operation === "install" ? "registered" : "removed"}\n`
-    );
-  }
-  if (result.errors.length > 0) {
-    streams.stdout.write("Errors:\n");
-    for (const error of result.errors) {
-      streams.stdout.write(`  ${error}\n`);
-    }
-  }
-  return result.errors.length > 0 ? 1 : 0;
-}
-
-/**
- * @brief Prints the CLI Configuration and Installation Status tables.
- * @details Delegates rendering to `buildCliShowReport` and writes the report
- * text to stdout (human-readable exception to PRJ-008). Render failures
- * surface as a JSON stderr error with exit code 1.
- * @param options {object} `{ home?, streams? }`.
- * @return {number} Exit code: 0 on success, 1 on a report failure.
- * @see buildCliShowReport
- * @satisfies REQ-117, REQ-118, REQ-119
- */
-export function runShowCommand(
-  options: { home?: string; streams?: ExecStreams; launcher?: McpServerRegistration }
-): number {
-  const streams = options.streams ?? { stdout: process.stdout, stderr: process.stderr };
-  try {
-    streams.stdout.write(buildCliShowReport(options) + "\n");
-    return 0;
-  } catch (error: unknown) {
-    streams.stderr.write(
-      JSON.stringify({ error: error instanceof Error ? error.message : String(error) }, null, 2) + "\n"
-    );
-    return 1;
-  }
-}
-
 // --------------- Entry Point ---------------
 
 // Check if this script is being run directly
@@ -1115,8 +898,7 @@ function isEntryMainModule(): boolean {
 
 /**
  * @brief Detects a stdio server-start argv shape that the entry gate skipped.
- * @details Matches the registered MCP-client stdio launch shape (REQ-114
- * launcher `npx -y mcp-google-api start --stdio`): the post-entry argument
+ * @details Matches the MCP-client stdio launch shape: the post-entry argument
  * vector contains the `start` or `run` command token (REQ-079) together with
  * the `--stdio` flag. This shape reaching the skipped-dispatch branch means
  * the running artifact is not the current entrypoint — the stale-build
@@ -1275,7 +1057,7 @@ const HELP_EPILOG: string = [
   ...formatHelpEntry("  --version", "Alias of --ver"),
   ...formatHelpEntry(
     "  --upgrade",
-    "Upgrade the global package to the latest version and refresh MCP registrations"
+    "Upgrade the global package to the latest version"
   ),
   ...formatHelpEntry("", "--develop | --dev: install the latest tagged GitHub release (any branch)"),
   ...formatHelpEntry("", "--force: force package re-download and complete reinstallation (npm install --force)"),
@@ -1323,13 +1105,13 @@ if (isMainModule) {
   } else {
     /**
      * @brief Applies the shared server-start options to a yargs builder.
-     * @details Declares `--port`, `--host`, and `--stdio` with defaults taken
-     * from the persisted settings (DES-015) plus the server-mode examples.
+     * @details Declares `--port`, `--host`, `--stdio`, and `--service` with defaults
+     * taken from the persisted settings (DES-015) plus the server-mode examples.
      * Shared verbatim by the `start` and `run` commands so both expose an
      * identical option surface (PRJ-003). Complexity O(1).
      * @param yargs {Argv} Builder of the command being configured.
      * @return {Argv} The same builder instance with the typed server options attached.
-     * @satisfies REQ-079, REQ-008
+     * @satisfies REQ-079, REQ-008, REQ-248
      */
     const buildServerCommandOptions = (yargs: Argv) => {
       const settings = loadCliSettings();
@@ -1350,49 +1132,90 @@ if (isMainModule) {
           description: "Use stdio transport instead of HTTP",
           default: false,
         })
+        .option("service", {
+          type: "boolean",
+          description: "Run in unattended systemd service mode (HTTP only, SIGHUP reload, periodic auto-update)",
+          default: false,
+        })
         .example([
           ["$0 start", "Start HTTP server with default settings"],
           ["$0 start --host 0.0.0.0 --port 3000", "Start HTTP accessible from all interfaces"],
+          ["$0 start --service", "Run in unattended systemd user service mode"],
           ["$0 start --stdio", "Start in stdio mode (for MCP clients)"],
           ["$0 run --stdio", "Alias: run the server in stdio mode"],
         ]);
     };
 
-    /** Parsed argv shape produced by `buildServerCommandOptions` (port/host/apikey/stdio). */
+    /** Parsed argv shape produced by `buildServerCommandOptions` (port/host/stdio/service). */
     type ServerCommandArgs = BuilderArguments<typeof buildServerCommandOptions>;
 
     /**
      * @brief Server-start handler shared by the `start` and `run` commands.
      * @details Resolves the effective API key exclusively from the persisted
-     * settings key (REQ-142) and injects it into `ApiKeyManager` (DES-006);
-     * fires the idle-gated automatic update check fire-and-forget only when
-     * the persisted `autoUpdate` setting enables it (REQ-082, REQ-083,
-     * DES-024; never blocks startup), then starts stdio mode when `--stdio`
-     * is passed — exiting 1 with a stderr JSON error naming the `api-key`
-     * command when no key resolves (REQ-143) — otherwise HTTP mode via
-     * `startServer` with the flag-or-settings host and port (REQ-008),
-     * exiting 1 when zero instances listen (REQ-095). The HTTP banner
-     * identifies the application as `MCP Google API server` (REQ-165).
- * HTTP mode without an API key logs a warning and still starts (REQ-080).
-     * @param argv {ServerCommandArgs} Parsed options: `--port`, `--host`, `--stdio`.
-     * @return {Promise<void>} Resolves when stdio mode stops; HTTP mode persists.
-     * @satisfies REQ-079, REQ-080, REQ-082, REQ-095, REQ-142, REQ-143, REQ-165
+     * settings key (REQ-142) and injects it into `ApiKeyManager` (DES-006).
+     * Rejects `--service --stdio` with exit code 1 (REQ-248). In `--service`
+     * mode, launches `startServiceRuntime` (HTTP soft-shutdown, SIGHUP reload,
+     * periodic auto-update, journald logging). In non-service mode, fires the
+     * idle-gated update check fire-and-forget when `autoUpdate` is true
+     * (REQ-082, REQ-083) and starts either stdio or foreground HTTP serving.
+     * @param argv {ServerCommandArgs} Parsed options: `--port`, `--host`, `--stdio`, `--service`.
+     * @return {Promise<void>} Resolves when stdio mode stops; HTTP/service mode persists.
+     * @satisfies REQ-079, REQ-080, REQ-082, REQ-095, REQ-142, REQ-143, REQ-165, REQ-248
      */
     const runServerCommand = async (argv: ServerCommandArgs): Promise<void> => {
+      if (argv.service && argv.stdio) {
+        process.stderr.write(
+          JSON.stringify(
+            {
+              error: "--service and --stdio cannot be combined; systemd service mode supports Streamable HTTP only.",
+            },
+            null,
+            2
+          ) + "\n"
+        );
+        process.exitCode = 1;
+        return;
+      }
+
+      if (argv.service) {
+        const rawArgs = hideBin(process.argv);
+        const hasExplicitHost =
+          rawArgs.includes("--host") || rawArgs.some((arg) => arg.startsWith("--host="));
+        const hasExplicitPort =
+          rawArgs.includes("--port") ||
+          rawArgs.includes("-p") ||
+          rawArgs.some((arg) => arg.startsWith("--port=") || arg.startsWith("-p="));
+        try {
+          await startServiceRuntime({
+            packageVersion,
+            ...(hasExplicitHost ? { hostOverride: argv.host } : {}),
+            ...(hasExplicitPort ? { portOverride: argv.port } : {}),
+          });
+        } catch (error: unknown) {
+          const message = error instanceof Error ? error.message : String(error);
+          Logger.error(`Failed to start service runtime: ${message}`);
+          process.exit(1);
+        }
+        return;
+      }
+
       // REQ-142: the effective key resolves exclusively from the persisted
       // settings (`api-key` command); empty values are unset.
       // Injected into the key manager so every default-key consumer sees it.
+      const settings = loadCliSettings();
       const effectiveApiKey = loadConfiguredApiKey();
+      Logger.setLevel(settings.logLevel);
+      Logger.registerSecret(effectiveApiKey);
       ApiKeyManager.getInstance().setDefaultApiKey(effectiveApiKey);
 
       // REQ-082/REQ-083: the idle-gated update check runs only when the
       // persisted settings enable it (DES-024, enabled by default).
       // Fire-and-forget so it never blocks startup; diagnostics on stderr.
-      if (loadCliSettings().autoUpdate) {
+      if (settings.autoUpdate) {
         void checkVersionIdle({ currentVersion: packageVersion }).catch(() => undefined);
       }
 
-      const tools = filterTools(serverConfigs[0].tools);
+      const tools = filterTools(serverConfigs[0].tools, settings.enabledTools);
 
       if (argv.stdio) {
         // REQ-143: refuse to boot stdio without a usable key; stdout stays
@@ -1441,17 +1264,17 @@ if (isMainModule) {
 
     /**
      * @brief Builds the fully configured yargs CLI instance (not yet parsed).
-     * @details Registers the `start`/`run` server-start commands (REQ-079),
-     * every onboarding and management subcommand, and a `$0` fallback that
-     * prints the help text so a bare invocation starts nothing (REQ-129).
-     * Help output opens with `mcp-google-api v<version>` (REQ-130) and the
-     * epilog documents the pre-yargs management commands `--ver`, `--version`,
-     * `--upgrade`, `--uninstall` (REQ-131) including the `--develop`/`--dev`
-     * upgrade-channel options (REQ-175) and the `--force` forced-reinstall
-     * option (REQ-191). Multi-line blocks are pre-wrapped by `wrapHelpText` and
-     * cliui wrapping is disabled, so no help line ever splits a token (REQ-224).
+     * @details Registers the `start`/`run` server-start commands (REQ-079, REQ-248),
+     * `service` lifecycle commands (REQ-253, REQ-254), every settings and diagnostic
+     * subcommand, and a `$0` fallback that prints the help text so a bare invocation
+     * starts nothing (REQ-129). Help output opens with `mcp-google-api v<version>`
+     * (REQ-130) and the epilog documents the pre-yargs management commands `--ver`,
+     * `--version`, `--upgrade`, `--uninstall` (REQ-131) including `--develop`/`--dev`
+     * (REQ-175) and `--force` (REQ-191). Multi-line blocks are pre-wrapped by
+     * `wrapHelpText` and cliui wrapping is disabled, so no help line ever splits a
+     * token (REQ-224).
      * @return {Argv} Configured yargs instance ready for `parse()`.
-     * @satisfies REQ-079, REQ-129, REQ-130, REQ-131, REQ-191, REQ-224
+     * @satisfies REQ-079, REQ-129, REQ-130, REQ-131, REQ-191, REQ-224, REQ-248, REQ-253, REQ-254
      */
     const cli = yargs(hideBin(process.argv))
       .scriptName("mcp-google-api")
@@ -1460,7 +1283,7 @@ if (isMainModule) {
         wrapHelpText(
           `mcp-google-api v${packageVersion}\n\n` +
             `Usage: mcp-google-api <command> [options]\n` +
-            `       mcp-google-api start|run [--stdio] [options]`,
+            `       mcp-google-api start|run [--stdio|--service] [options]`,
           HELP_WRAP_WIDTH
         )
       )
@@ -1506,15 +1329,9 @@ if (isMainModule) {
       )
       .command(
         "snippet",
-        "Print an MCP client registration snippet (JSON on stdout; never writes files)",
+        "Print a generic MCP client registration snippet (JSON on stdout; never writes files)",
         (yargs) =>
           yargs
-            .option("client", {
-              type: "string",
-              choices: ["generic", "claude", "cursor", "pi"],
-              default: "generic",
-              description: "Target client (selects the documented target file)",
-            })
             .option("transport", {
               type: "string",
               choices: ["stdio", "http"],
@@ -1547,59 +1364,18 @@ if (isMainModule) {
               description: "Server name inside mcpServers",
             })
             .example([
-              ["$0 snippet --client claude", "stdio snippet using the npx launcher"],
-              ["$0 snippet --client pi --launcher node --command /abs/path/dist/cli.js", "stdio snippet with an explicit artifact"],
-              ["$0 snippet --transport http --port 3100", "HTTP URL snippet"],
+              ["$0 snippet", "Generic stdio snippet using the npx launcher"],
+              ["$0 snippet --launcher node --command /abs/path/dist/cli.js", "stdio snippet with an explicit artifact"],
+              ["$0 snippet --transport http --port 3100", "Generic Streamable HTTP URL snippet"],
             ]),
         (argv) => {
           process.exitCode = runSnippetCommand({
-            client: argv.client as SnippetClient,
             transport: argv.transport as "stdio" | "http",
             launcher: argv.launcher as "npx" | "node" | "bin",
             commandPath: argv.command as string | undefined,
             host: argv.host as string,
             port: argv.port as number,
             serverName: argv.name as string,
-          });
-        }
-      )
-      .command(
-        "enable <cli>",
-        "Enable MCP-server registration for a supported CLI",
-        (yargs) =>
-          yargs
-            .positional("cli", {
-              type: "string",
-              describe: `CLI name: ${supportedCliNames()}`,
-            })
-            .option("home", {
-              type: "string",
-              description: "Home-directory override (default: user home)",
-            })
-            .example([["$0 enable pi", "Enable pi for install/uninstall/show"]]),
-        (argv) => {
-          process.exitCode = runEnableDisableCliCommand(argv.cli as string, true, {
-            home: argv.home as string | undefined,
-          });
-        }
-      )
-      .command(
-        "disable <cli>",
-        "Disable MCP-server registration for a supported CLI",
-        (yargs) =>
-          yargs
-            .positional("cli", {
-              type: "string",
-              describe: `CLI name: ${supportedCliNames()}`,
-            })
-            .option("home", {
-              type: "string",
-              description: "Home-directory override (default: user home)",
-            })
-            .example([["$0 disable claude", "Disable claude for install/uninstall/show"]]),
-        (argv) => {
-          process.exitCode = runEnableDisableCliCommand(argv.cli as string, false, {
-            home: argv.home as string | undefined,
           });
         }
       )
@@ -1691,7 +1467,7 @@ if (isMainModule) {
       )
       .command(
         "api-key <key>",
-        "Save the Google Maps API key and refresh every enabled CLI registration",
+        "Save the Google Maps API key into user settings",
         (yargs) =>
           yargs
             .positional("key", {
@@ -1702,82 +1478,49 @@ if (isMainModule) {
               type: "string",
               description: "Home-directory override (default: user home)",
             })
-            .example([["$0 api-key AIzaSy...", "Save the key and reinstall every enabled CLI"]]),
+            .example([["$0 api-key AIzaSy...", "Save the Google Maps API key"]]),
         (argv) => {
-          const resolution = resolveGlobalInstallLauncher();
-          if (resolution.error !== undefined) {
-            process.exitCode = reportLauncherRefusal(resolution.error);
-            return;
-          }
           process.exitCode = runApiKeyCommand(argv.key as string | undefined, {
             home: argv.home as string | undefined,
-            ...(resolution.launcher === undefined ? {} : { launcher: resolution.launcher }),
-            ...(resolution.absoluteLauncher === undefined
-              ? {}
-              : { absoluteLauncher: resolution.absoluteLauncher }),
           });
         }
       )
       .command(
-        "install",
-        "Register the mcp-google-api stdio server for every enabled CLI",
+        "service <action>",
+        "Manage the systemd user service (mcp-google-api.service)",
         (yargs) =>
           yargs
+            .positional("action", {
+              type: "string",
+              choices: [...SERVICE_ACTIONS],
+              describe: `Service action: ${SERVICE_ACTIONS.join(", ")}`,
+            })
+            .option("enable", {
+              type: "boolean",
+              default: false,
+              description: "Enable the systemd user unit after installing (install action only)",
+            })
+            .option("start", {
+              type: "boolean",
+              default: false,
+              description: "Start the systemd user unit after installing (install action only)",
+            })
             .option("home", {
               type: "string",
               description: "Home-directory override (default: user home)",
             })
-            .example([["$0 install", "Register the server in every enabled CLI"]]),
+            .example([
+              ["$0 service install", "Install ~/.config/systemd/user/mcp-google-api.service"],
+              ["$0 service install --enable --start", "Install, enable, and start the user service"],
+              ["$0 service status", "Show systemctl --user status for mcp-google-api.service"],
+              ["$0 service reload", "Send SIGHUP to reload configuration without dropping traffic"],
+              ["$0 service uninstall", "Stop, disable, and remove the systemd user unit"],
+            ]),
         (argv) => {
-          // REQ-114/REQ-234: the entry binds the absolute global launcher and
-          // carries no key or environment setup; the registered server reads
-          // its configuration file at startup (REQ-142). REQ-235/REQ-236 refuse
-          // source-checkout and _npx launches before any configuration write.
-          const resolution = resolveGlobalInstallLauncher();
-          if (resolution.error !== undefined) {
-            process.exitCode = reportLauncherRefusal(resolution.error);
-            return;
-          }
-          process.exitCode = runInstallUninstallCommand("install", {
+          process.exitCode = runServiceCommand(argv.action as ServiceAction, {
             home: argv.home as string | undefined,
-            ...(resolution.launcher === undefined ? {} : { launcher: resolution.launcher }),
-            ...(resolution.absoluteLauncher === undefined
-              ? {}
-              : { absoluteLauncher: resolution.absoluteLauncher }),
-          });
-        }
-      )
-      .command(
-        "uninstall",
-        "Remove the mcp-google-api server entry from every enabled CLI",
-        (yargs) =>
-          yargs
-            .option("home", {
-              type: "string",
-              description: "Home-directory override (default: user home)",
-            })
-            .example([["$0 uninstall", "Reciprocal removal of install for every enabled CLI"]]),
-        (argv) => {
-          process.exitCode = runInstallUninstallCommand("uninstall", {
-            home: argv.home as string | undefined,
-          });
-        }
-      )
-      .command(
-        "show",
-        "Show CLI configuration and installation status tables (human-readable)",
-        (yargs) =>
-          yargs
-            .option("home", {
-              type: "string",
-              description: "Home-directory override (default: user home)",
-            })
-            .example([["$0 show", "Print CLI Configuration and Installation Status tables"]]),
-        (argv) => {
-          const resolution = resolveInstalledLauncher();
-          process.exitCode = runShowCommand({
-            home: argv.home as string | undefined,
-            ...(resolution.ok ? { launcher: resolution.launcher } : {}),
+            enable: argv.enable as boolean,
+            start: argv.start as boolean,
           });
         }
       )
@@ -1948,13 +1691,13 @@ if (isMainModule) {
       )
       .command(
         "start",
-        "Start the MCP server (HTTP by default, --stdio for stdio mode)",
+        "Start the MCP server (HTTP by default, --stdio for stdio, --service for systemd)",
         buildServerCommandOptions,
         runServerCommand
       )
       .command(
         "run",
-        "Alias of start: run the MCP server (HTTP by default, --stdio for stdio mode)",
+        "Alias of start: run the MCP server (HTTP by default, --stdio or --service)",
         buildServerCommandOptions,
         runServerCommand
       )

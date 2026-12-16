@@ -1,20 +1,18 @@
 /**
  * @fileoverview HDT unit suite for the management-command upgrade flow.
- * @details Regression coverage for the `--upgrade` defect where the
- * post-upgrade child resolved an unversioned `npx` spec instead of the
- * upgraded package's own CLI: a stale npx-cache copy of the package could
- * start the MCP HTTP server instead of running the `install` command,
- * blocking the parent forever (REQ-126). Verifies REQ-125 (upgrade child
- * spawn + exit propagation), REQ-126 (post-upgrade `install` child via the
- * upgraded package bin, captured stdout), REQ-127 (uninstall child), REQ-128
- * (spawn-failure hint), REQ-132/REQ-135 (summary fallback), the
- * management-command exact-match dispatch (PRJ-003), the `--force`
- * auxiliary upgrade option (REQ-187, REQ-188, REQ-189, REQ-190), the
+ * @details Verifies REQ-125 (upgrade child spawn + exit propagation), REQ-127
+ * (uninstall child), REQ-128 (spawn-failure hint), REQ-132/REQ-134/REQ-146
+ * (unconditional npm upgrade and version-transition summary without CLI-agent
+ * install children), the management-command exact-match dispatch (PRJ-003), the
+ * `--force` auxiliary upgrade option (REQ-187, REQ-188, REQ-189, REQ-190), the
  * develop-channel release-asset install (REQ-171, REQ-172, REQ-225, REQ-228),
  * and the ENOENT global-tree recovery (REQ-182, REQ-183, REQ-226, REQ-227,
- * REQ-229, REQ-230). All child processes, filesystem reads, network probes,
- * and output streams are injected, so the suite is deterministic and
- * side-effect free.
+ * REQ-229). All child processes, filesystem reads, network probes, and output
+ * streams are injected, so the suite is deterministic and side-effect free.
+ * @satisfies REQ-120, REQ-125, REQ-127, REQ-128, REQ-132, REQ-134, REQ-146,
+ * REQ-170, REQ-171, REQ-172, REQ-173, REQ-177, REQ-178, REQ-182, REQ-183,
+ * REQ-187, REQ-188, REQ-189, REQ-190, REQ-225, REQ-226, REQ-227, REQ-228,
+ * REQ-229, TST-023, TST-034
  */
 
 import assert from "node:assert/strict";
@@ -127,29 +125,15 @@ function createLoggerStub(): { logger: AutoUpdateLogger; logs: string[]; errors:
 }
 
 /**
- * @brief Creates a temporary home directory with an enabled-CLI settings file.
- * @details Writes `{ "enabled": [...] }` at the program-owned settings path
- * under a fresh `mkdtemp` directory so no real user configuration is read.
- * @param enabled {readonly string[]} CLI names persisted in the settings file.
+ * @brief Creates a temporary home directory for isolated management tests.
  * @return {string} Absolute temporary home directory path.
  */
-function createFakeHome(enabled: readonly string[]): string {
+function createFakeHome(): string {
   const home = mkdtempSync(join(tmpdir(), "upgrade-manager-test-"));
   const configDir = join(home, ".config", "mcp-google-api");
   mkdirSync(configDir, { recursive: true });
-  writeFileSync(join(configDir, "config.json"), JSON.stringify({ enabled }), "utf-8");
+  writeFileSync(join(configDir, "config.json"), JSON.stringify({}), "utf-8");
   return home;
-}
-
-/**
- * @brief Builds the activity-report payload emitted by the `install` child command.
- * @details Shape matches the human-readable stdout report consumed by the
- * post-upgrade outcome parser (REQ-166).
- * @param cli {string} CLI name reported in the single report line.
- * @return {string} Serialized child stdout payload.
- */
-function buildInstallChildStdout(cli: string): string {
-  return `mcp-google-api install report:\n  ${cli}: MCP server registered\n`;
 }
 
 /**
@@ -202,7 +186,7 @@ test("runVersionCommand_reports_published_npm_latest_when_not_newer_than_install
 });
 
 test("runUpgradeCommand_reports_probed_npm_latest_as_updated_version_on_downgrade", async () => {
-  const home = createFakeHome([]);
+  const home = createFakeHome();
   try {
     const { spawnStub, calls } = createSpawnStub([{ status: 0 }]);
     const { logger } = createLoggerStub();
@@ -287,87 +271,54 @@ test("parseUpgradeForce_detects_the_force_option_only_when_present", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Level 1 — runUpgradeCommand (composes spawn + probe + post-upgrade install)
+// Level 1 — runUpgradeCommand (package update + summary without CLI installer)
 // ---------------------------------------------------------------------------
 
-test("runUpgradeCommand_spawns_post_upgrade_install_via_upgraded_package_bin", async () => {
-  const home = createFakeHome(["pi"]);
+test("runUpgradeCommand_spawns_only_npm_upgrade_and_prints_summary", async () => {
+  const home = createFakeHome();
   try {
-    const { spawnStub, calls } = createSpawnStub([
-      { status: 0 },
-      { status: 0, stdout: Buffer.from(buildInstallChildStdout("pi")) },
-    ]);
+    const { spawnStub, calls } = createSpawnStub([{ status: 0 }]);
     const { logger } = createLoggerStub();
     const chunks: string[] = [];
-    const stdout = { write: (data: string | Uint8Array) => void chunks.push(String(data)) } as NodeJS.WritableStream;
+    const stdout = createStdoutStub(chunks);
     const deps = buildDeps(spawnStub, logger, stdout);
     const options: ManagementCommandOptions = { currentVersion: "0.8.0", home };
 
-    // Act: run the full --upgrade flow with fully injected children.
     const exitCode = await runUpgradeCommand(options, deps);
 
-    // Assert: upgrade child spawns the npm global reinstall (REQ-125).
-    assert.equal(calls.length, 2);
+    assert.equal(calls.length, 1, "no CLI-agent install child may be spawned (REQ-146)");
     assert.equal(calls[0].command, PACKAGE_UPGRADE_COMMAND[0]);
     assert.deepEqual([...calls[0].args], [...PACKAGE_UPGRADE_COMMAND.slice(1)]);
 
-    // Assert: post-upgrade install runs the UPGRADED package's own CLI
-    // (`mcp-google-api install`), never an unversioned npx spec whose
-    // resolution could yield a stale copy starting the MCP server (REQ-126).
-    assert.equal(calls[1].command, "mcp-google-api");
-    assert.deepEqual([...calls[1].args], ["install"]);
-
-    // Assert: the install child keeps stdout captured and stderr inherited.
-    const stdio = calls[1].options.stdio as string[] | undefined;
-    assert.ok(Array.isArray(stdio));
-    assert.equal(stdio[1], "pipe");
-
-    // Assert: summary reports the version transition and per-CLI outcome.
     const summary = chunks.join("");
-    assert.ok(summary.includes("0.8.0 -> unknown"));
-    assert.ok(summary.includes("pi: OK"));
+    assert.equal(summary, "mcp-google-api upgrade completed: 0.8.0 -> unknown\n");
     assert.equal(exitCode, 0);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
 });
 
-test("runUpgradeCommand_propagates_upgrade_child_failure_without_post_upgrade_spawn", async () => {
-  const home = createFakeHome(["pi"]);
+test("runUpgradeCommand_propagates_upgrade_child_failure_without_summary", async () => {
+  const home = createFakeHome();
   try {
     const { spawnStub, calls } = createSpawnStub([{ status: 3 }]);
     const { logger } = createLoggerStub();
-    const deps = buildDeps(spawnStub, logger, process.stdout);
+    const chunks: string[] = [];
+    const deps = buildDeps(spawnStub, logger, createStdoutStub(chunks));
     const options: ManagementCommandOptions = { currentVersion: "0.8.0", home };
 
     const exitCode = await runUpgradeCommand(options, deps);
 
     assert.equal(exitCode, 3);
-    assert.equal(calls.length, 1, "no post-upgrade spawn after a failed upgrade child");
-  } finally {
-    rmSync(home, { recursive: true, force: true });
-  }
-});
-
-test("runUpgradeCommand_skips_post_upgrade_spawn_when_no_cli_is_enabled", async () => {
-  const home = createFakeHome([]);
-  try {
-    const { spawnStub, calls } = createSpawnStub([{ status: 0 }]);
-    const { logger } = createLoggerStub();
-    const deps = buildDeps(spawnStub, logger, process.stdout);
-    const options: ManagementCommandOptions = { currentVersion: "0.8.0", home };
-
-    const exitCode = await runUpgradeCommand(options, deps);
-
-    assert.equal(exitCode, 0);
-    assert.equal(calls.length, 1, "only the upgrade child runs when no CLI is enabled");
+    assert.equal(calls.length, 1);
+    assert.equal(chunks.join(""), "");
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
 });
 
 test("runUpgradeCommand_spawn_failure_maps_to_exit_one_with_manual_hint", async () => {
-  const home = createFakeHome(["pi"]);
+  const home = createFakeHome();
   try {
     const throwingSpawn = (() => {
       throw new Error("spawn failed");
@@ -381,8 +332,8 @@ test("runUpgradeCommand_spawn_failure_maps_to_exit_one_with_manual_hint", async 
     assert.equal(exitCode, 1);
     const diagnostics = [...logs, ...errors];
     assert.ok(
-      diagnostics.some((text) => text.includes("mcp-google-api") && text.includes("install")),
-      "manual-command hint names the upgraded package install command"
+      diagnostics.some((text) => text.includes("npm install -g mcp-google-api@latest")),
+      "manual-command hint names the npm global upgrade command"
     );
   } finally {
     rmSync(home, { recursive: true, force: true });
@@ -394,19 +345,15 @@ test("runUpgradeCommand_spawn_failure_maps_to_exit_one_with_manual_hint", async 
 // ---------------------------------------------------------------------------
 
 test("runUpgradeCommand_force_appends_the_npm_force_flag_to_the_update_child", async () => {
-  const home = createFakeHome([]);
+  const home = createFakeHome();
   try {
     const { spawnStub, calls } = createSpawnStub([{ status: 0 }]);
     const { logger } = createLoggerStub();
     const deps = buildDeps(spawnStub, logger, process.stdout);
     const options: ManagementCommandOptions = { currentVersion: "0.8.0", home, force: true };
 
-    // Act: run the forced default-channel upgrade with fully injected children.
     const exitCode = await runUpgradeCommand(options, deps);
 
-    // Assert: REQ-188 — the forced npm channel runs the update child with the
-    // npm --force reinstall flag appended to the standard command; no extra
-    // child is spawned for the forced path.
     assert.equal(exitCode, 0);
     assert.equal(calls.length, 1);
     assert.equal(calls[0].command, PACKAGE_UPGRADE_COMMAND[0]);
@@ -417,7 +364,7 @@ test("runUpgradeCommand_force_appends_the_npm_force_flag_to_the_update_child", a
 });
 
 test("runUpgradeCommand_without_force_runs_the_standard_unforced_update_child", async () => {
-  const home = createFakeHome([]);
+  const home = createFakeHome();
   try {
     const { spawnStub, calls } = createSpawnStub([{ status: 0 }]);
     const { logger } = createLoggerStub();
@@ -554,7 +501,7 @@ test("buildDevelopUpgradeCommand_appends_the_npm_force_flag_only_when_requested"
 // ---------------------------------------------------------------------------
 
 test("runUpgradeCommand_develop_channel_spawns_latest_tagged_github_release", async () => {
-  const home = createFakeHome([]);
+  const home = createFakeHome();
   try {
     const requestedUrls: string[] = [];
     const fetchImpl = (async (url: string | URL) => {
@@ -595,7 +542,7 @@ test("runUpgradeCommand_develop_channel_spawns_latest_tagged_github_release", as
 });
 
 test("runUpgradeCommand_develop_channel_installs_even_when_tag_matches_installed", async () => {
-  const home = createFakeHome([]);
+  const home = createFakeHome();
   try {
     const fetchImpl = (async () => {
       return { ok: true, json: async () => ({ tag_name: "v0.8.0" }) } as unknown as Response;
@@ -622,7 +569,7 @@ test("runUpgradeCommand_develop_channel_installs_even_when_tag_matches_installed
 });
 
 test("runUpgradeCommand_develop_channel_force_appends_the_npm_force_flag", async () => {
-  const home = createFakeHome([]);
+  const home = createFakeHome();
   try {
     const fetchImpl = (async () => {
       return { ok: true, json: async () => ({ tag_name: "v1.2.3" }) } as unknown as Response;
@@ -651,7 +598,7 @@ test("runUpgradeCommand_develop_channel_force_appends_the_npm_force_flag", async
 });
 
 test("runUpgradeCommand_develop_channel_fails_fast_when_github_probe_errors", async () => {
-  const home = createFakeHome(["pi"]);
+  const home = createFakeHome();
   try {
     const fetchImpl = (async () => {
       return { ok: false, status: 404 } as unknown as Response;
@@ -683,7 +630,7 @@ test("runUpgradeCommand_develop_channel_fails_fast_when_github_probe_errors", as
 // ---------------------------------------------------------------------------
 
 test("runUpgradeCommand_enoent_recovery_removes_the_global_tree_then_retries_once", async () => {
-  const home = createFakeHome([]);
+  const home = createFakeHome();
   try {
     const prefix = join(tmpdir(), "npm-global-root");
     const globalNodeModules = join(prefix, "lib", "node_modules");
@@ -729,7 +676,7 @@ test("runUpgradeCommand_enoent_recovery_removes_the_global_tree_then_retries_onc
 });
 
 test("runUpgradeCommand_failed_retry_spawns_one_restore_child_and_propagates_retry_code", async () => {
-  const home = createFakeHome([]);
+  const home = createFakeHome();
   try {
     const prefix = join(tmpdir(), "npm-global-root");
     const globalNodeModules = join(prefix, "lib", "node_modules");

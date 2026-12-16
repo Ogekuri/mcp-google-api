@@ -137,12 +137,13 @@ function provisionIsolatedHome(): string {
   const settingsDir = join(home, ".config", "mcp-google-api");
   mkdirSync(settingsDir, { recursive: true });
   const settings = {
-    enabled: [],
     apiKey: "doctor-spawn-key-0123456789abcdef",
     autoUpdate: false,
+    autoUpdateIntervalMinutes: 5,
     enabledTools: "*",
     host: "127.0.0.1",
     port: 3000,
+    logLevel: "info",
   };
   writeFileSync(join(settingsDir, "config.json"), JSON.stringify(settings, null, 2), "utf8");
   return home;
@@ -229,7 +230,7 @@ test("no command prints the help text and exits 0 without starting a server", as
   assert.match(result.stdout, /mcp-google-api v\d+\.\d+\.\d+/);
   assert.equal(result.stdout.includes("Usage: mcp-google-api <command> [options]"), true);
   assert.equal(
-    result.stdout.includes("       mcp-google-api start|run [--stdio] [options]"),
+    result.stdout.includes("       mcp-google-api start|run [--stdio|--service] [options]"),
     true,
     "second usage line MUST stay intact on one line (REQ-224)"
   );
@@ -300,5 +301,99 @@ test("HTTP server starts from the --port flag with the MCP Google API server ban
     if (child.exitCode === null && child.signalCode === null) {
       child.kill("SIGKILL");
     }
+  }
+});
+
+/**
+ * @brief Verifies `start --service --stdio` is rejected with exit 1 (REQ-248).
+ * @satisfies REQ-248, TST-017
+ */
+test("start --service --stdio exits 1 with a stderr error without starting a server", async () => {
+  const result = await spawnCli(["start", "--service", "--stdio"]);
+  assert.equal(result.code, 1);
+  assert.equal(result.stdout, "");
+  assert.match(result.stderr, /--service and --stdio cannot be combined/);
+});
+
+/**
+ * @brief Verifies `service unit` renders the systemd user unit to stdout with exit 0 (REQ-253, REQ-254).
+ * @satisfies REQ-253, REQ-254, TST-017
+ */
+test("service unit prints a valid systemd user unit file and exits 0", async () => {
+  const result = await spawnCli(["service", "unit"]);
+  assert.equal(result.code, 0, `service unit must exit 0; stderr:\n${result.stderr}`);
+  assert.equal(result.stderr, "");
+  assert.ok(result.stdout.includes("[Unit]"));
+  assert.ok(result.stdout.includes("Type=simple"));
+  assert.ok(result.stdout.includes("start --service"));
+  assert.ok(result.stdout.includes("ExecReload="));
+  assert.ok(result.stdout.includes("Restart=always"));
+});
+
+/**
+ * @brief Verifies `bin/mcp-google-api.mjs` forwards SIGHUP and SIGTERM to its child process (REQ-244).
+ * @details Copies `bin/mcp-google-api.mjs` into an ephemeral package root alongside a minimal
+ * stub `dist/cli.js` that records received signals and exits 0 on SIGTERM. Runs entirely isolated
+ * from the repository's `dist/` directory.
+ * @satisfies PRJ-020, REQ-244, TST-017
+ */
+test("bin/mcp-google-api.mjs forwards SIGHUP and SIGTERM to dist/cli.js and propagates exit code", async (t) => {
+  if (process.platform === "win32") {
+    t.diagnostic("POSIX signal-forwarding test skipped on win32");
+    return;
+  }
+  const { copyFileSync } = await import("node:fs");
+  const pkgRoot = mkdtempSync(join(tmpdir(), "mcp-google-api-bin-sig-"));
+  try {
+    mkdirSync(join(pkgRoot, "bin"), { recursive: true });
+    mkdirSync(join(pkgRoot, "dist"), { recursive: true });
+    const launcher = join(pkgRoot, "bin", "mcp-google-api.mjs");
+    copyFileSync(join(PROJECT_ROOT, "bin", "mcp-google-api.mjs"), launcher);
+    writeFileSync(
+      join(pkgRoot, "dist", "cli.js"),
+      [
+        'process.on("SIGHUP", () => { process.stdout.write("GOT_HUP\\n"); });',
+        'process.on("SIGTERM", () => { process.stdout.write("GOT_TERM\\n"); process.exit(0); });',
+        'process.stdout.write("READY\\n");',
+        "setInterval(() => {}, 1000);",
+      ].join("\n"),
+      "utf-8"
+    );
+
+    const child = spawn(process.execPath, [launcher, "start", "--service"], {
+      cwd: pkgRoot,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk: Buffer) => {
+      stdout += chunk.toString("utf-8");
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString("utf-8");
+    });
+    const exitPromise = new Promise<number | null>((resolveExit) => {
+      child.once("close", (code) => resolveExit(code));
+    });
+
+    try {
+      const ready = await waitForMarker(() => stdout, "READY", 10000);
+      assert.equal(ready, true, `stub child never became ready; stderr:\n${stderr}`);
+
+      child.kill("SIGHUP");
+      const gotHup = await waitForMarker(() => stdout, "GOT_HUP", 5000);
+      assert.equal(gotHup, true, `launcher did not forward SIGHUP; stdout:\n${stdout}`);
+
+      child.kill("SIGTERM");
+      const code = await exitPromise;
+      assert.equal(code, 0, `launcher must propagate child exit 0; stderr:\n${stderr}`);
+      assert.equal(stdout.includes("GOT_TERM"), true);
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill("SIGKILL");
+      }
+    }
+  } finally {
+    rmSync(pkgRoot, { recursive: true, force: true });
   }
 });
