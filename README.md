@@ -44,7 +44,7 @@
 One configuration file holds every setting; run locally over stdio, share over Streamable HTTP, or deploy unattended as a Linux `systemd --user` service.
 
 - **18 Google Maps tools** — geocoding, Places API (New) search and details, directions, distance matrix, weather, air quality, timezone, elevation, static maps, batch geocode, plus composite tools that chain geocoding, search, details, and routing (full catalog: [docs/TOOLS.md](https://github.com/Ogekuri/mcp-google-api/blob/main/docs/TOOLS.md)).
-- **Two transports** — stdio for locally registered MCP clients and Streamable HTTP at `/mcp` with per-session isolation.
+- **Two transports** — stdio for locally registered MCP clients and Streamable HTTP at `/mcp` with stateful per-session isolation (or `--stateless` mode) and built-in Cloudflare Tunnel and Cloudflare Access hardening.
 - **Linux systemd user service** — `mcp-google-api service` manages `~/.config/systemd/user/mcp-google-api.service` running `start --service`, with `SIGHUP` live configuration reload, `SIGTERM`/`SIGINT` soft-shutdown, `journalctl`-compatible syslog-prefixed logging, and transparent periodic auto-updates (default every 5 minutes).
 - **Single-file configuration** — the Google Maps API key, exposed tools, HTTP host and port, log level, and update settings live in `~/.config/mcp-google-api/config.json`, managed through dedicated commands or the configuration interface; no environment variables.
 - **Per-request credentials** — HTTP requests may override the configured key with the `X-Google-Maps-API-Key` header; sessions that supply it keep their own key, while `Authorization: Bearer` headers are ignored so OAuth 2.1 and reverse-proxy tokens (such as Cloudflare Access Managed OAuth) never collide with or override the Google Maps API key.
@@ -161,6 +161,7 @@ mcp-google-api --unset Settings:host
 ```bash
 mcp-google-api start --stdio                    # stdio transport (stdout reserved for JSON-RPC; logs on stderr)
 mcp-google-api start                            # Streamable HTTP at http://127.0.0.1:3000/mcp
+mcp-google-api start --stateless                # stateless Streamable HTTP (no server-side session storage)
 mcp-google-api start --host 0.0.0.0 --port 3100 # override host and port for one run
 mcp-google-api start --service                  # unattended Streamable HTTP service mode (Linux systemd)
 mcp-google-api run --stdio                      # alias of start
@@ -175,10 +176,10 @@ mcp-google-api run --stdio                      # alias of start
 
 | | stdio | Streamable HTTP |
 |---|---|---|
-| Launch | `mcp-google-api start --stdio` (or `run --stdio`) | `mcp-google-api start` (or `run`), with optional `--host`, `--port`, or `--service` |
-| Channel | JSON-RPC 2.0 frames over stdin and stdout; stdout carries only protocol traffic, diagnostics go to stderr | HTTP POST, GET, and DELETE on `http://<host>:<port>/mcp`; GET serves SSE for server-to-client notifications |
+| Launch | `mcp-google-api start --stdio` (or `run --stdio`) | `mcp-google-api start` (or `run`), with optional `--host`, `--port`, `--service`, `--stateless`, and Cloudflare/allowlist flags |
+| Channel | JSON-RPC 2.0 frames over stdin and stdout; stdout carries only protocol traffic, diagnostics go to stderr | HTTP POST, GET, and DELETE on `http://<host>:<port>/mcp` (POST-only in `--stateless` mode; GET serves SSE for server-to-client notifications in stateful mode) |
 | API key | resolved once at startup from the persisted `apiKey` setting; startup fails without one | per-request `X-Google-Maps-API-Key` header, then the session key, then the configured setting (`Authorization: Bearer` headers are ignored for OAuth 2.1 / reverse-proxy compatibility); startup only warns without one |
-| Typical use | locally registered MCP clients launching the server directly | remote, multi-client, or unattended background (`--service`) access to one shared server, each client isolated by its `mcp-session-id` |
+| Typical use | locally registered MCP clients launching the server directly | remote, multi-client, or unattended background (`--service`) access to one shared server, isolated per `mcp-session-id` or per request (`--stateless`) |
 
 Use **stdio** when a local MCP client launches the server from its own configuration. Use **Streamable HTTP** when several clients, local or remote, share one server instance. Both transports expose the same 18 tools.
 
@@ -217,15 +218,31 @@ journalctl --user -u mcp-google-api -f
 - **Journald logging**: all diagnostics write to stderr with secret masking and ANSI codes stripped. Under systemd (`JOURNAL_STREAM` set), log lines carry syslog severity prefixes (`<7>` debug, `<6>` info, `<4>` warn, `<3>` error) so `journalctl` classifies severities accurately; outside journald, lines carry UTC ISO-8601 timestamps.
 - **Transparent periodic auto-update**: in `--service` mode, when `autoUpdate` is `true` (default), the service checks the npm registry every `autoUpdateIntervalMinutes` minutes (default `5`, configurable `1-1440`), bypassing the 24-hour startup idle cache. When running from a global npm install and a newer version is published, it runs `npm install -g mcp-google-api@latest` asynchronously without blocking active HTTP requests, logs the version transition, and performs a soft-shutdown exiting `0` so systemd (`Restart=always`) starts the newly installed version automatically. Local source checkouts skip self-installation with a warning; network or npm failures are logged while the current service continues serving uninterrupted.
 
-### Reverse proxy and Cloudflare Tunnel (OAuth 2.1)
+### Reverse proxy, Cloudflare Tunnel, and Cloudflare Access (OAuth 2.1)
 
-The Streamable HTTP listener is ready to sit behind a local reverse proxy such as `cloudflared` (Cloudflare Tunnel) with Cloudflare Access Managed OAuth (OAuth 2.1):
+The Streamable HTTP listener is ready to sit behind `cloudflared` (Cloudflare Tunnel) with Cloudflare Access and Managed OAuth (OAuth 2.1). Both `start` and `run` (including `--service`) accept optional hardening flags:
 
-- **Loopback bind and ingress**: keep the default `127.0.0.1` loopback bind so only the local tunnel daemon reaches the server directly, and point tunnel ingress to `http://127.0.0.1:<port>` (for example `http://127.0.0.1:3000`). Express disables `x-powered-by`, trusts loopback proxy headers (`trust proxy = "loopback"`), and accepts the external `Host` header forwarded by `cloudflared`.
-- **Origin health probes**: `GET /health` responds with `Cache-Control: no-store`, returning HTTP `200` (`{"status":"ok"}`) while serving and HTTP `503` (`{"status":"shutting_down"}` with `Connection: close`) during soft-shutdown.
-- **Keep-alive and SSE streaming**: the HTTP server sets `keepAliveTimeout` (`95s`) and `headersTimeout` (`96s`) above Cloudflare Tunnel's default 90-second origin keep-alive timeout to avoid keep-alive race HTTP 502 errors, while `GET /mcp` SSE streams use built-in keep-alive streaming with `Cache-Control: no-cache, no-transform` and `X-Accel-Buffering: no`.
-- **Session auto-recovery**: unknown or expired `mcp-session-id` headers return HTTP `404` (JSON-RPC `-32001`, `"Session not found"`), signaling remote MCP clients to automatically reinitialize a fresh session after service restarts or periodic auto-updates.
-- **OAuth 2.1 token isolation**: `Authorization: Bearer` tokens and Cloudflare Access JWTs are ignored during Google Maps API key resolution and redacted from stderr logs.
+```bash
+mcp-google-api start \
+  --cf-access-team-domain myteam.cloudflareaccess.com \
+  --cf-access-aud <application-aud-tag> \
+  --allowed-hosts maps.example.com \
+  --allowed-origins https://client.example.com
+```
+
+| Flag | Purpose |
+| --- | --- |
+| `--stateless` | Disable server-side session storage (`sessionIdGenerator: undefined`), handling each `POST /mcp` request with an isolated `McpServer` and API-key context (`GET` and `DELETE /mcp` return HTTP `405` with `Allow: POST`) |
+| `--cf-access-team-domain <domain>` | Cloudflare Access team domain for origin-side `Cf-Access-Jwt-Assertion` JWT verification (`RS256`/`ES256`, `iss`, `aud`, `exp`, `nbf`, cached JWKS with key-rotation refresh) on `/mcp`; requires `--cf-access-aud` |
+| `--cf-access-aud <aud>` | Cloudflare Access Application AUD tag for origin JWT verification on `/mcp`; requires `--cf-access-team-domain` (invalid or missing tokens receive HTTP `401` JSON with `WWW-Authenticate: Bearer` and `Cache-Control: no-store`) |
+| `--allowed-origins <origins>` | Comma-separated allowlist of `http://` or `https://` `Origin` values for `/mcp` (no `*` wildcard); rejects untrusted origins with HTTP `403` JSON (`-32000`, `Cache-Control: no-store`) and serves strict matched-origin CORS plus `OPTIONS /mcp` `204` |
+| `--allowed-hosts <hosts>` | Comma-separated allowlist of `Host` values for `/mcp` (no `*` wildcard) for DNS rebinding protection; rejects untrusted hosts with HTTP `403` JSON (`-32000`, `Cache-Control: no-store`) |
+
+- **Loopback bind and ingress**: keep the default `127.0.0.1` loopback bind so only the local tunnel daemon reaches the server directly, and point tunnel ingress to `http://127.0.0.1:<port>` (for example `http://127.0.0.1:3000`). Express disables `x-powered-by`, trusts loopback proxy headers (`trust proxy = "loopback"`), accepts the external `Host` header forwarded by `cloudflared`, enforces a `4mb` JSON body limit (`400` `-32700` / `413` `-32000`), and returns structured JSON for `404`/`405`/`500` responses.
+- **Origin health probes**: `GET /health` responds with `Cache-Control: no-store`, returning HTTP `200` (`{"status":"ok"}`) while serving and HTTP `503` (`{"status":"shutting_down"}` with `Connection: close`) during soft-shutdown. It stays open even when Cloudflare Access JWT verification or Origin/Host allowlists are enabled.
+- **Keep-alive, timeouts, and SSE heartbeats**: `keepAliveTimeout` (`95s`) and `headersTimeout` (`96s`) exceed Cloudflare Tunnel's default 90-second origin keep-alive timeout to avoid keep-alive race HTTP `502` errors; `requestTimeout` is `30s` with socket inactivity timeout disabled (`0`); `GET /mcp` SSE streams emit `: keepalive` heartbeats every `15s` (below Cloudflare's 100-second proxy read timeout) with `Cache-Control: no-cache, no-transform` and `X-Accel-Buffering: no`.
+- **Session lifecycle and auto-recovery**: idle stateful sessions expire after 30 minutes, concurrent stateful sessions are capped at `1000` (returning HTTP `503` JSON-RPC `-32000` when saturated), and unknown or expired `mcp-session-id` headers return HTTP `404` (JSON-RPC `-32001`, `"Session not found"`), signaling remote MCP clients to automatically reinitialize a fresh session after service restarts or periodic auto-updates.
+- **OAuth 2.1 token isolation and redacted request logs**: `Authorization: Bearer` tokens and Cloudflare Access JWTs are ignored during Google Maps API key resolution and redacted from stderr logs; every `/mcp` request logs a redacted stderr summary (`CF-Ray`, client IP, Access email, status, session ID, duration).
 
 ## Per-request API keys
 
@@ -259,14 +276,15 @@ cat addresses.txt | mcp-google-api batch-geocode -i -           # read addresses
 ## Registration snippets
 
 ```bash
-mcp-google-api snippet                                                   # generic stdio snippet (npx launcher)
-mcp-google-api snippet --launcher bin                                    # stdio snippet using the global binary
-mcp-google-api snippet --launcher node --command /abs/path/dist/cli.js   # stdio snippet with an explicit script path
-mcp-google-api snippet --transport http --port 3100                      # generic Streamable HTTP URL snippet
+mcp-google-api snippet                                                          # generic stdio snippet (npx launcher)
+mcp-google-api snippet --launcher bin                                           # stdio snippet using the global binary
+mcp-google-api snippet --launcher node --command /abs/path/dist/cli.js          # stdio snippet with an explicit script path
+mcp-google-api snippet --transport http --port 3100                             # generic Streamable HTTP URL snippet
+mcp-google-api snippet --transport http --url https://maps.example.com/mcp      # remote Streamable HTTP URL (e.g. Cloudflare Tunnel)
 ```
 
 - `--transport` accepts `stdio` (default) or `http`; `--launcher` accepts `npx` (default), `node`, or `bin`.
-- `--host` and `--port` shape the HTTP URL (defaults `127.0.0.1` and `3000`), and `--name` sets the server key inside `mcpServers` (default `mcp-google-api`).
+- `--host` and `--port` shape the local HTTP URL (defaults `127.0.0.1` and `3000`); `--url <url>` overrides them with a validated `https://` or `http://` remote endpoint URL (embedded credentials are rejected). `--name` sets the server key inside `mcpServers` (default `mcp-google-api`).
 - `snippet` prints a valid `mcpServers` JSON registration on stdout and guidance notes on stderr. It never writes files. Entries embed no API key and no environment payload; configure the key with `api-key`.
 
 ## Version management and removal
