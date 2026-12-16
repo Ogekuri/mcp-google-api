@@ -46,13 +46,13 @@ Searches venues along a route (origin → destination).
 
 ### `maps_local_rank_tracker`
 
-Tracks a venue rank over a grid of points (ARP/ATRP/Solv) for one keyword.
+Tracks a venue rank over a grid of points (ARP/ATRP/SoLV) for 1-3 keywords.
 
 ## Geocoding
 
 - `maps_geocode` — address/name → coordinates + `place_id`
 - `maps_reverse_geocode` — coordinates → address
-- `maps_batch_geocode` — up to 25 batched requests
+- `maps_batch_geocode` — up to 50 batched requests
 
 ## Navigation
 
@@ -62,7 +62,7 @@ Tracks a venue rank over a grid of points (ARP/ATRP/Solv) for one keyword.
 
 ## Environment
 
-- `maps_elevation` — point elevation or elevation profile of a track
+- `maps_elevation` — elevation for point coordinates
 - `maps_timezone` — time zone and local time
 - `maps_weather` — current weather and forecasts
 - `maps_air_quality` — air quality

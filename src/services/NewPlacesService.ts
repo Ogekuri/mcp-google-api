@@ -123,14 +123,21 @@ export class NewPlacesService {
     "places.currentOpeningHours.weekdayDescriptions",
     "nextPageToken",
   ].join(",");
+  /**
+   * @brief Constructs a Google Places API (New) client bound to an explicit API key.
+   * @details Validates that `apiKey` is non-empty before instantiating `PlacesClient` so missing-key
+   * failures abort immediately without allocating an SDK client. Complexity O(1).
+   * @param apiKey {string | undefined} Explicit Google Maps API key.
+   * @throws {Error} When `apiKey` is empty or omitted (`"Google Maps API Key is required"`).
+   * @satisfies REQ-019
+   */
   constructor(apiKey?: string) {
-    // Only the explicitly provided key is accepted; empty aborts below (REQ-019).
+    // Only the explicitly provided key is accepted; empty aborts before allocating PlacesClient (REQ-019).
     this.apiKey = apiKey || "";
-    this.client = new PlacesClient({ apiKey: this.apiKey });
-
     if (!this.apiKey) {
       throw new Error("Google Maps API Key is required");
     }
+    this.client = new PlacesClient({ apiKey: this.apiKey });
   }
 
   async searchNearby(params: {
@@ -195,13 +202,14 @@ export class NewPlacesService {
   }
 
   /**
-   * Text Search (New) with the full server-side filter surface (REQ-027):
-   * - priceLevels: cumulative server-side economic filter (enum strings)
-   * - strictTypeFiltering: strict place-type filtering
-   * - minRating, includedType, openNow: server-side filters
-   * - locationBias, pageSize/pageToken: geographic bias and pagination
-   * - includeRaw: attaches the original API payload (raw_place per result and
-   *   the full raw_response) so callers can validate against real data.
+   * @brief Executes Places API (New) Text Search with the full server-side filter surface.
+   * @details Translates `pageSize`/`maxResultCount` into clamped `maxResultCount` (1-20), forwards
+   * `pageToken` once, sends the validation field mask, and optionally attaches raw API payloads.
+   * Complexity O(places).
+   * @param params {object} Search query, server-side filters, pagination controls, and `includeRaw` flag.
+   * @return {Promise<{ places: any[]; nextPageToken?: string; fieldMask: string; raw?: any }>} Normalized places, optional `nextPageToken`, active field mask, and optional raw response.
+   * @throws {Error} When the Places API Text Search call fails.
+   * @satisfies REQ-029, REQ-081, LIM-007
    */
   async searchTextFull(params: {
     textQuery: string;
@@ -270,10 +278,6 @@ export class NewPlacesService {
 
       if (params.priceLevels?.length) {
         request.priceLevels = params.priceLevels;
-      }
-
-      if (params.pageToken) {
-        request.pageToken = params.pageToken;
       }
 
       const [response] = await this.client.searchText(request, {

@@ -1,3 +1,7 @@
+/**
+ * @fileoverview HDT unit suite for NewPlacesService construction guard, Text Search filters, pagination, and raw payload contracts.
+ * @satisfies REQ-019, REQ-029, REQ-081, LIM-007, TST-003
+ */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { NewPlacesService } from "../src/services/NewPlacesService.js";
@@ -215,4 +219,14 @@ test("searchText (legacy array contract) still returns a plain array for existin
 
   assert.ok(Array.isArray(places));
   assert.equal(places[0].place_id, "ChIJtest123");
+});
+
+test("NewPlacesService constructor throws when API key is empty or undefined", () => {
+  // @satisfies REQ-019
+  assert.throws(() => new NewPlacesService(""), {
+    message: "Google Maps API Key is required",
+  });
+  assert.throws(() => new NewPlacesService(undefined), {
+    message: "Google Maps API Key is required",
+  });
 });

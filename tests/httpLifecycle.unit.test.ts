@@ -1,11 +1,14 @@
 /**
  * @fileoverview HDT unit suite for HTTP server startup, soft-shutdown draining, reverse-proxy hardening, health probe, JSON errors, SSE headers, idle TTL, session cap, stateless mode, and logger token redaction.
- * @satisfies DES-016, DES-036, REQ-003, REQ-004, REQ-007, REQ-009, REQ-095, REQ-096, REQ-245, REQ-246, REQ-247, REQ-251, REQ-260, REQ-261, REQ-262, REQ-263, REQ-264, REQ-265, REQ-266, REQ-269, TST-016, TST-044, TST-045
+ * @satisfies DES-004, DES-016, DES-036, PKG-006, REQ-001, REQ-003, REQ-004, REQ-007, REQ-009, REQ-095, REQ-096, REQ-245, REQ-246, REQ-247, REQ-251, REQ-260, REQ-261, REQ-262, REQ-263, REQ-264, REQ-265, REQ-266, REQ-269, TST-016, TST-044, TST-045
  */
 
 import assert from "node:assert/strict";
-import test from "node:test";
+import { readFileSync } from "node:fs";
 import http from "node:http";
+import { dirname, resolve } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
 
 // cli.ts is also the executable entrypoint and detects direct execution from
@@ -1014,6 +1017,56 @@ test("BaseMcpServer stateless mode serves isolated per-request API keys without 
     assert.equal(delResp.headers.get("allow"), "POST");
   } finally {
     ApiKeyManager.getInstance().setDefaultApiKey(undefined);
+    await server.stopHttpServer({ timeoutMs: 200 });
+  }
+});
+
+test("BaseMcpServer initialize reports package.json version in serverInfo.version", async () => {
+  // @satisfies REQ-001, PKG-006, DES-004, DES-036
+  // Arrange
+  const packageJsonPath = resolve(dirname(fileURLToPath(import.meta.url)), "../package.json");
+  const expectedVersion = (JSON.parse(readFileSync(packageJsonPath, "utf-8")) as { version: string }).version;
+  assert.notEqual(expectedVersion, "0.0.1");
+
+  const server = new BaseMcpServer("version-check-test", []);
+  try {
+    await server.startHttpServer(0, "127.0.0.1");
+    const endpoint = `http://127.0.0.1:${server.getBoundAddress()!.port}/mcp`;
+
+    // Act
+    const resp = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-03-26",
+          capabilities: {},
+          clientInfo: { name: "version-unit-test", version: "1.0.0" },
+        },
+      }),
+    });
+    const rawBody = await resp.text();
+    const payload = rawBody.startsWith("event:")
+      ? JSON.parse(
+          rawBody
+            .split("\n")
+            .filter((line) => line.startsWith("data:"))
+            .map((line) => line.slice(5).trim())
+            .join("")
+        )
+      : JSON.parse(rawBody);
+
+    // Assert
+    assert.equal(resp.status, 200);
+    assert.equal(payload.result?.serverInfo?.version, expectedVersion);
+    assert.notEqual(payload.result?.serverInfo?.version, "0.0.1");
+  } finally {
     await server.stopHttpServer({ timeoutMs: 200 });
   }
 });

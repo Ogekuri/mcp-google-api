@@ -88,11 +88,20 @@ export class GoogleMapsTools {
     }
   }
 
+  /**
+   * @brief Parses a `"latitude,longitude"` coordinate string into numeric coordinates.
+   * @details Validates numeric parsing only; geographic range validation is performed in composite
+   * location resolution (LIM-002). Complexity O(1).
+   * @param coordString {string} Coordinate string in `"latitude,longitude"` format.
+   * @return {GeocodeResult} Parsed latitude and longitude pair.
+   * @throws {Error} When the coordinate string cannot be parsed into two numeric values.
+   * @satisfies LIM-002
+   */
   private parseCoordinates(coordString: string): GeocodeResult {
     const coords = coordString.split(",").map((c) => parseFloat(c.trim()));
     if (coords.length !== 2 || isNaN(coords[0]) || isNaN(coords[1])) {
       throw new Error(
-        `Invalid coordinate format: "${coordString}". Please use "latitude,longitude" format (e.g., "25.033,121.564"`
+        `Invalid coordinate format: "${coordString}". Please use "latitude,longitude" format (e.g., "25.033,121.564")`
       );
     }
     return { lat: coords[0], lng: coords[1] };
@@ -454,13 +463,24 @@ export class GoogleMapsTools {
     }
   }
 
+  /**
+   * @brief Queries Google Time Zone API and computes local time for the requested epoch.
+   * @details Converts an explicit millisecond `timestamp` (including Unix epoch `0`) to seconds,
+   * defaulting to `Date.now()` only when `timestamp` is `undefined`. Complexity O(1).
+   * @param latitude {number} Target latitude coordinate.
+   * @param longitude {number} Target longitude coordinate.
+   * @param timestamp {number | undefined} Optional epoch timestamp in milliseconds.
+   * @return {Promise<{ timeZoneId: string; timeZoneName: string; utcOffset: number; dstOffset: number; localTime: string }>} Timezone metadata and computed ISO local time.
+   * @throws {Error} When the Timezone API returns a non-OK status or request error.
+   * @satisfies REQ-049
+   */
   async getTimezone(
     latitude: number,
     longitude: number,
     timestamp?: number
   ): Promise<{ timeZoneId: string; timeZoneName: string; utcOffset: number; dstOffset: number; localTime: string }> {
     try {
-      const ts = timestamp ? Math.floor(timestamp / 1000) : Math.floor(Date.now() / 1000);
+      const ts = timestamp !== undefined ? Math.floor(timestamp / 1000) : Math.floor(Date.now() / 1000);
 
       const response = await this.client.timezone({
         params: {

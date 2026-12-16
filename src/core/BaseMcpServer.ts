@@ -6,6 +6,9 @@ import { isInitializeRequest, ToolAnnotations } from "@modelcontextprotocol/sdk/
 import express, { Express, NextFunction, Request, Response } from "express";
 import { Server } from "http";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { Logger } from "../index.js";
 import { ApiKeyManager } from "../utils/apiKeyManager.js";
@@ -19,7 +22,34 @@ import {
 } from "../utils/cloudflareAccess.js";
 import { runWithContext } from "../utils/requestContext.js";
 
-const VERSION = "0.0.1";
+/**
+ * @brief Resolves the package version from `package.json` across both source and bundled layouts.
+ * @details Inspects `../package.json` (bundled `dist/cli.js`) and `../../package.json` (source
+ * `src/core/BaseMcpServer.ts`) relative to this module, returning a non-empty trimmed `version`
+ * string or the safe fallback `"0.0.0"`. Complexity O(1).
+ * @return {string} Resolved package version string, or `"0.0.0"` on lookup failure.
+ * @satisfies PKG-006, REQ-001
+ */
+function resolvePackageVersion(): string {
+  const moduleDir = dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    resolve(moduleDir, "../package.json"),
+    resolve(moduleDir, "../../package.json"),
+  ];
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(readFileSync(candidate, "utf-8")) as { version?: unknown };
+      if (typeof parsed.version === "string" && parsed.version.trim().length > 0) {
+        return parsed.version.trim();
+      }
+    } catch {
+      // Try next candidate path.
+    }
+  }
+  return "0.0.0";
+}
+
+const PACKAGE_VERSION = resolvePackageVersion();
 
 /** Default bounded drain timeout during HTTP soft-shutdown (ms). */
 export const DEFAULT_HTTP_SHUTDOWN_TIMEOUT_MS = 10_000;
@@ -239,6 +269,7 @@ export class BaseMcpServer {
   private httpServer: Server | null = null;
   private expressApp: Express | null = null;
   private serverName: string;
+  private serverVersion: string;
   private tools: ToolConfig[];
   private shuttingDown = false;
   private activeRequests = 0;
@@ -249,8 +280,18 @@ export class BaseMcpServer {
   private sessionIdleTtlMs: number = DEFAULT_SESSION_IDLE_TTL_MS;
   private clock: () => number = () => Date.now();
 
-  constructor(name: string, tools: ToolConfig[]) {
+  /**
+   * @brief Constructs a BaseMcpServer with the given name, tool registry, and optional version override.
+   * @details Defaults `version` to the dynamically resolved `package.json` version so backward
+   * compatibility of `new BaseMcpServer(name, tools)` is preserved. Complexity O(tools).
+   * @param name {string} Server name advertised in MCP `serverInfo`.
+   * @param tools {ToolConfig[]} Initial tool configuration list.
+   * @param version {string} Optional server version string (defaults to `package.json` version).
+   * @satisfies REQ-001, PKG-006, DES-004, DES-036
+   */
+  constructor(name: string, tools: ToolConfig[], version: string = PACKAGE_VERSION) {
     this.serverName = name;
+    this.serverVersion = version;
     this.tools = [...tools];
     this.server = this.createMcpServer();
   }
@@ -366,9 +407,16 @@ export class BaseMcpServer {
     return evicted;
   }
 
+  /**
+   * @brief Creates a dedicated `McpServer` instance with all active tools registered.
+   * @details Configures `logging` and `tools` capabilities, passes the resolved server version
+   * to `McpServer`, and registers each tool's zod-derived schema and annotations. Complexity O(tools).
+   * @return {McpServer} Configured MCP server instance.
+   * @satisfies REQ-001, PKG-006, DES-004, DES-036
+   */
   private createMcpServer(): McpServer {
     const server = new McpServer(
-      { name: this.serverName, version: VERSION },
+      { name: this.serverName, version: this.serverVersion },
       { capabilities: { logging: {}, tools: {} } }
     );
     this.tools.forEach((tool) => {

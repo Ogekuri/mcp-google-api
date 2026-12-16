@@ -14,7 +14,7 @@
  * - Every project Markdown document MUST be English: no accented Latin-extended characters and
  *   none of the tracked Italian marker words (PKG-115).
  * @note HDT level 0: pure file reads of tracked, immutable-at-test-time inputs.
- * @satisfies PKG-114, PKG-115, TST-030
+ * @satisfies PKG-114, PKG-115, REQ-023, REQ-050, REQ-067, REQ-068, TST-030
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -169,4 +169,45 @@ test("every project Markdown document is written in English", () => {
   assert.equal(documents.includes(`${DOCS_DIR}/TOOLS.md`), true, "tool catalog document must exist");
   assert.equal(documents.includes(`${DOCS_DIR}/CONFIGURATION.md`), true, "configuration document must exist");
   assert.deepEqual(offenders, [], `non-English document markers found (PKG-115): ${offenders.join(", ")}`);
+});
+
+test("docs/TOOLS.md matches tool contracts for batch geocode, local rank tracker, and elevation", () => {
+  // @satisfies REQ-023, REQ-050, REQ-067, REQ-068, PKG-115
+  // Arrange
+  const body = readRepositoryFile(`${DOCS_DIR}/TOOLS.md`);
+  const lines = body.split("\n");
+
+  // Act
+  const batchGeocodeLine = lines.find((line) => line.includes("`maps_batch_geocode`")) ?? "";
+  const elevationLine = lines.find((line) => line.includes("`maps_elevation`")) ?? "";
+  const rankHeadingIndex = lines.findIndex((line) => line.includes("### `maps_local_rank_tracker`"));
+  const rankDescription = rankHeadingIndex >= 0 ? lines.slice(rankHeadingIndex + 1, rankHeadingIndex + 4).join(" ") : "";
+
+  // Assert
+  assert.ok(
+    /\b50\b/.test(batchGeocodeLine),
+    `maps_batch_geocode doc must state limit 50 (REQ-023), got: ${batchGeocodeLine}`
+  );
+  assert.equal(
+    /\b25\b/.test(batchGeocodeLine),
+    false,
+    `maps_batch_geocode doc must not state stale limit 25 (REQ-023), got: ${batchGeocodeLine}`
+  );
+  assert.ok(
+    /1-3\s+keywords/i.test(rankDescription),
+    `maps_local_rank_tracker doc must document 1-3 keywords (REQ-068), got: ${rankDescription}`
+  );
+  assert.ok(
+    rankDescription.includes("SoLV"),
+    `maps_local_rank_tracker doc must spell SoLV consistently (REQ-067), got: ${rankDescription}`
+  );
+  assert.equal(
+    /track/i.test(elevationLine),
+    false,
+    `maps_elevation doc must not claim track elevation profile (REQ-050), got: ${elevationLine}`
+  );
+  assert.ok(
+    /point/i.test(elevationLine),
+    `maps_elevation doc must describe point coordinates (REQ-050), got: ${elevationLine}`
+  );
 });
