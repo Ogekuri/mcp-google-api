@@ -4,7 +4,7 @@ import yargs from "yargs";
 import type { Argv, BuilderArguments } from "yargs";
 import { hideBin } from "yargs/helpers";
 import serverConfigs, { filterTools } from "./config.js";
-import { BaseMcpServer } from "./core/BaseMcpServer.js";
+import { BaseMcpServer, type BaseMcpServerHttpOptions } from "./core/BaseMcpServer.js";
 import { Logger } from "./index.js";
 import { PlacesSearcher } from "./services/PlacesSearcher.js";
 import { fileURLToPath } from "url";
@@ -28,6 +28,11 @@ import { loadCliSettings, loadConfiguredApiKey, saveCliSettings } from "./utils/
 import { CONFIG_CLI_USAGE, runConfigCommandIfMatched } from "./utils/configCli.js";
 import { SERVICE_ACTIONS, runServiceCommand, type ServiceAction } from "./utils/serviceManager.js";
 import { startServiceRuntime } from "./utils/serviceRuntime.js";
+import {
+  parseAllowedHosts,
+  parseAllowedOrigins,
+  validateCloudflareAccessConfig,
+} from "./utils/cloudflareAccess.js";
 
 // Get the directory of the current module
 const __filename = fileURLToPath(import.meta.url);
@@ -55,18 +60,21 @@ export interface ServerStartupOutcome {
  * the persisted settings (REQ-008, DES-015); the startup API key is injected
  * into `ApiKeyManager`, never into the environment (DES-006). Startup
  * diagnostics identify the application as `MCP Google API server`
- * (REQ-165). Complexity O(instances).
+ * (REQ-165). Optional `httpOptions` configure stateless mode, Cloudflare Access
+ * JWT verification, and Origin/Host allowlists (REQ-267..REQ-269). Complexity O(instances).
  * @param port {number} Effective HTTP listen port (flag or persisted setting).
  * @param apiKey {string | undefined} Startup API key injected into `ApiKeyManager` from the persisted settings (REQ-142).
  * @param host {string} Effective HTTP bind host (flag or persisted setting; default loopback).
+ * @param httpOptions {BaseMcpServerHttpOptions} Optional HTTP transport and Cloudflare hardening options.
  * @return {Promise<ServerStartupOutcome>} Per-run counts plus listening servers.
  * @see installShutdownHandlers
- * @satisfies REQ-008, REQ-009, REQ-096, REQ-165
+ * @satisfies REQ-008, REQ-009, REQ-096, REQ-165, REQ-267, REQ-268, REQ-269
  */
 export async function startServer(
   port: number,
   apiKey?: string,
-  host: string = "127.0.0.1"
+  host: string = "127.0.0.1",
+  httpOptions?: BaseMcpServerHttpOptions
 ): Promise<ServerStartupOutcome> {
   ApiKeyManager.getInstance().setDefaultApiKey(apiKey);
 
@@ -98,7 +106,11 @@ export async function startServer(
         const server = new BaseMcpServer(config.name, activeTools);
         const serverHost = host;
         Logger.log(`🔧 [${config.name}] Initializing MCP Server in HTTP mode on ${serverHost}:${serverPort}...`);
-        await server.startHttpServer(serverPort, serverHost);
+        if (httpOptions !== undefined) {
+          await server.startHttpServer(serverPort, serverHost, httpOptions);
+        } else {
+          await server.startHttpServer(serverPort, serverHost);
+        }
         servers.push(server);
         started++;
         const displayHost = serverHost === "0.0.0.0" ? "localhost" : serverHost;
@@ -618,7 +630,7 @@ export async function runDoctor(
  * @param streams {ExecStreams} Injectable stdout/stderr sinks; defaults to process streams.
  * @return {number} Exit code: 0 on success, 1 on a rendering error.
  * @see renderClientSnippet
- * @satisfies PRJ-010, REQ-092, REQ-093
+ * @satisfies PRJ-010, REQ-092, REQ-093, REQ-270
  */
 export function runSnippetCommand(
   options: SnippetOptions,
@@ -1105,13 +1117,14 @@ if (isMainModule) {
   } else {
     /**
      * @brief Applies the shared server-start options to a yargs builder.
-     * @details Declares `--port`, `--host`, `--stdio`, and `--service` with defaults
-     * taken from the persisted settings (DES-015) plus the server-mode examples.
-     * Shared verbatim by the `start` and `run` commands so both expose an
-     * identical option surface (PRJ-003). Complexity O(1).
+     * @details Declares `--port`, `--host`, `--stdio`, `--service`, `--stateless`,
+     * `--cf-access-team-domain`, `--cf-access-aud`, `--allowed-origins`, and
+     * `--allowed-hosts` with defaults taken from the persisted settings (DES-015) plus
+     * server-mode examples. Shared verbatim by the `start` and `run` commands so both
+     * expose an identical option surface (PRJ-003). Complexity O(1).
      * @param yargs {Argv} Builder of the command being configured.
      * @return {Argv} The same builder instance with the typed server options attached.
-     * @satisfies REQ-079, REQ-008, REQ-248
+     * @satisfies REQ-079, REQ-008, REQ-248, REQ-267, REQ-268, REQ-269
      */
     const buildServerCommandOptions = (yargs: Argv) => {
       const settings = loadCliSettings();
@@ -1137,8 +1150,30 @@ if (isMainModule) {
           description: "Run in unattended systemd service mode (HTTP only, SIGHUP reload, periodic auto-update)",
           default: false,
         })
+        .option("stateless", {
+          type: "boolean",
+          description: "Run Streamable HTTP in stateless mode without server-side session storage",
+          default: false,
+        })
+        .option("cf-access-team-domain", {
+          type: "string",
+          description: "Cloudflare Access team domain for origin JWT verification (requires --cf-access-aud)",
+        })
+        .option("cf-access-aud", {
+          type: "string",
+          description: "Cloudflare Access Application AUD tag for origin JWT verification (requires --cf-access-team-domain)",
+        })
+        .option("allowed-origins", {
+          type: "string",
+          description: "Comma-separated allowed HTTP Origin values for /mcp (enables strict matched-origin CORS)",
+        })
+        .option("allowed-hosts", {
+          type: "string",
+          description: "Comma-separated allowed HTTP Host values for /mcp (DNS rebinding protection)",
+        })
         .example([
           ["$0 start", "Start HTTP server with default settings"],
+          ["$0 start --stateless", "Start HTTP server in stateless Streamable HTTP mode"],
           ["$0 start --host 0.0.0.0 --port 3000", "Start HTTP accessible from all interfaces"],
           ["$0 start --service", "Run in unattended systemd user service mode"],
           ["$0 start --stdio", "Start in stdio mode (for MCP clients)"],
@@ -1146,21 +1181,22 @@ if (isMainModule) {
         ]);
     };
 
-    /** Parsed argv shape produced by `buildServerCommandOptions` (port/host/stdio/service). */
+    /** Parsed argv shape produced by `buildServerCommandOptions`. */
     type ServerCommandArgs = BuilderArguments<typeof buildServerCommandOptions>;
 
     /**
      * @brief Server-start handler shared by the `start` and `run` commands.
      * @details Resolves the effective API key exclusively from the persisted
      * settings key (REQ-142) and injects it into `ApiKeyManager` (DES-006).
-     * Rejects `--service --stdio` with exit code 1 (REQ-248). In `--service`
-     * mode, launches `startServiceRuntime` (HTTP soft-shutdown, SIGHUP reload,
-     * periodic auto-update, journald logging). In non-service mode, fires the
-     * idle-gated update check fire-and-forget when `autoUpdate` is true
-     * (REQ-082, REQ-083) and starts either stdio or foreground HTTP serving.
-     * @param argv {ServerCommandArgs} Parsed options: `--port`, `--host`, `--stdio`, `--service`.
+     * Rejects `--service --stdio` with exit code 1 (REQ-248) and validates
+     * Cloudflare Access / Origin / Host CLI flags before opening any listener
+     * (REQ-267, REQ-268, REQ-269). In `--service` mode, launches
+     * `startServiceRuntime`. In non-service mode, fires the idle-gated update
+     * check fire-and-forget when `autoUpdate` is true (REQ-082, REQ-083) and
+     * starts either stdio or foreground HTTP serving.
+     * @param argv {ServerCommandArgs} Parsed server command options.
      * @return {Promise<void>} Resolves when stdio mode stops; HTTP/service mode persists.
-     * @satisfies REQ-079, REQ-080, REQ-082, REQ-095, REQ-142, REQ-143, REQ-165, REQ-248
+     * @satisfies REQ-079, REQ-080, REQ-082, REQ-095, REQ-142, REQ-143, REQ-165, REQ-248, REQ-267, REQ-268, REQ-269
      */
     const runServerCommand = async (argv: ServerCommandArgs): Promise<void> => {
       if (argv.service && argv.stdio) {
@@ -1177,6 +1213,33 @@ if (isMainModule) {
         return;
       }
 
+      let httpOptions: BaseMcpServerHttpOptions | undefined;
+      if (!argv.stdio) {
+        try {
+          const cloudflareAccess = validateCloudflareAccessConfig(
+            argv.cfAccessTeamDomain,
+            argv.cfAccessAud
+          );
+          const allowedOrigins =
+            argv.allowedOrigins !== undefined ? parseAllowedOrigins(argv.allowedOrigins) : undefined;
+          const allowedHosts =
+            argv.allowedHosts !== undefined ? parseAllowedHosts(argv.allowedHosts) : undefined;
+          if (argv.stateless || cloudflareAccess || allowedOrigins || allowedHosts) {
+            httpOptions = {
+              ...(argv.stateless ? { stateless: true } : {}),
+              ...(cloudflareAccess ? { cloudflareAccess } : {}),
+              ...(allowedOrigins ? { allowedOrigins } : {}),
+              ...(allowedHosts ? { allowedHosts } : {}),
+            };
+          }
+        } catch (error: unknown) {
+          const message = error instanceof Error ? error.message : String(error);
+          process.stderr.write(JSON.stringify({ error: message }, null, 2) + "\n");
+          process.exitCode = 1;
+          return;
+        }
+      }
+
       if (argv.service) {
         const rawArgs = hideBin(process.argv);
         const hasExplicitHost =
@@ -1190,6 +1253,7 @@ if (isMainModule) {
             packageVersion,
             ...(hasExplicitHost ? { hostOverride: argv.host } : {}),
             ...(hasExplicitPort ? { portOverride: argv.port } : {}),
+            ...(httpOptions !== undefined ? { httpOptions } : {}),
           });
         } catch (error: unknown) {
           const message = error instanceof Error ? error.message : String(error);
@@ -1249,7 +1313,7 @@ if (isMainModule) {
           Logger.log("");
         }
 
-        startServer(argv.port, effectiveApiKey, argv.host)
+        startServer(argv.port, effectiveApiKey, argv.host, httpOptions)
           .then((outcome) => {
             if (outcome.started === 0) {
               process.exit(1);
@@ -1358,6 +1422,10 @@ if (isMainModule) {
               default: 3000,
               description: "Port used in the URL (transport http)",
             })
+            .option("url", {
+              type: "string",
+              description: "Explicit remote https:// or http:// endpoint URL (transport http; overrides --host/--port)",
+            })
             .option("name", {
               type: "string",
               default: "mcp-google-api",
@@ -1367,6 +1435,7 @@ if (isMainModule) {
               ["$0 snippet", "Generic stdio snippet using the npx launcher"],
               ["$0 snippet --launcher node --command /abs/path/dist/cli.js", "stdio snippet with an explicit artifact"],
               ["$0 snippet --transport http --port 3100", "Generic Streamable HTTP URL snippet"],
+              ["$0 snippet --transport http --url https://maps.example.com/mcp", "Remote Cloudflare Tunnel Streamable HTTP snippet"],
             ]),
         (argv) => {
           process.exitCode = runSnippetCommand({
@@ -1375,6 +1444,7 @@ if (isMainModule) {
             commandPath: argv.command as string | undefined,
             host: argv.host as string,
             port: argv.port as number,
+            url: argv.url as string | undefined,
             serverName: argv.name as string,
           });
         }

@@ -16,7 +16,13 @@
  */
 
 import serverConfigs, { filterTools } from "../config.js";
-import { BaseMcpServer, DEFAULT_HTTP_SHUTDOWN_TIMEOUT_MS, type StopHttpServerOptions, type ToolConfig } from "../core/BaseMcpServer.js";
+import {
+  BaseMcpServer,
+  DEFAULT_HTTP_SHUTDOWN_TIMEOUT_MS,
+  type BaseMcpServerHttpOptions,
+  type StopHttpServerOptions,
+  type ToolConfig,
+} from "../core/BaseMcpServer.js";
 import { Logger, maskSecret, type LogLevel } from "../index.js";
 import { ApiKeyManager } from "./apiKeyManager.js";
 import {
@@ -31,7 +37,7 @@ import { ServiceUpdater, type ServiceUpdaterConfig } from "./serviceUpdater.js";
 
 /** @brief Minimal HTTP server interface consumed by `startServiceRuntime` for testability. */
 export interface ServiceHttpServerLike {
-  startHttpServer(port: number, host?: string): Promise<void>;
+  startHttpServer(port: number, host?: string, options?: BaseMcpServerHttpOptions): Promise<void>;
   stopHttpServer(options?: StopHttpServerOptions): Promise<void>;
   updateTools(tools: ToolConfig[]): void;
 }
@@ -66,6 +72,8 @@ export interface ServiceRuntimeOptions {
   portOverride?: number;
   /** Bounded HTTP soft-shutdown drain timeout in milliseconds (default 10000). */
   shutdownTimeoutMs?: number;
+  /** Optional HTTP transport, Cloudflare Access, CORS, and stateless mode options. */
+  httpOptions?: BaseMcpServerHttpOptions;
 }
 
 /** @brief Injectable dependencies for deterministic `serviceRuntime` unit tests. */
@@ -172,8 +180,13 @@ export async function startServiceRuntime(
     logger.info(`Configured Google Maps API key: ${maskSecret(initialConfig.apiKey)}.`);
   }
 
+  const startListener = (server: ServiceHttpServerLike, port: number, host: string): Promise<void> =>
+    options.httpOptions !== undefined
+      ? server.startHttpServer(port, host, options.httpOptions)
+      : server.startHttpServer(port, host);
+
   let activeServer = createServer(serverName, activeTools);
-  await activeServer.startHttpServer(activePort, activeHost);
+  await startListener(activeServer, activePort, activeHost);
 
   let shuttingDown = false;
   let shutdownPromise: Promise<void> | null = null;
@@ -269,7 +282,7 @@ export async function startServiceRuntime(
       if (nextPort !== activePort) {
         // Different port: bind replacement first so failed binds leave previous listener untouched.
         try {
-          await replacementServer.startHttpServer(nextPort, nextHost);
+          await startListener(replacementServer, nextPort, nextHost);
         } catch (error: unknown) {
           const message = error instanceof Error ? error.message : String(error);
           logger.error(
@@ -291,7 +304,7 @@ export async function startServiceRuntime(
         const previousPort = activePort;
         await activeServer.stopHttpServer({ timeoutMs: shutdownTimeoutMs }).catch(() => undefined);
         try {
-          await replacementServer.startHttpServer(nextPort, nextHost);
+          await startListener(replacementServer, nextPort, nextHost);
           activeServer = replacementServer;
           activeHost = nextHost;
           activePort = nextPort;
@@ -299,7 +312,7 @@ export async function startServiceRuntime(
           const message = error instanceof Error ? error.message : String(error);
           logger.error(`Failed to rebind HTTP listener to ${nextHost}:${nextPort}: ${message}; restoring ${previousHost}:${previousPort}.`);
           const rollbackServer = createServer(serverName, activeTools);
-          await rollbackServer.startHttpServer(previousPort, previousHost).catch((rollbackErr: unknown) => {
+          await startListener(rollbackServer, previousPort, previousHost).catch((rollbackErr: unknown) => {
             const rbMsg = rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr);
             logger.error(`Failed to restore previous HTTP listener on ${previousHost}:${previousPort}: ${rbMsg}`);
           });

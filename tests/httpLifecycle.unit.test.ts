@@ -1,6 +1,6 @@
 /**
- * @fileoverview HDT unit suite for HTTP server startup, soft-shutdown draining, reverse-proxy hardening, health probe, JSON errors, SSE headers, and logger token redaction.
- * @satisfies DES-016, REQ-003, REQ-004, REQ-007, REQ-009, REQ-095, REQ-096, REQ-245, REQ-246, REQ-247, REQ-251, REQ-260, REQ-261, REQ-262, TST-016, TST-044
+ * @fileoverview HDT unit suite for HTTP server startup, soft-shutdown draining, reverse-proxy hardening, health probe, JSON errors, SSE headers, idle TTL, session cap, stateless mode, and logger token redaction.
+ * @satisfies DES-016, DES-036, REQ-003, REQ-004, REQ-007, REQ-009, REQ-095, REQ-096, REQ-245, REQ-246, REQ-247, REQ-251, REQ-260, REQ-261, REQ-262, REQ-263, REQ-264, REQ-265, REQ-266, REQ-269, TST-016, TST-044, TST-045
  */
 
 import assert from "node:assert/strict";
@@ -20,7 +20,12 @@ const {
   BaseMcpServer,
   DEFAULT_HTTP_HEADERS_TIMEOUT_MS,
   DEFAULT_HTTP_KEEP_ALIVE_TIMEOUT_MS,
+  DEFAULT_HTTP_REQUEST_TIMEOUT_MS,
+  DEFAULT_HTTP_SOCKET_TIMEOUT_MS,
+  DEFAULT_SSE_KEEP_ALIVE_MS,
 } = await import("../src/core/BaseMcpServer.js");
+const { ApiKeyManager } = await import("../src/utils/apiKeyManager.js");
+const { getCurrentApiKey } = await import("../src/utils/requestContext.js");
 const { Logger } = await import("../src/utils/logger.js");
 const { resolveRuntimeConfig, validateHttpEndpoint } = await import("../src/utils/configResolver.js");
 const { loadCliSettings } = await import("../src/utils/cliSettings.js");
@@ -711,5 +716,304 @@ test("Logger redacts Bearer tokens, compact JWTs, and Google API keys in log out
     assert.ok(output.includes("key=AIza****5678"));
   } finally {
     Logger.reset();
+  }
+});
+
+test("BaseMcpServer evicts idle stateful sessions after TTL via unref'd reaper and returns 404 -32001", async () => {
+  // @satisfies REQ-263, TST-045
+  let fakeNow = 1_750_000_000_000;
+  const server = new BaseMcpServer("idle-ttl-test", []);
+  try {
+    await server.startHttpServer(0, "127.0.0.1", {
+      sessionIdleTtlMs: 100,
+      sessionReapIntervalMs: 25,
+      now: () => fakeNow,
+    });
+    const endpoint = `http://127.0.0.1:${server.getBoundAddress()!.port}/mcp`;
+
+    const initResp = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "ttl-client", version: "1.0.0" } },
+      }),
+    });
+    assert.equal(initResp.status, 200);
+    const sid = initResp.headers.get("mcp-session-id")!;
+    await initResp.text();
+    assert.equal(server.getActiveSessionCount(), 1);
+
+    // Activity before TTL refreshes session lifetime.
+    fakeNow += 60;
+    const listResp = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        "mcp-session-id": sid,
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }),
+    });
+    assert.equal(listResp.status, 200);
+    await listResp.text();
+
+    // Advance virtual clock beyond TTL and wait for unref'd reaper sweep.
+    fakeNow += 150;
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    assert.equal(server.getActiveSessionCount(), 0, "reaper must evict idle sessions once TTL elapses");
+
+    const expiredResp = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        "mcp-session-id": sid,
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/list", params: {} }),
+    });
+    assert.equal(expiredResp.status, 404);
+    assert.equal(((await expiredResp.json()) as { error: { code: number } }).error.code, -32001);
+  } finally {
+    await server.stopHttpServer({ timeoutMs: 200 });
+  }
+});
+
+test("BaseMcpServer enforces bounded maxSessions cap returning 503 JSON-RPC -32000 when saturated", async () => {
+  // @satisfies REQ-264, TST-045
+  const server = new BaseMcpServer("max-sessions-test", []);
+  try {
+    await server.startHttpServer(0, "127.0.0.1", { maxSessions: 2 });
+    const endpoint = `http://127.0.0.1:${server.getBoundAddress()!.port}/mcp`;
+
+    const initSession = (id: number) =>
+      fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id,
+          method: "initialize",
+          params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: `c${id}`, version: "1.0.0" } },
+        }),
+      });
+
+    const r1 = await initSession(1);
+    assert.equal(r1.status, 200);
+    const sid1 = r1.headers.get("mcp-session-id")!;
+    await r1.text();
+
+    const r2 = await initSession(2);
+    assert.equal(r2.status, 200);
+    await r2.text();
+
+    // Third initialize exceeds cap -> 503 JSON-RPC -32000.
+    const r3 = await initSession(3);
+    assert.equal(r3.status, 503);
+    assert.equal(r3.headers.get("cache-control"), "no-store");
+    assert.equal(((await r3.json()) as { error: { code: number } }).error.code, -32000);
+
+    // Freeing one session restores capacity.
+    const del = await fetch(endpoint, { method: "DELETE", headers: { "mcp-session-id": sid1 } });
+    assert.equal(del.status, 200);
+
+    const r4 = await initSession(4);
+    assert.equal(r4.status, 200);
+    await r4.text();
+  } finally {
+    await server.stopHttpServer({ timeoutMs: 200 });
+  }
+});
+
+test("BaseMcpServer configures requestTimeout=30s, socketTimeout=0, and emits SSE keep-alive comment frames", async () => {
+  // @satisfies REQ-265, TST-045
+  assert.equal(DEFAULT_HTTP_REQUEST_TIMEOUT_MS, 30_000);
+  assert.equal(DEFAULT_HTTP_SOCKET_TIMEOUT_MS, 0);
+  assert.equal(DEFAULT_SSE_KEEP_ALIVE_MS, 15_000);
+  assert.ok(DEFAULT_SSE_KEEP_ALIVE_MS < 100_000);
+
+  const server = new BaseMcpServer("sse-keepalive-test", []);
+  try {
+    await server.startHttpServer(0, "127.0.0.1", { sseKeepAliveMs: 40 });
+    const bound = server.getBoundAddress()!;
+    const httpServer = server.getHttpServer()!;
+    assert.equal(httpServer.requestTimeout, DEFAULT_HTTP_REQUEST_TIMEOUT_MS);
+    assert.equal(httpServer.timeout, DEFAULT_HTTP_SOCKET_TIMEOUT_MS);
+
+    const initResp = await fetch(`http://127.0.0.1:${bound.port}/mcp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "ka-client", version: "1.0.0" } },
+      }),
+    });
+    assert.equal(initResp.status, 200);
+    const sid = initResp.headers.get("mcp-session-id")!;
+    await initResp.text();
+
+    // Verify SSE keep-alive comment frame arrives on GET /mcp.
+    const firstChunk = await new Promise<string>((resolve, reject) => {
+      const req = http.request(
+        {
+          hostname: "127.0.0.1",
+          port: bound.port,
+          path: "/mcp",
+          method: "GET",
+          headers: { Accept: "text/event-stream", "mcp-session-id": sid },
+        },
+        (res) => {
+          assert.equal(res.statusCode, 200);
+          const timeout = setTimeout(() => {
+            res.destroy();
+            reject(new Error("Timed out waiting for SSE keep-alive frame"));
+          }, 2000);
+          res.once("data", (chunk: Buffer) => {
+            clearTimeout(timeout);
+            const text = chunk.toString("utf8");
+            res.destroy();
+            resolve(text);
+          });
+        }
+      );
+      req.on("error", reject);
+      req.end();
+    });
+    assert.ok(firstChunk.startsWith(":"), `expected SSE keep-alive comment frame, got: ${JSON.stringify(firstChunk)}`);
+  } finally {
+    await server.stopHttpServer({ timeoutMs: 200 });
+  }
+});
+
+test("BaseMcpServer logs /mcp request summaries with Cloudflare metadata and DES-016 secret redaction", async () => {
+  // @satisfies DES-016, REQ-266, TST-045
+  const logLines: string[] = [];
+  const server = new BaseMcpServer("cf-log-summary-test", []);
+  const rawBearer = "secret_oauth_bearer_token_987654321";
+  const rawJwt = "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyIn0.sig_secret_tail_9999";
+  const rawApiKey = "AIzaSySecretMapsKeyForLogTest1234567";
+
+  try {
+    Logger.configure({
+      level: "info",
+      journalStream: false,
+      stderr: { write: (chunk: string) => logLines.push(chunk) },
+      now: () => new Date("2026-01-01T00:00:00.000Z"),
+    });
+    Logger.registerSecret(rawApiKey);
+
+    await server.startHttpServer(0, "127.0.0.1");
+    const endpoint = `http://127.0.0.1:${server.getBoundAddress()!.port}/mcp`;
+
+    const initResp = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        "CF-Ray": "901234567890-LIN",
+        "CF-Connecting-IP": "203.0.113.77",
+        "Cf-Access-Authenticated-User-Email": "dev@example.com",
+        Authorization: `Bearer ${rawBearer}`,
+        "Cf-Access-Jwt-Assertion": rawJwt,
+        "X-Google-Maps-API-Key": rawApiKey,
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "log-client", version: "1.0.0" } },
+      }),
+    });
+    assert.equal(initResp.status, 200);
+    const sid = initResp.headers.get("mcp-session-id")!;
+    await initResp.text();
+
+    const combined = logLines.join("");
+    assert.ok(combined.includes("POST /mcp status=200"));
+    assert.ok(combined.includes("durationMs="));
+    assert.ok(combined.includes(`sessionId=${sid}`));
+    assert.ok(combined.includes("cfRay=901234567890-LIN"));
+    assert.ok(combined.includes("clientIp=203.0.113.77"));
+    assert.ok(combined.includes("accessEmail=dev@example.com"));
+    assert.equal(combined.includes(rawBearer), false);
+    assert.equal(combined.includes(rawJwt), false);
+    assert.equal(combined.includes(rawApiKey), false);
+  } finally {
+    Logger.reset();
+    await server.stopHttpServer({ timeoutMs: 200 });
+  }
+});
+
+test("BaseMcpServer stateless mode serves isolated per-request API keys without mcp-session-id or session storage", async () => {
+  // @satisfies DES-036, REQ-269, TST-045
+  ApiKeyManager.getInstance().setDefaultApiKey("AIzaSyDefaultStatelessKey00000000000");
+  const echoKeyTool = {
+    name: "echo_api_key",
+    description: "Returns resolved API key for isolation testing",
+    schema: {},
+    action: async () => ({
+      content: [{ type: "text", text: getCurrentApiKey() ?? "unset" }],
+    }),
+  };
+
+  const server = new BaseMcpServer("stateless-mode-test", [echoKeyTool]);
+  try {
+    await server.startHttpServer(0, "127.0.0.1", { stateless: true });
+    const endpoint = `http://127.0.0.1:${server.getBoundAddress()!.port}/mcp`;
+
+    const callTool = async (extraHeaders: Record<string, string> = {}) => {
+      const resp = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+          ...extraHeaders,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 10,
+          method: "tools/call",
+          params: { name: "echo_api_key", arguments: {} },
+        }),
+      });
+      const text = await resp.text();
+      return { status: resp.status, sessionHeader: resp.headers.get("mcp-session-id"), text };
+    };
+
+    const [resA, resB, resDefault] = await Promise.all([
+      callTool({ "X-Google-Maps-API-Key": "AIzaSyStatelessKeyAlpha000000000000" }),
+      callTool({ "X-Google-Maps-API-Key": "AIzaSyStatelessKeyBravo000000000000" }),
+      callTool({ Authorization: "Bearer oauth-token-must-be-ignored" }),
+    ]);
+
+    assert.equal(resA.status, 200);
+    assert.equal(resA.sessionHeader, null);
+    assert.ok(resA.text.includes("AIzaSyStatelessKeyAlpha000000000000"));
+
+    assert.equal(resB.status, 200);
+    assert.equal(resB.sessionHeader, null);
+    assert.ok(resB.text.includes("AIzaSyStatelessKeyBravo000000000000"));
+
+    assert.equal(resDefault.status, 200);
+    assert.equal(resDefault.sessionHeader, null);
+    assert.ok(resDefault.text.includes("AIzaSyDefaultStatelessKey00000000000"));
+    assert.equal(resDefault.text.includes("oauth-token-must-be-ignored"), false);
+    assert.equal(server.getActiveSessionCount(), 0, "stateless mode must store zero sessions");
+
+    // GET and DELETE return 405 Allow: POST in stateless mode.
+    const getResp = await fetch(endpoint, { method: "GET", headers: { Accept: "text/event-stream" } });
+    assert.equal(getResp.status, 405);
+    assert.equal(getResp.headers.get("allow"), "POST");
+
+    const delResp = await fetch(endpoint, { method: "DELETE" });
+    assert.equal(delResp.status, 405);
+    assert.equal(delResp.headers.get("allow"), "POST");
+  } finally {
+    ApiKeyManager.getInstance().setDefaultApiKey(undefined);
+    await server.stopHttpServer({ timeoutMs: 200 });
   }
 });

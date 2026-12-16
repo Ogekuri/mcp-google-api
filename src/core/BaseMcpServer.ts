@@ -9,6 +9,14 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { Logger } from "../index.js";
 import { ApiKeyManager } from "../utils/apiKeyManager.js";
+import {
+  CloudflareAccessVerifier,
+  extractCloudflareAccessJwt,
+  parseAllowedHosts,
+  parseAllowedOrigins,
+  type CloudflareAccessConfig,
+  type CloudflareAccessVerifierLike,
+} from "../utils/cloudflareAccess.js";
 import { runWithContext } from "../utils/requestContext.js";
 
 const VERSION = "0.0.1";
@@ -33,8 +41,89 @@ export const DEFAULT_HTTP_KEEP_ALIVE_TIMEOUT_MS = 95_000;
  */
 export const DEFAULT_HTTP_HEADERS_TIMEOUT_MS = 96_000;
 
+/**
+ * @brief Default HTTP server request timeout in milliseconds.
+ * @details Bounds slow or stalled incoming request reads while remaining separate from
+ * long-lived SSE response streaming (REQ-265).
+ * @satisfies REQ-265
+ */
+export const DEFAULT_HTTP_REQUEST_TIMEOUT_MS = 30_000;
+
+/**
+ * @brief Default HTTP server socket inactivity timeout in milliseconds.
+ * @details Disabled (`0`) so long-lived Streamable HTTP SSE connections behind
+ * Cloudflare Tunnel are never killed by Node.js idle socket timeouts (REQ-265).
+ * @satisfies REQ-265
+ */
+export const DEFAULT_HTTP_SOCKET_TIMEOUT_MS = 0;
+
+/**
+ * @brief Default SSE keep-alive comment heartbeat interval in milliseconds.
+ * @details Keeps Streamable HTTP SSE streams alive well below Cloudflare's 100-second
+ * proxy read timeout (`15000` ms, REQ-265).
+ * @satisfies REQ-265
+ */
+export const DEFAULT_SSE_KEEP_ALIVE_MS = 15_000;
+
+/**
+ * @brief Default idle TTL for stateful Streamable HTTP sessions in milliseconds (30 minutes).
+ * @details Sessions without activity for this duration are evicted by the unref'd reaper
+ * and on subsequent lookup (REQ-263).
+ * @satisfies REQ-263
+ */
+export const DEFAULT_SESSION_IDLE_TTL_MS = 30 * 60 * 1000;
+
+/**
+ * @brief Default interval in milliseconds for the unref'd idle session reaper (60 seconds).
+ * @satisfies REQ-263
+ */
+export const DEFAULT_SESSION_REAP_INTERVAL_MS = 60 * 1000;
+
+/**
+ * @brief Default maximum number of concurrent active stateful HTTP sessions.
+ * @details New initialize requests beyond this cap are rejected with HTTP 503 JSON-RPC
+ * `-32000` (REQ-264).
+ * @satisfies REQ-264
+ */
+export const DEFAULT_MAX_SESSIONS = 1_000;
+
+/** CORS headers allowed on strict matched-origin `OPTIONS /mcp` preflight responses (REQ-268). */
+const CORS_ALLOWED_HEADERS =
+  "Content-Type, Accept, Mcp-Session-Id, Last-Event-ID, Authorization, X-Google-Maps-API-Key, X-Api-Key, Cf-Access-Jwt-Assertion";
+
 /** Maximum accepted JSON request body size for `/mcp` requests (REQ-261). */
 const DEFAULT_HTTP_JSON_BODY_LIMIT = "4mb";
+
+/**
+ * @brief Extracts a trimmed, non-empty HTTP header value by lowercased name.
+ * @param req {Request} Incoming HTTP request.
+ * @param headerName {string} Lowercased HTTP header name.
+ * @return {string | undefined} Trimmed header value, or undefined when missing/blank.
+ * @satisfies REQ-266, REQ-268
+ */
+function readTrimmedHeader(req: Request, headerName: string): string | undefined {
+  const raw = req.headers[headerName];
+  const value = Array.isArray(raw) ? raw.find((item) => item.trim().length > 0) : raw;
+  if (typeof value !== "string") {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+/**
+ * @brief Removes CR/LF control characters from header values before logging to stderr.
+ * @param value {string | undefined} Candidate header or metadata string.
+ * @return {string} Single-line safe string, or `"-"` when absent.
+ * @satisfies REQ-266
+ */
+function sanitizeLogField(value: string | undefined): string {
+  if (!value) {
+    return "-";
+  }
+  const cleaned = value.replace(/[\r\n]+/g, " ").trim();
+  return cleaned.length > 0 ? cleaned : "-";
+}
 
 /**
  * @brief Extracts a trimmed, non-empty `mcp-session-id` header value from an HTTP request.
@@ -45,13 +134,25 @@ const DEFAULT_HTTP_JSON_BODY_LIMIT = "4mb";
  * @satisfies REQ-003, REQ-004
  */
 function readSessionIdHeader(req: Request): string | undefined {
-  const raw = req.headers["mcp-session-id"];
-  const value = Array.isArray(raw) ? raw[0] : raw;
-  if (typeof value !== "string") {
-    return undefined;
+  return readTrimmedHeader(req, "mcp-session-id");
+}
+
+/**
+ * @brief Normalizes a runtime `Origin` header value to its canonical `scheme://host[:port]` form.
+ * @param rawOrigin {string} Raw `Origin` header string.
+ * @return {string | null} Canonical origin for `http:`/`https:`, or null when malformed.
+ * @satisfies REQ-268
+ */
+function normalizeRequestOrigin(rawOrigin: string): string | null {
+  try {
+    const parsed = new URL(rawOrigin);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return null;
+    }
+    return parsed.origin;
+  } catch {
+    return null;
   }
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
 }
 
 /**
@@ -85,6 +186,38 @@ export interface StopHttpServerOptions {
   timeoutMs?: number;
 }
 
+/**
+ * @brief Optional HTTP transport, Cloudflare Tunnel/Access, and hardening settings for `BaseMcpServer`.
+ * @details All fields are optional so existing callers retain backward-compatible defaults.
+ * @satisfies DES-035, DES-036, REQ-263, REQ-264, REQ-265, REQ-266, REQ-267, REQ-268, REQ-269
+ */
+export interface BaseMcpServerHttpOptions {
+  /** Enable stateless Streamable HTTP mode with isolated per-request `McpServer` and no session storage. */
+  stateless?: boolean;
+  /** Idle TTL for stateful sessions in milliseconds (default 30 minutes). */
+  sessionIdleTtlMs?: number;
+  /** Interval in milliseconds for the unref'd idle session reaper (default 60 seconds). */
+  sessionReapIntervalMs?: number;
+  /** Maximum concurrent active stateful sessions (default 1000). */
+  maxSessions?: number;
+  /** SSE keep-alive comment heartbeat interval in milliseconds (default 15000). */
+  sseKeepAliveMs?: number;
+  /** Node.js `httpServer.requestTimeout` in milliseconds (default 30000). */
+  requestTimeoutMs?: number;
+  /** Node.js socket inactivity timeout in milliseconds (default 0 = disabled). */
+  socketTimeoutMs?: number;
+  /** Cloudflare Access origin JWT verification config (`teamDomain` + `audience`). */
+  cloudflareAccess?: CloudflareAccessConfig;
+  /** Injectable Cloudflare Access JWT verifier (primarily for deterministic unit tests). */
+  cloudflareAccessVerifier?: CloudflareAccessVerifierLike;
+  /** Allowed HTTP `Origin` values (enables strict matched-origin CORS and `OPTIONS /mcp` 204 without `*`). */
+  allowedOrigins?: readonly string[];
+  /** Allowed HTTP `Host` values (case-insensitive hostname or host:port matching). */
+  allowedHosts?: readonly string[];
+  /** Injectable epoch-millisecond clock for deterministic TTL and duration tests. */
+  now?: () => number;
+}
+
 // Define a structure for tool configurations
 export interface ToolConfig {
   name: string;
@@ -97,6 +230,7 @@ export interface ToolConfig {
 export interface SessionContext {
   apiKey?: string;
   transport: StreamableHTTPServerTransport;
+  lastActivityAt: number;
 }
 
 export class BaseMcpServer {
@@ -108,8 +242,12 @@ export class BaseMcpServer {
   private tools: ToolConfig[];
   private shuttingDown = false;
   private activeRequests = 0;
+  private pendingInitializations = 0;
   private drainResolvers: Array<() => void> = [];
   private shutdownPromise: Promise<void> | null = null;
+  private sessionReaperTimer: ReturnType<typeof setInterval> | null = null;
+  private sessionIdleTtlMs: number = DEFAULT_SESSION_IDLE_TTL_MS;
+  private clock: () => number = () => Date.now();
 
   constructor(name: string, tools: ToolConfig[]) {
     this.serverName = name;
@@ -170,6 +308,62 @@ export class BaseMcpServer {
    */
   getExpressApp(): Express | null {
     return this.expressApp;
+  }
+
+  /**
+   * @brief Returns the count of currently tracked active stateful HTTP sessions.
+   * @return {number} Number of active sessions in memory.
+   * @satisfies REQ-263, REQ-264
+   */
+  getActiveSessionCount(): number {
+    return Object.keys(this.sessions).length;
+  }
+
+  /**
+   * @brief Stops and clears the idle session reaper timer if active.
+   * @return {void}
+   * @satisfies REQ-263
+   */
+  private clearSessionReaper(): void {
+    if (this.sessionReaperTimer !== null) {
+      clearInterval(this.sessionReaperTimer);
+      this.sessionReaperTimer = null;
+    }
+  }
+
+  /**
+   * @brief Checks whether a stateful session has exceeded the configured idle TTL.
+   * @param context {SessionContext} Tracked session context.
+   * @param nowMs {number} Current timestamp in epoch milliseconds.
+   * @return {boolean} True when the session is idle beyond `sessionIdleTtlMs`.
+   * @satisfies REQ-263
+   */
+  private isSessionExpired(context: SessionContext, nowMs: number): boolean {
+    return this.sessionIdleTtlMs > 0 && nowMs - context.lastActivityAt >= this.sessionIdleTtlMs;
+  }
+
+  /**
+   * @brief Evicts and closes all stateful HTTP sessions whose idle duration exceeds `sessionIdleTtlMs`.
+   * @details Invoked periodically by the unref'd reaper and opportunistically prior to
+   * session-cap enforcement on new initialize requests (REQ-263, REQ-264). Complexity O(sessions).
+   * @return {number} Count of sessions evicted in this sweep.
+   * @satisfies REQ-263, REQ-264
+   */
+  evictExpiredSessions(): number {
+    if (this.sessionIdleTtlMs <= 0) {
+      return 0;
+    }
+    const nowMs = this.clock();
+    let evicted = 0;
+    for (const [sessionId, context] of Object.entries(this.sessions)) {
+      if (this.isSessionExpired(context, nowMs)) {
+        delete this.sessions[sessionId];
+        evicted += 1;
+        void context.transport.close().catch(() => undefined);
+        Logger.info(`[${this.serverName}] Evicted idle session: ${sessionId}`);
+      }
+    }
+    return evicted;
   }
 
   private createMcpServer(): McpServer {
@@ -256,24 +450,61 @@ export class BaseMcpServer {
 
   /**
    * @brief Starts the Streamable HTTP listener and resolves once it is accepting connections.
-   * @details Configures Express for local reverse-proxy interoperability (`x-powered-by` disabled,
-   * `trust proxy` set to `"loopback"`, `keepAliveTimeout` >= 95s and `headersTimeout` >
-   * `keepAliveTimeout`, REQ-260), exposes `GET /health` with `Cache-Control: no-store` (200 ok /
-   * 503 shutting_down, REQ-262), enforces soft-shutdown admission control (HTTP 503 +
-   * `Connection: close`, REQ-246), parses JSON bodies with 4MB limit and JSON error responses
-   * (400 `-32700`, 405 with `Allow: GET, POST, DELETE`, 404 with `Cache-Control: no-store`,
-   * caught async 500 `-32603`, REQ-261), and routes `/mcp` POST/GET/DELETE with distinct 400
-   * (missing session ID) vs 404 (`-32001` unknown/expired session ID) handling (REQ-003, REQ-004).
+   * @details Configures Express for local reverse-proxy and Cloudflare Tunnel interoperability
+   * (`x-powered-by` disabled, `trust proxy` set to `"loopback"`, `keepAliveTimeout` >= 95s,
+   * `headersTimeout` > `keepAliveTimeout`, `requestTimeout` 30s, socket inactivity timeout 0,
+   * explicit SSE keep-alive heartbeats at 15s, REQ-260, REQ-265), exposes `GET /health`
+   * unconditionally with `Cache-Control: no-store` (200 ok / 503 shutting_down, REQ-262),
+   * enforces optional Origin/Host allowlisting with strict matched-origin CORS and `OPTIONS /mcp`
+   * 204 without `*` (REQ-268), verifies optional Cloudflare Access `Cf-Access-Jwt-Assertion`
+   * JWTs on `/mcp` returning 401 JSON with `WWW-Authenticate: Bearer` and `no-store` (DES-035,
+   * REQ-267), logs redacted `/mcp` request summaries including `CF-Ray`, client IP, and Access
+   * email (REQ-266), enforces idle session TTL eviction via an unref'd reaper (REQ-263) and a
+   * bounded active session cap returning 503 `-32000` (REQ-264), and supports selectable
+   * stateful or `--stateless` per-request isolated MCP transports (DES-036, REQ-269).
    * Default host is loopback `127.0.0.1` (REQ-008); pass `0.0.0.0` to bind all interfaces.
    * @param port {number} TCP port to listen on (1-65535; 0 for ephemeral in tests).
    * @param host {string} Bind address; defaults to `127.0.0.1`.
+   * @param options {BaseMcpServerHttpOptions} Optional transport, Cloudflare Access, CORS, and timeout settings.
    * @return {Promise<void>} Resolves when listening; rejects with the listen error.
-   * @throws {Error} Rejects when the HTTP listener emits an error (port in use, permission denied).
-   * @satisfies DES-005, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-016, REQ-017, REQ-018, REQ-095, REQ-246, REQ-247, REQ-260, REQ-261, REQ-262
+   * @throws {Error} Rejects when option validation fails or the HTTP listener emits an error.
+   * @satisfies DES-005, DES-035, DES-036, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-016, REQ-017, REQ-018, REQ-095, REQ-246, REQ-247, REQ-260, REQ-261, REQ-262, REQ-263, REQ-264, REQ-265, REQ-266, REQ-267, REQ-268, REQ-269
    */
-  async startHttpServer(port: number, host: string = "127.0.0.1"): Promise<void> {
+  async startHttpServer(
+    port: number,
+    host: string = "127.0.0.1",
+    options: BaseMcpServerHttpOptions = {}
+  ): Promise<void> {
+    this.clearSessionReaper();
     this.shuttingDown = false;
     this.activeRequests = 0;
+    this.pendingInitializations = 0;
+
+    const stateless = options.stateless ?? false;
+    const sessionIdleTtlMs = options.sessionIdleTtlMs ?? DEFAULT_SESSION_IDLE_TTL_MS;
+    const sessionReapIntervalMs = options.sessionReapIntervalMs ?? DEFAULT_SESSION_REAP_INTERVAL_MS;
+    const maxSessions = options.maxSessions ?? DEFAULT_MAX_SESSIONS;
+    const sseKeepAliveMs = options.sseKeepAliveMs ?? DEFAULT_SSE_KEEP_ALIVE_MS;
+    const requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_HTTP_REQUEST_TIMEOUT_MS;
+    const socketTimeoutMs = options.socketTimeoutMs ?? DEFAULT_HTTP_SOCKET_TIMEOUT_MS;
+    const now = options.now ?? (() => Date.now());
+    this.sessionIdleTtlMs = sessionIdleTtlMs;
+    this.clock = now;
+
+    const allowedOrigins = options.allowedOrigins ? parseAllowedOrigins(options.allowedOrigins) : [];
+    const allowedHosts = options.allowedHosts ? parseAllowedHosts(options.allowedHosts) : [];
+    const allowedOriginsSet = new Set(allowedOrigins);
+    const allowedHostsSet = new Set(allowedHosts);
+    const cfVerifier: CloudflareAccessVerifierLike | null =
+      options.cloudflareAccessVerifier ??
+      (options.cloudflareAccess
+        ? new CloudflareAccessVerifier({
+            teamDomain: options.cloudflareAccess.teamDomain,
+            audience: options.cloudflareAccess.audience,
+            now,
+          })
+        : null);
+
     const app = express();
     this.expressApp = app;
 
@@ -281,7 +512,7 @@ export class BaseMcpServer {
     app.disable("x-powered-by");
     app.set("trust proxy", "loopback");
 
-    // Health probe endpoint registered ahead of soft-shutdown JSON-RPC gate (REQ-262).
+    // Health probe endpoint registered ahead of auth, Origin/Host, and soft-shutdown gates (REQ-262, REQ-267).
     app.get("/health", (_req: Request, res: Response) => {
       res.setHeader("Cache-Control", "no-store");
       if (this.shuttingDown) {
@@ -325,6 +556,150 @@ export class BaseMcpServer {
       next();
     });
 
+    // Redacted /mcp request summary logging with Cloudflare metadata (REQ-266, DES-016).
+    app.use("/mcp", (req: Request, res: Response, next: NextFunction) => {
+      const startedAt = now();
+      let logged = false;
+      const emitSummary = () => {
+        if (logged) {
+          return;
+        }
+        logged = true;
+        const durationMs = Math.max(0, Math.round(now() - startedAt));
+        const responseSessionHeader = res.getHeader("mcp-session-id");
+        const responseSessionId =
+          typeof responseSessionHeader === "string"
+            ? responseSessionHeader
+            : Array.isArray(responseSessionHeader)
+              ? responseSessionHeader[0]
+              : undefined;
+        const locals = res.locals as { cfAccessEmail?: string; initializedSessionId?: string };
+        const sessionId = sanitizeLogField(
+          readSessionIdHeader(req) ?? locals.initializedSessionId ?? responseSessionId ?? (stateless ? "stateless" : undefined)
+        );
+        const cfRay = sanitizeLogField(readTrimmedHeader(req, "cf-ray"));
+        const clientIp = sanitizeLogField(readTrimmedHeader(req, "cf-connecting-ip") ?? req.ip);
+        const accessEmail = sanitizeLogField(
+          locals.cfAccessEmail ?? readTrimmedHeader(req, "cf-access-authenticated-user-email")
+        );
+        Logger.info(
+          `[${this.serverName}] ${req.method} /mcp status=${res.statusCode} durationMs=${durationMs} sessionId=${sessionId} cfRay=${cfRay} clientIp=${clientIp} accessEmail=${accessEmail}`
+        );
+      };
+      res.once("finish", emitSummary);
+      res.once("close", emitSummary);
+      next();
+    });
+
+    // Strict Host/Origin allowlisting and matched-origin CORS on /mcp (REQ-268).
+    if (allowedHostsSet.size > 0 || allowedOriginsSet.size > 0) {
+      app.use("/mcp", (req: Request, res: Response, next: NextFunction) => {
+        if (allowedHostsSet.size > 0) {
+          const hostHeader = readTrimmedHeader(req, "host")?.toLowerCase();
+          if (!hostHeader || !allowedHostsSet.has(hostHeader)) {
+            res.setHeader("Cache-Control", "no-store");
+            res.status(403).json({
+              jsonrpc: "2.0",
+              error: {
+                code: -32000,
+                message: "Forbidden: Untrusted Host header",
+              },
+              id: null,
+            });
+            return;
+          }
+        }
+
+        if (allowedOriginsSet.size > 0) {
+          const rawOrigin = readTrimmedHeader(req, "origin");
+          if (rawOrigin !== undefined) {
+            const normalizedOrigin = normalizeRequestOrigin(rawOrigin);
+            if (!normalizedOrigin || !allowedOriginsSet.has(normalizedOrigin)) {
+              res.setHeader("Cache-Control", "no-store");
+              res.status(403).json({
+                jsonrpc: "2.0",
+                error: {
+                  code: -32000,
+                  message: "Forbidden: Untrusted Origin header",
+                },
+                id: null,
+              });
+              return;
+            }
+            res.setHeader("Access-Control-Allow-Origin", normalizedOrigin);
+            res.setHeader("Vary", "Origin");
+            res.setHeader("Access-Control-Expose-Headers", "Mcp-Session-Id");
+            if (req.method === "OPTIONS") {
+              res.setHeader(
+                "Access-Control-Allow-Methods",
+                stateless ? "POST, OPTIONS" : "GET, POST, DELETE, OPTIONS"
+              );
+              res.setHeader("Access-Control-Allow-Headers", CORS_ALLOWED_HEADERS);
+              res.setHeader("Access-Control-Max-Age", "600");
+              res.status(204).end();
+              return;
+            }
+          } else if (req.method === "OPTIONS") {
+            res.setHeader("Cache-Control", "no-store");
+            res.status(403).json({
+              jsonrpc: "2.0",
+              error: {
+                code: -32000,
+                message: "Forbidden: Missing Origin header",
+              },
+              id: null,
+            });
+            return;
+          }
+        }
+
+        next();
+      });
+    }
+
+    // Origin-side Cloudflare Access JWT verification on /mcp (DES-035, REQ-267).
+    if (cfVerifier !== null) {
+      app.use("/mcp", async (req: Request, res: Response, next: NextFunction) => {
+        try {
+          const token = extractCloudflareAccessJwt(req.headers);
+          if (!token) {
+            res.setHeader("Cache-Control", "no-store");
+            res.setHeader("WWW-Authenticate", 'Bearer error="invalid_token"');
+            res.status(401).json({
+              jsonrpc: "2.0",
+              error: {
+                code: -32000,
+                message: "Unauthorized: Missing Cf-Access-Jwt-Assertion header",
+              },
+              id: null,
+            });
+            return;
+          }
+          const verification = await cfVerifier.verify(token);
+          if (!verification.ok) {
+            Logger.warn(`[${this.serverName}] Cloudflare Access JWT verification failed: ${verification.reason}`);
+            res.setHeader("Cache-Control", "no-store");
+            res.setHeader("WWW-Authenticate", 'Bearer error="invalid_token"');
+            res.status(401).json({
+              jsonrpc: "2.0",
+              error: {
+                code: -32000,
+                message: "Unauthorized: Invalid Cloudflare Access JWT",
+              },
+              id: null,
+            });
+            return;
+          }
+          if (verification.email) {
+            (res.locals as { cfAccessEmail?: string }).cfAccessEmail = verification.email;
+          }
+          next();
+        } catch (error: unknown) {
+          next(error);
+        }
+      });
+    }
+
     // Bounded JSON parser and JSON-RPC error responder for malformed payloads (REQ-261).
     app.use(express.json({ limit: DEFAULT_HTTP_JSON_BODY_LIMIT }));
     app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
@@ -354,21 +729,60 @@ export class BaseMcpServer {
       next(err);
     });
 
-    // Handle POST requests for client-to-server communication (REQ-002, REQ-003, REQ-006, REQ-261).
+    // Handle POST requests for client-to-server communication (DES-036, REQ-002, REQ-003, REQ-006, REQ-261, REQ-263..REQ-265, REQ-269).
     app.post("/mcp", async (req: Request, res: Response) => {
       try {
+        const apiKeyManager = ApiKeyManager.getInstance();
+
+        if (stateless) {
+          // Stateless mode: isolated per-request McpServer & transport, zero server-side session storage (DES-036, REQ-269).
+          const requestServer = this.createMcpServer();
+          const transport = new StreamableHTTPServerTransport({
+            sessionIdGenerator: undefined,
+            keepAliveMs: sseKeepAliveMs,
+          });
+          let cleanedUp = false;
+          const cleanup = () => {
+            if (cleanedUp) {
+              return;
+            }
+            cleanedUp = true;
+            void transport.close().catch(() => undefined);
+            void requestServer.close().catch(() => undefined);
+          };
+          res.once("close", cleanup);
+          try {
+            await requestServer.connect(transport);
+            const effectiveApiKey = apiKeyManager.getApiKey(req, undefined);
+            await runWithContext({ apiKey: effectiveApiKey, sessionId: undefined }, async () => {
+              await transport.handleRequest(req, res, req.body);
+            });
+            if (res.writableEnded) {
+              cleanup();
+            }
+          } catch (error: unknown) {
+            cleanup();
+            throw error;
+          }
+          return;
+        }
+
         const sessionId = readSessionIdHeader(req);
         let context: SessionContext;
 
         // Only explicit X-Google-Maps-API-Key header sets or overwrites session keys (REQ-006, REQ-016, REQ-017).
-        const apiKeyManager = ApiKeyManager.getInstance();
         const headerApiKey = apiKeyManager.getHeaderApiKey(req);
 
         Logger.debug(`${this.serverName} API key received from request context`);
 
         if (sessionId) {
           const existing = this.sessions[sessionId];
-          if (!existing) {
+          if (!existing || this.isSessionExpired(existing, now())) {
+            if (existing) {
+              delete this.sessions[sessionId];
+              void existing.transport.close().catch(() => undefined);
+              Logger.info(`[${this.serverName}] Evicted idle session on access: ${sessionId}`);
+            }
             res.status(404).json({
               jsonrpc: "2.0",
               error: {
@@ -379,36 +793,66 @@ export class BaseMcpServer {
             });
             return;
           }
+          existing.lastActivityAt = now();
           context = existing;
           if (headerApiKey) {
             context.apiKey = headerApiKey;
           }
         } else if (isInitializeRequest(req.body)) {
-          // New initialization request (REQ-002).
-          const transport = new StreamableHTTPServerTransport({
-            sessionIdGenerator: () => randomUUID(),
-            onsessioninitialized: (initializedSessionId) => {
-              this.sessions[initializedSessionId] = context;
-              Logger.log(`[${this.serverName}] New session initialized: ${initializedSessionId}`);
-            },
-          });
+          // Opportunistically reap expired sessions before enforcing maxSessions cap (REQ-263, REQ-264).
+          this.evictExpiredSessions();
+          if (Object.keys(this.sessions).length + this.pendingInitializations >= maxSessions) {
+            res.setHeader("Cache-Control", "no-store");
+            res.status(503).json({
+              jsonrpc: "2.0",
+              error: {
+                code: -32000,
+                message: "Server busy: maximum active sessions reached",
+              },
+              id: null,
+            });
+            return;
+          }
 
-          // Store only explicit header API key so keyless sessions inherit live default reloads (REQ-006, REQ-251).
-          context = {
-            transport,
-            apiKey: headerApiKey,
-          };
+          this.pendingInitializations += 1;
+          try {
+            // New initialization request (REQ-002, REQ-265).
+            const transport = new StreamableHTTPServerTransport({
+              sessionIdGenerator: () => randomUUID(),
+              keepAliveMs: sseKeepAliveMs,
+              onsessioninitialized: (initializedSessionId) => {
+                this.sessions[initializedSessionId] = context;
+                (res.locals as { initializedSessionId?: string }).initializedSessionId = initializedSessionId;
+                Logger.log(`[${this.serverName}] New session initialized: ${initializedSessionId}`);
+              },
+            });
 
-          // Clean up transport when closed (REQ-005).
-          transport.onclose = () => {
-            if (transport.sessionId) {
-              delete this.sessions[transport.sessionId];
-              Logger.log(`[${this.serverName}] Session closed: ${transport.sessionId}`);
-            }
-          };
+            // Store only explicit header API key so keyless sessions inherit live default reloads (REQ-006, REQ-251).
+            context = {
+              transport,
+              apiKey: headerApiKey,
+              lastActivityAt: now(),
+            };
 
-          const sessionServer = this.createMcpServer();
-          await sessionServer.connect(transport);
+            // Clean up transport when closed (REQ-005).
+            transport.onclose = () => {
+              if (transport.sessionId) {
+                delete this.sessions[transport.sessionId];
+                Logger.log(`[${this.serverName}] Session closed: ${transport.sessionId}`);
+              }
+            };
+
+            const sessionServer = this.createMcpServer();
+            await sessionServer.connect(transport);
+
+            const effectiveApiKey = apiKeyManager.getApiKey(req, context.apiKey);
+            await runWithContext({ apiKey: effectiveApiKey, sessionId: undefined }, async () => {
+              await context.transport.handleRequest(req, res, req.body);
+            });
+          } finally {
+            this.pendingInitializations = Math.max(0, this.pendingInitializations - 1);
+          }
+          return;
         } else {
           // Non-initialize request missing mcp-session-id (REQ-003).
           res.status(400).json({
@@ -444,9 +888,22 @@ export class BaseMcpServer {
       }
     });
 
-    // Reusable handler for GET and DELETE requests (REQ-004, REQ-006, REQ-007, REQ-261).
+    // Reusable handler for GET and DELETE requests (REQ-004, REQ-006, REQ-007, REQ-261, REQ-263, REQ-269).
     const handleSessionRequest = async (req: Request, res: Response) => {
       try {
+        if (stateless) {
+          res.setHeader("Allow", allowedOriginsSet.size > 0 ? "POST, OPTIONS" : "POST");
+          res.status(405).json({
+            jsonrpc: "2.0",
+            error: {
+              code: -32000,
+              message: "Method Not Allowed: Session streaming and deletion are disabled in stateless mode",
+            },
+            id: null,
+          });
+          return;
+        }
+
         const sessionId = readSessionIdHeader(req);
         if (!sessionId) {
           res.status(400).json({
@@ -461,7 +918,12 @@ export class BaseMcpServer {
         }
 
         const context = this.sessions[sessionId];
-        if (!context) {
+        if (!context || this.isSessionExpired(context, now())) {
+          if (context) {
+            delete this.sessions[sessionId];
+            void context.transport.close().catch(() => undefined);
+            Logger.info(`[${this.serverName}] Evicted idle session on access: ${sessionId}`);
+          }
           res.status(404).json({
             jsonrpc: "2.0",
             error: {
@@ -472,6 +934,8 @@ export class BaseMcpServer {
           });
           return;
         }
+
+        context.lastActivityAt = now();
 
         // Update session API key only when an explicit X-Google-Maps-API-Key header is supplied (REQ-006, REQ-017).
         const apiKeyManager = ApiKeyManager.getInstance();
@@ -507,9 +971,16 @@ export class BaseMcpServer {
     // Handle DELETE requests for session termination
     app.delete("/mcp", handleSessionRequest);
 
-    // Reject unsupported HTTP methods on /mcp with 405 JSON and Allow header (REQ-261).
+    // Reject unsupported HTTP methods on /mcp with 405 JSON and Allow header (REQ-261, REQ-268).
+    const allowMethodsHeader = stateless
+      ? allowedOriginsSet.size > 0
+        ? "POST, OPTIONS"
+        : "POST"
+      : allowedOriginsSet.size > 0
+        ? "GET, POST, DELETE, OPTIONS"
+        : "GET, POST, DELETE";
     app.all("/mcp", (_req: Request, res: Response) => {
-      res.setHeader("Allow", "GET, POST, DELETE");
+      res.setHeader("Allow", allowMethodsHeader);
       res.status(405).json({
         jsonrpc: "2.0",
         error: {
@@ -548,14 +1019,27 @@ export class BaseMcpServer {
       this.httpServer = app.listen(port, host, () => {
         const bound = this.getBoundAddress();
         const effectivePort = bound?.port ?? port;
-        Logger.log(`[${this.serverName}] HTTP server listening on ${host}:${effectivePort}`);
+        Logger.log(
+          `[${this.serverName}] HTTP server listening on ${host}:${effectivePort} (mode=${stateless ? "stateless" : "stateful"})`
+        );
         Logger.log(`[${this.serverName}] MCP endpoint available at http://${displayHost}:${effectivePort}/mcp`);
         resolve();
       });
       this.httpServer.keepAliveTimeout = DEFAULT_HTTP_KEEP_ALIVE_TIMEOUT_MS;
       this.httpServer.headersTimeout = DEFAULT_HTTP_HEADERS_TIMEOUT_MS;
+      this.httpServer.requestTimeout = requestTimeoutMs;
+      this.httpServer.setTimeout(socketTimeoutMs);
       this.httpServer.on("error", (error: Error) => reject(error));
     });
+
+    // Start unref'd idle session reaper for stateful mode (REQ-263).
+    if (!stateless && sessionIdleTtlMs > 0) {
+      const effectiveReapInterval = Math.min(sessionReapIntervalMs, Math.max(10, Math.floor(sessionIdleTtlMs / 2)));
+      this.sessionReaperTimer = setInterval(() => {
+        this.evictExpiredSessions();
+      }, effectiveReapInterval);
+      this.sessionReaperTimer.unref?.();
+    }
   }
 
   async startStdio(): Promise<void> {
@@ -589,6 +1073,7 @@ export class BaseMcpServer {
 
     const timeoutMs = options.timeoutMs ?? DEFAULT_HTTP_SHUTDOWN_TIMEOUT_MS;
     this.shuttingDown = true;
+    this.clearSessionReaper();
 
     const runShutdown = async (): Promise<void> => {
       // Stop accepting new TCP connections immediately and drop idle keep-alive sockets (REQ-246).
@@ -627,6 +1112,7 @@ export class BaseMcpServer {
         await closePromise;
         Logger.log(`[${this.serverName}] HTTP server stopped.`);
       } finally {
+        this.clearSessionReaper();
         this.httpServer = null;
         this.expressApp = null;
         this.shuttingDown = false;

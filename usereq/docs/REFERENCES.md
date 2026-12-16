@@ -37,6 +37,7 @@
         ├── autoUpdate.ts
         ├── cliSettings.ts
         ├── clientSnippets.ts
+        ├── cloudflareAccess.ts
         ├── configCli.ts
         ├── configRenderer.ts
         ├── configResolver.ts
@@ -51,7 +52,7 @@
         └── upgradeManager.ts
 ```
 
-# cli.ts | TypeScript | 1720L | 37 symbols | 20 imports | 65 comments
+# cli.ts | TypeScript | 1790L | 37 symbols | 21 imports | 65 comments
 > Path: `src/cli.ts`
 
 ## Imports
@@ -60,7 +61,7 @@ import yargs from "yargs";
 import type { Argv, BuilderArguments } from "yargs";
 import { hideBin } from "yargs/helpers";
 import serverConfigs, { filterTools } from "./config.js";
-import { BaseMcpServer } from "./core/BaseMcpServer.js";
+import { BaseMcpServer, type BaseMcpServerHttpOptions } from "./core/BaseMcpServer.js";
 import { Logger } from "./index.js";
 import { PlacesSearcher } from "./services/PlacesSearcher.js";
 import { fileURLToPath } from "url";
@@ -76,17 +77,18 @@ import { loadCliSettings, loadConfiguredApiKey, saveCliSettings } from "./utils/
 import { CONFIG_CLI_USAGE, runConfigCommandIfMatched } from "./utils/configCli.js";
 import { SERVICE_ACTIONS, runServiceCommand, type ServiceAction } from "./utils/serviceManager.js";
 import { startServiceRuntime } from "./utils/serviceRuntime.js";
+import {
 ```
 
 ## Definitions
 
-### iface `export interface ServerStartupOutcome` (L42-46)
+### iface `export interface ServerStartupOutcome` (L47-51)
 - @brief Aggregated HTTP startup result across all configured server instances.
 - @details `started`/`failed` count per instance; `servers` holds only the
 instances that are listening, so a zero-length array with `started === 0`
 is the reliable-failure signal consumed by the default command (REQ-095).
 
-### fn `export async function startServer(port: number, apiKey?: string, host: string = "127.0.0.1"): Promise<ServerStartupOutcome>` (L66-123)
+### fn `export async function startServer(port: number, apiKey?: string, host: string = "127.0.0.1", httpOptions?: BaseMcpServerHttpOptions): Promise<ServerStartupOutcome>` (L73-135)
 - @brief Starts every configured HTTP MCP server instance and reports the outcome.
 - @details Validates the requested listen port (integer 1-65535), skips the
 invalid instance with remediation guidance while marking it failed
@@ -96,17 +98,19 @@ outcome. The port and host are resolved by the caller from CLI flags over
 the persisted settings (REQ-008, DES-015); the startup API key is injected
 into `ApiKeyManager`, never into the environment (DES-006). Startup
 diagnostics identify the application as `MCP Google API server`
-(REQ-165). Complexity O(instances).
+(REQ-165). Optional `httpOptions` configure stateless mode, Cloudflare Access
+JWT verification, and Origin/Host allowlists (REQ-267..REQ-269). Complexity O(instances).
 - @param port {number} Effective HTTP listen port (flag or persisted setting).
 - @param apiKey {string | undefined} Startup API key injected into `ApiKeyManager` from the persisted settings (REQ-142).
 - @param host {string} Effective HTTP bind host (flag or persisted setting; default loopback).
+- @param httpOptions {BaseMcpServerHttpOptions} Optional HTTP transport and Cloudflare hardening options.
 - @return {Promise<ServerStartupOutcome>} Per-run counts plus listening servers.
 - @see installShutdownHandlers
-- @satisfies REQ-008, REQ-009, REQ-096, REQ-165
+- @satisfies REQ-008, REQ-009, REQ-096, REQ-165, REQ-267, REQ-268, REQ-269
 
-- type `export type ShutdownExitHook = (code: number) => void;` (L126)
+- type `export type ShutdownExitHook = (code: number) => void;` (L138)
 - @brief Exit hook signature used by the shutdown handler.
-### fn `export function createShutdownHandler(servers: readonly BaseMcpServer[], exitHook: ShutdownExitHook = (code) => process.exit(code)): (signal: string) => Promise<void>` (L140-154)
+### fn `export function createShutdownHandler(servers: readonly BaseMcpServer[], exitHook: ShutdownExitHook = (code) => process.exit(code)): (signal: string) => Promise<void>` (L152-166)
 - @brief Builds a one-shot orderly shutdown handler for HTTP server instances.
 - @details On first invocation it stops every given server via
 `stopHttpServer()` (transport close + socket close, errors tolerated) and
@@ -118,7 +122,7 @@ signals never double-stop. Complexity O(servers).
 - @see stopHttpServer
 - @satisfies REQ-096
 
-### fn `export function installShutdownHandlers(servers: readonly BaseMcpServer[]): void` (L166-170)
+### fn `export function installShutdownHandlers(servers: readonly BaseMcpServer[]): void` (L178-182)
 - @brief Registers SIGINT/SIGTERM handlers that orderly-stop the given servers.
 - @details Wraps `createShutdownHandler` and attaches it to both signals so
 Ctrl-C and terminate requests close all HTTP sessions and the listening
@@ -128,32 +132,32 @@ socket before process exit (REQ-096). Complexity O(1).
 - @see createShutdownHandler
 - @satisfies REQ-096
 
-- type `type ExecFailureResponse = {` (L195)
-### iface `interface ExecOutput` (L200-202)
+- type `type ExecFailureResponse = {` (L207)
+### iface `interface ExecOutput` (L212-214)
 
-### iface `interface ExecStreams` (L204-207)
+### iface `interface ExecStreams` (L216-219)
 
-- type `type ExecToolRunner = (toolName: string, params: any, apiKey: string) => Promise<unknown>;` (L209)
-- type `export type DoctorCheck = {` (L211)
-- type `export type DoctorReport = {` (L217)
-- type `type DoctorToolRunner = (toolName: string, params: any, apiKey: string) => Promise<unknown>;` (L224)
-### fn `function isExecFailureResponse(result: unknown): result is ExecFailureResponse` (L226-233)
+- type `type ExecToolRunner = (toolName: string, params: any, apiKey: string) => Promise<unknown>;` (L221)
+- type `export type DoctorCheck = {` (L223)
+- type `export type DoctorReport = {` (L229)
+- type `type DoctorToolRunner = (toolName: string, params: any, apiKey: string) => Promise<unknown>;` (L236)
+### fn `function isExecFailureResponse(result: unknown): result is ExecFailureResponse` (L238-245)
 
-### fn `function getExecFailureMessage(toolName: string, result: ExecFailureResponse): string` (L235-243)
+### fn `function getExecFailureMessage(toolName: string, result: ExecFailureResponse): string` (L247-255)
 
-### fn `export async function execTool(toolName: string, params: any, apiKey: string): Promise<any>` (L245-359)
+### fn `export async function execTool(toolName: string, params: any, apiKey: string): Promise<any>` (L257-371)
 
-### fn `export async function runExecCommand(toolName: string, params: any, apiKey: string, runner: ExecToolRunner = execTool, streams: ExecStreams = { stdout: process.stdout, stderr: process.stderr }` (L369-374)
+### fn `export async function runExecCommand(toolName: string, params: any, apiKey: string, runner: ExecToolRunner = execTool, streams: ExecStreams = { stdout: process.stdout, stderr: process.stderr }` (L381-386)
 
-- type `export type DoctorProbeId = "geocoding" | "places-new" | "routes";` (L394)
+- type `export type DoctorProbeId = "geocoding" | "places-new" | "routes";` (L406)
 - @brief Selectable live-probe identifier used by `doctor --live --probes`.
-### iface `export interface DoctorLiveProbe` (L397-402)
+### iface `export interface DoctorLiveProbe` (L409-414)
 - @brief Static definition of one billable live probe executed by doctor.
 
-### iface `export interface DoctorProbesParseResult` (L434-437)
+### iface `export interface DoctorProbesParseResult` (L446-449)
 - @brief Parsed `--probes` CLI value: either valid probe ids or an error.
 
-### fn `export function parseDoctorProbes(raw: string | undefined): DoctorProbesParseResult` (L449-471)
+### fn `export function parseDoctorProbes(raw: string | undefined): DoctorProbesParseResult` (L461-483)
 - @brief Parses the raw `--probes` CLI string into validated probe ids.
 - @details `undefined` input -> `{ probes: undefined }` (probe all three,
 legacy `--live` behavior). Splits on commas, trims, lowercases, maps through
@@ -163,13 +167,13 @@ with a remediation error. Complexity O(n) in items; pure.
 - @return {DoctorProbesParseResult} Validated ids, or `error` describing the invalid input.
 - @satisfies REQ-091
 
-### iface `export interface DoctorOptions` (L479-484)
+### iface `export interface DoctorOptions` (L491-496)
 - @brief Injectable doctor dependencies for deterministic testing.
 - @details `nodeVersion` overrides `process.versions.node`; `config` overrides
 environment-derived runtime configuration; `allToolNames` overrides the
 registered tool-name registry used by the profile check.
 
-### fn `export async function runDoctor(packageVersion: string, apiKey: string | undefined, live = false, runner: DoctorToolRunner = execTool, options: DoctorOptions = {}` (L508-513)
+### fn `export async function runDoctor(packageVersion: string, apiKey: string | undefined, live = false, runner: DoctorToolRunner = execTool, options: DoctorOptions = {}` (L520-525)
 - @brief Runs the readiness self-check decoupled from server startup.
 - @details Local checks (zero network calls): Node major >=
 `NODE_ENGINE_FLOOR` (24, aligned with `package.json` `engines`, REQ-070),
@@ -191,7 +195,7 @@ to the exit code.
 - @see describeToolsProfile
 - @satisfies REQ-070, REQ-071, REQ-072, REQ-089, REQ-090, REQ-091
 
-### fn `export function runSnippetCommand(options: SnippetOptions, streams: ExecStreams = { stdout: process.stdout, stderr: process.stderr }` (L623-625)
+### fn `export function runSnippetCommand(options: SnippetOptions, streams: ExecStreams = { stdout: process.stdout, stderr: process.stderr }` (L635-637)
 - @brief Renders a client registration snippet and routes output per PRJ-008.
 - @details Delegates JSON construction to `renderClientSnippet`, writes the
 snippet JSON to `stdout` and each guidance note to `stderr` so stdout stays
@@ -201,9 +205,9 @@ JSON stderr error with exit code 1. Complexity O(1).
 - @param streams {ExecStreams} Injectable stdout/stderr sinks; defaults to process streams.
 - @return {number} Exit code: 0 on success, 1 on a rendering error.
 - @see renderClientSnippet
-- @satisfies PRJ-010, REQ-092, REQ-093
+- @satisfies PRJ-010, REQ-092, REQ-093, REQ-270
 
-### fn `export function runApiKeyCommand(key: string | undefined, options: { home?: string; streams?: ExecStreams; } = {}` (L659-664)
+### fn `export function runApiKeyCommand(key: string | undefined, options: { home?: string; streams?: ExecStreams; } = {}` (L671-676)
 - @brief Saves the Google Maps API key in the persisted settings file.
 - @details Validates the key first (REQ-020 format via `ApiKeyManager`),
 rejecting empty, whitespace-only, or malformed input with a human-readable
@@ -218,7 +222,7 @@ human-readable exception to PRJ-008).
 - @see saveCliSettings
 - @satisfies REQ-136, REQ-137, REQ-139
 
-### fn `export function runAutoUpdateCommand(rawState: string | undefined, options: { home?: string; streams?: ExecStreams } = {}` (L703-705)
+### fn `export function runAutoUpdateCommand(rawState: string | undefined, options: { home?: string; streams?: ExecStreams } = {}` (L715-717)
 - @brief Enables or disables the automatic update check in the persisted settings.
 - @details Accepts `enable`, `disable`, `1`, `0` case-insensitively (REQ-148)
 and persists the resolved boolean into the settings `autoUpdate` field
@@ -233,7 +237,7 @@ error listing the accepted values and persists nothing (REQ-151).
 - @see saveCliSettings
 - @satisfies REQ-148, REQ-149, REQ-150, REQ-151
 
-### fn `export function runToolsCommand(raw: string | undefined, options: { home?: string; streams?: ExecStreams } = {}` (L748-750)
+### fn `export function runToolsCommand(raw: string | undefined, options: { home?: string; streams?: ExecStreams } = {}` (L760-762)
 - @brief Persists the enabled-tool allowlist via the `tools` command.
 - @details Accepts a comma-separated tool-name list or the literal `*`
 (full set). Unknown names, empty items only, or a missing value print a
@@ -248,7 +252,7 @@ confirmation is printed. Complexity O(n + m).
 - @see saveCliSettings
 - @satisfies REQ-167
 
-### fn `export function runHostCommand(raw: string | undefined, options: { home?: string; streams?: ExecStreams } = {}` (L805-807)
+### fn `export function runHostCommand(raw: string | undefined, options: { home?: string; streams?: ExecStreams } = {}` (L817-819)
 - @brief Persists the HTTP bind host via the `host` command.
 - @details Rejects missing or whitespace-only values with a human-readable
 stderr error, persisting nothing (REQ-168); a valid non-empty hostname is
@@ -261,7 +265,7 @@ human-readable stdout confirmation is printed. Complexity O(1).
 - @see saveCliSettings
 - @satisfies REQ-168
 
-### fn `export function runPortCommand(raw: string | undefined, options: { home?: string; streams?: ExecStreams } = {}` (L841-843)
+### fn `export function runPortCommand(raw: string | undefined, options: { home?: string; streams?: ExecStreams } = {}` (L853-855)
 - @brief Persists the HTTP listen port via the `port` command.
 - @details Rejects missing or non-integer values outside 1..65535 with a
 human-readable stderr error, persisting nothing (REQ-169); a valid port is
@@ -274,7 +278,7 @@ human-readable stdout confirmation is printed. Complexity O(1).
 - @see saveCliSettings
 - @satisfies REQ-169
 
-### fn `function isEntryMainModule(): boolean` (L887-897)
+### fn `function isEntryMainModule(): boolean` (L899-909)
 - @brief Detects whether this module is the process main module.
 - @details Compares the REAL paths of both sides after symlink resolution:
 `realpathSync(process.argv[1])` versus the real path of this module
@@ -293,7 +297,7 @@ metadata lookups; no side effects.
 - @return {boolean} True when this module was launched as the main module.
 - @satisfies PRJ-003
 
-### fn `export function describeUndispatchedServerStart(args: readonly string[]): string | undefined` (L914-925)
+### fn `export function describeUndispatchedServerStart(args: readonly string[]): string | undefined` (L926-937)
 - @brief Detects a stdio server-start argv shape that the entry gate skipped.
 - @details Matches the MCP-client stdio launch shape: the post-entry argument
 vector contains the `start` or `run` command token (REQ-079) together with
@@ -308,7 +312,7 @@ naming the local rebuild and the global-refresh commands; undefined for
 any other argv shape (plain module imports, unrelated commands).
 - @satisfies REQ-094
 
-### fn `export function handleUndispatchedEntry(args: readonly string[], streams: { stderr: { write: (text: string) => unknown } } = process` (L942-944)
+### fn `export function handleUndispatchedEntry(args: readonly string[], streams: { stderr: { write: (text: string) => unknown } } = process` (L954-956)
 - @brief Reports an undispatched server-start launch on stderr and exits non-zero.
 - @details Detects the server-start argv shape via
 `describeUndispatchedServerStart`; when present, writes exactly one JSON
@@ -323,7 +327,7 @@ code is returned, never exited inline.
 - @return {number} 1 when the remediation diagnostic was emitted; 0 otherwise.
 - @satisfies REQ-094, REQ-015, CTN-003
 
-### fn `function wrapHelpText(text: string, width: number): string` (L991-1018)
+### fn `function wrapHelpText(text: string, width: number): string` (L1003-1030)
 - @brief Wraps one logical help-text block at word boundaries, preserving indentation.
 - @details Extracts each line's leading whitespace as its indentation, then greedily packs
 whitespace-separated tokens so every emitted line stays within `width` characters;
@@ -335,7 +339,7 @@ as hard breaks. Pure; complexity O(n) in token count.
 - @return {string} Wrapped block joined with `\n`.
 - @satisfies REQ-224
 
-### fn `function formatHelpEntry(label: string, description: string): string[]` (L1031-1051)
+### fn `function formatHelpEntry(label: string, description: string): string[]` (L1043-1063)
 - @brief Renders one epilog entry with a hanging indent at word boundaries.
 - @details Emits the padded label plus the first wrapped description line, then pads every
 continuation line to `HELP_EPILOG_LABEL_WIDTH`, so the description column stays aligned while
@@ -346,72 +350,74 @@ complexity O(n) in description length.
 - @return {string[]} Rendered lines in output order.
 - @satisfies REQ-224
 
-### fn `const buildServerCommandOptions = (yargs: Argv) =>` (L1116-1147)
+### fn `const buildServerCommandOptions = (yargs: Argv) =>` (L1129-1182)
 - @brief Applies the shared server-start options to a yargs builder.
-- @details Declares `--port`, `--host`, `--stdio`, and `--service` with defaults
-taken from the persisted settings (DES-015) plus the server-mode examples.
-Shared verbatim by the `start` and `run` commands so both expose an
-identical option surface (PRJ-003). Complexity O(1).
+- @details Declares `--port`, `--host`, `--stdio`, `--service`, `--stateless`,
+`--cf-access-team-domain`, `--cf-access-aud`, `--allowed-origins`, and
+`--allowed-hosts` with defaults taken from the persisted settings (DES-015) plus
+server-mode examples. Shared verbatim by the `start` and `run` commands so both
+expose an identical option surface (PRJ-003). Complexity O(1).
 - @param yargs {Argv} Builder of the command being configured.
 - @return {Argv} The same builder instance with the typed server options attached.
-- @satisfies REQ-079, REQ-008, REQ-248
+- @satisfies REQ-079, REQ-008, REQ-248, REQ-267, REQ-268, REQ-269
 
-- type `type ServerCommandArgs = BuilderArguments<typeof buildServerCommandOptions>;` (L1150)
-### fn `const runServerCommand = async (argv: ServerCommandArgs): Promise<void> =>` (L1165-1263)
+- type `type ServerCommandArgs = BuilderArguments<typeof buildServerCommandOptions>;` (L1185)
+### fn `const runServerCommand = async (argv: ServerCommandArgs): Promise<void> =>` (L1201-1327)
 - @brief Server-start handler shared by the `start` and `run` commands.
 - @details Resolves the effective API key exclusively from the persisted
 settings key (REQ-142) and injects it into `ApiKeyManager` (DES-006).
-Rejects `--service --stdio` with exit code 1 (REQ-248). In `--service`
-mode, launches `startServiceRuntime` (HTTP soft-shutdown, SIGHUP reload,
-periodic auto-update, journald logging). In non-service mode, fires the
-idle-gated update check fire-and-forget when `autoUpdate` is true
-(REQ-082, REQ-083) and starts either stdio or foreground HTTP serving.
-- @param argv {ServerCommandArgs} Parsed options: `--port`, `--host`, `--stdio`, `--service`.
+Rejects `--service --stdio` with exit code 1 (REQ-248) and validates
+Cloudflare Access / Origin / Host CLI flags before opening any listener
+(REQ-267, REQ-268, REQ-269). In `--service` mode, launches
+`startServiceRuntime`. In non-service mode, fires the idle-gated update
+check fire-and-forget when `autoUpdate` is true (REQ-082, REQ-083) and
+starts either stdio or foreground HTTP serving.
+- @param argv {ServerCommandArgs} Parsed server command options.
 - @return {Promise<void>} Resolves when stdio mode stops; HTTP/service mode persists.
-- @satisfies REQ-079, REQ-080, REQ-082, REQ-095, REQ-142, REQ-143, REQ-165, REQ-248
+- @satisfies REQ-079, REQ-080, REQ-082, REQ-095, REQ-142, REQ-143, REQ-165, REQ-248, REQ-267, REQ-268, REQ-269
 
-### fn `const semaphore = async (tasks: (() => Promise<void>)[], limit: number) =>` (L1643-1655)
+### fn `const semaphore = async (tasks: (() => Promise<void>)[], limit: number) =>` (L1713-1725)
 
 ## Symbol Index
 |Symbol|Kind|Vis|Lines|Sig|
 |---|---|---|---|---|
-|`ServerStartupOutcome`|iface||42-46|export interface ServerStartupOutcome|
-|`startServer`|fn||66-123|export async function startServer(port: number, apiKey?: ...|
-|`ShutdownExitHook`|type||126||
-|`createShutdownHandler`|fn||140-154|export function createShutdownHandler(servers: readonly B...|
-|`installShutdownHandlers`|fn||166-170|export function installShutdownHandlers(servers: readonly...|
-|`ExecFailureResponse`|type||195||
-|`ExecOutput`|iface||200-202|interface ExecOutput|
-|`ExecStreams`|iface||204-207|interface ExecStreams|
-|`ExecToolRunner`|type||209||
-|`DoctorCheck`|type||211||
-|`DoctorReport`|type||217||
-|`DoctorToolRunner`|type||224||
-|`isExecFailureResponse`|fn||226-233|function isExecFailureResponse(result: unknown): result i...|
-|`getExecFailureMessage`|fn||235-243|function getExecFailureMessage(toolName: string, result: ...|
-|`execTool`|fn||245-359|export async function execTool(toolName: string, params: ...|
-|`runExecCommand`|fn||369-374|export async function runExecCommand(toolName: string, pa...|
-|`DoctorProbeId`|type||394||
-|`DoctorLiveProbe`|iface||397-402|export interface DoctorLiveProbe|
-|`DoctorProbesParseResult`|iface||434-437|export interface DoctorProbesParseResult|
-|`parseDoctorProbes`|fn||449-471|export function parseDoctorProbes(raw: string | undefined...|
-|`DoctorOptions`|iface||479-484|export interface DoctorOptions|
-|`runDoctor`|fn||508-513|export async function runDoctor(packageVersion: string, a...|
-|`runSnippetCommand`|fn||623-625|export function runSnippetCommand(options: SnippetOptions...|
-|`runApiKeyCommand`|fn||659-664|export function runApiKeyCommand(key: string | undefined,...|
-|`runAutoUpdateCommand`|fn||703-705|export function runAutoUpdateCommand(rawState: string | u...|
-|`runToolsCommand`|fn||748-750|export function runToolsCommand(raw: string | undefined, ...|
-|`runHostCommand`|fn||805-807|export function runHostCommand(raw: string | undefined, o...|
-|`runPortCommand`|fn||841-843|export function runPortCommand(raw: string | undefined, o...|
-|`isEntryMainModule`|fn||887-897|function isEntryMainModule(): boolean|
-|`describeUndispatchedServerStart`|fn||914-925|export function describeUndispatchedServerStart(args: rea...|
-|`handleUndispatchedEntry`|fn||942-944|export function handleUndispatchedEntry(args: readonly st...|
-|`wrapHelpText`|fn||991-1018|function wrapHelpText(text: string, width: number): string|
-|`formatHelpEntry`|fn||1031-1051|function formatHelpEntry(label: string, description: stri...|
-|`buildServerCommandOptions`|fn||1116-1147|const buildServerCommandOptions = (yargs: Argv) =>|
-|`ServerCommandArgs`|type||1150||
-|`runServerCommand`|fn||1165-1263|const runServerCommand = async (argv: ServerCommandArgs):...|
-|`semaphore`|fn||1643-1655|const semaphore = async (tasks: (() => Promise<void>)[], ...|
+|`ServerStartupOutcome`|iface||47-51|export interface ServerStartupOutcome|
+|`startServer`|fn||73-135|export async function startServer(port: number, apiKey?: ...|
+|`ShutdownExitHook`|type||138||
+|`createShutdownHandler`|fn||152-166|export function createShutdownHandler(servers: readonly B...|
+|`installShutdownHandlers`|fn||178-182|export function installShutdownHandlers(servers: readonly...|
+|`ExecFailureResponse`|type||207||
+|`ExecOutput`|iface||212-214|interface ExecOutput|
+|`ExecStreams`|iface||216-219|interface ExecStreams|
+|`ExecToolRunner`|type||221||
+|`DoctorCheck`|type||223||
+|`DoctorReport`|type||229||
+|`DoctorToolRunner`|type||236||
+|`isExecFailureResponse`|fn||238-245|function isExecFailureResponse(result: unknown): result i...|
+|`getExecFailureMessage`|fn||247-255|function getExecFailureMessage(toolName: string, result: ...|
+|`execTool`|fn||257-371|export async function execTool(toolName: string, params: ...|
+|`runExecCommand`|fn||381-386|export async function runExecCommand(toolName: string, pa...|
+|`DoctorProbeId`|type||406||
+|`DoctorLiveProbe`|iface||409-414|export interface DoctorLiveProbe|
+|`DoctorProbesParseResult`|iface||446-449|export interface DoctorProbesParseResult|
+|`parseDoctorProbes`|fn||461-483|export function parseDoctorProbes(raw: string | undefined...|
+|`DoctorOptions`|iface||491-496|export interface DoctorOptions|
+|`runDoctor`|fn||520-525|export async function runDoctor(packageVersion: string, a...|
+|`runSnippetCommand`|fn||635-637|export function runSnippetCommand(options: SnippetOptions...|
+|`runApiKeyCommand`|fn||671-676|export function runApiKeyCommand(key: string | undefined,...|
+|`runAutoUpdateCommand`|fn||715-717|export function runAutoUpdateCommand(rawState: string | u...|
+|`runToolsCommand`|fn||760-762|export function runToolsCommand(raw: string | undefined, ...|
+|`runHostCommand`|fn||817-819|export function runHostCommand(raw: string | undefined, o...|
+|`runPortCommand`|fn||853-855|export function runPortCommand(raw: string | undefined, o...|
+|`isEntryMainModule`|fn||899-909|function isEntryMainModule(): boolean|
+|`describeUndispatchedServerStart`|fn||926-937|export function describeUndispatchedServerStart(args: rea...|
+|`handleUndispatchedEntry`|fn||954-956|export function handleUndispatchedEntry(args: readonly st...|
+|`wrapHelpText`|fn||1003-1030|function wrapHelpText(text: string, width: number): string|
+|`formatHelpEntry`|fn||1043-1063|function formatHelpEntry(label: string, description: stri...|
+|`buildServerCommandOptions`|fn||1129-1182|const buildServerCommandOptions = (yargs: Argv) =>|
+|`ServerCommandArgs`|type||1185||
+|`runServerCommand`|fn||1201-1327|const runServerCommand = async (argv: ServerCommandArgs):...|
+|`semaphore`|fn||1713-1725|const semaphore = async (tasks: (() => Promise<void>)[], ...|
 
 
 ---
@@ -472,7 +478,7 @@ selected, preserving legacy output. Complexity O(n + m).
 
 ---
 
-# BaseMcpServer.ts | TypeScript | 640L | 23 symbols | 12 imports | 43 comments
+# BaseMcpServer.ts | TypeScript | 1126L | 32 symbols | 13 imports | 76 comments
 > Path: `src/core/BaseMcpServer.ts`
 
 ## Imports
@@ -488,12 +494,26 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { Logger } from "../index.js";
 import { ApiKeyManager } from "../utils/apiKeyManager.js";
+import {
 import { runWithContext } from "../utils/requestContext.js";
 ```
 
 ## Definitions
 
-### fn `function readSessionIdHeader(req: Request): string | undefined` (L47-55)
+### fn `function readTrimmedHeader(req: Request, headerName: string): string | undefined` (L104-112)
+- @brief Extracts a trimmed, non-empty HTTP header value by lowercased name.
+- @param req {Request} Incoming HTTP request.
+- @param headerName {string} Lowercased HTTP header name.
+- @return {string | undefined} Trimmed header value, or undefined when missing/blank.
+- @satisfies REQ-266, REQ-268
+
+### fn `function sanitizeLogField(value: string | undefined): string` (L120-126)
+- @brief Removes CR/LF control characters from header values before logging to stderr.
+- @param value {string | undefined} Candidate header or metadata string.
+- @return {string} Single-line safe string, or `"-"` when absent.
+- @satisfies REQ-266
+
+### fn `function readSessionIdHeader(req: Request): string | undefined` (L136-138)
 - @brief Extracts a trimmed, non-empty `mcp-session-id` header value from an HTTP request.
 - @details Handles string and array header representations, treating blank values as absent.
 Complexity O(1).
@@ -501,7 +521,13 @@ Complexity O(1).
 - @return {string | undefined} Trimmed session identifier, or undefined when missing/blank.
 - @satisfies REQ-003, REQ-004
 
-### fn `function classifyBodyParserError(error: unknown): "parse" | "too-large" | null` (L65-80)
+### fn `function normalizeRequestOrigin(rawOrigin: string): string | null` (L146-156)
+- @brief Normalizes a runtime `Origin` header value to its canonical `scheme://host[:port]` form.
+- @param rawOrigin {string} Raw `Origin` header string.
+- @return {string | null} Canonical origin for `http:`/`https:`, or null when malformed.
+- @satisfies REQ-268
+
+### fn `function classifyBodyParserError(error: unknown): "parse" | "too-large" | null` (L166-181)
 - @brief Classifies body-parser errors emitted by `express.json()`.
 - @details Detects JSON syntax errors (`entity.parse.failed` / HTTP 400 SyntaxError)
 and oversized bodies (`entity.too.large` / HTTP 413). Complexity O(1).
@@ -509,16 +535,21 @@ and oversized bodies (`entity.too.large` / HTTP 413). Complexity O(1).
 - @return {"parse" | "too-large" | null} Classified body-parser error kind, or null.
 - @satisfies REQ-261
 
-### iface `export interface StopHttpServerOptions` (L83-86)
+### iface `export interface StopHttpServerOptions` (L184-187)
 - @brief Options controlling bounded HTTP soft-shutdown.
 
-### iface `export interface ToolConfig` (L89-95)
+### iface `export interface BaseMcpServerHttpOptions` (L194-219)
+- @brief Optional HTTP transport, Cloudflare Tunnel/Access, and hardening settings for `BaseMcpServer`.
+- @details All fields are optional so existing callers retain backward-compatible defaults.
+- @satisfies DES-035, DES-036, REQ-263, REQ-264, REQ-265, REQ-266, REQ-267, REQ-268, REQ-269
 
-### iface `export interface SessionContext` (L97-100)
+### iface `export interface ToolConfig` (L222-228)
 
-### class `export class BaseMcpServer` (L102-640)
-- fn `constructor(name: string, tools: ToolConfig[])` (L114-118)
-- fn `updateTools(tools: ToolConfig[]): void` (L129-132)
+### iface `export interface SessionContext` (L230-234)
+
+### class `export class BaseMcpServer` (L236-1126)
+- fn `constructor(name: string, tools: ToolConfig[])` (L252-256)
+- fn `updateTools(tools: ToolConfig[]): void` (L267-270)
   - @brief Replaces the active tool set for subsequent MCP sessions and stdio connections.
   - @details Used by service-mode `SIGHUP` live configuration reload so newly initialized
 HTTP sessions expose the updated `enabledTools` allowlist without restarting the process
@@ -526,56 +557,82 @@ HTTP sessions expose the updated `enabledTools` allowlist without restarting the
   - @param tools {ToolConfig[]} New filtered tool configuration list.
   - @return {void}
   - @satisfies REQ-251
-- fn `getTools(): readonly ToolConfig[]` (L138-140)
+- fn `getTools(): readonly ToolConfig[]` (L276-278)
   - @brief Returns the active tool definitions currently registered on this server.
   - @return {readonly ToolConfig[]} Active tool definitions.
-- fn `getBoundAddress(): { host: string; port: number } | null` (L146-152)
+- fn `getBoundAddress(): { host: string; port: number } | null` (L284-290)
   - @brief Returns the currently bound HTTP host and port when listening.
   - @return {{ host: string; port: number } | null} Bound address, or null if not listening.
-- fn `getHttpServer(): Server | null` (L160-162)
+- fn `getHttpServer(): Server | null` (L298-300)
   - @brief Returns the active Node.js `http.Server` instance when running.
   - @details Exposed for deterministic lifecycle and timeout verification (REQ-260).
   - @return {Server | null} Active HTTP server, or null when not listening.
   - @satisfies REQ-260
-- fn `getExpressApp(): Express | null` (L171-173)
+- fn `getExpressApp(): Express | null` (L309-311)
   - @brief Returns the active Express application instance when running.
   - @details Exposed for deterministic Express configuration verification (`x-powered-by`,
 `trust proxy`, REQ-260).
   - @return {Express | null} Active Express application, or null when not listening.
   - @satisfies REQ-260
-- fn `private createMcpServer(): McpServer` (L175-192)
-- fn `async connect(transport: Transport): Promise<void>` (L194-207)
-- fn `private notifyDrainIfIdle(): void` (L213-220)
+- fn `getActiveSessionCount(): number` (L318-320)
+  - @brief Returns the count of currently tracked active stateful HTTP sessions.
+  - @return {number} Number of active sessions in memory.
+  - @satisfies REQ-263, REQ-264
+- fn `private clearSessionReaper(): void` (L327-332)
+  - @brief Stops and clears the idle session reaper timer if active.
+  - @return {void}
+  - @satisfies REQ-263
+- fn `private isSessionExpired(context: SessionContext, nowMs: number): boolean` (L341-343)
+  - @brief Checks whether a stateful session has exceeded the configured idle TTL.
+  - @param context {SessionContext} Tracked session context.
+  - @param nowMs {number} Current timestamp in epoch milliseconds.
+  - @return {boolean} True when the session is idle beyond `sessionIdleTtlMs`.
+  - @satisfies REQ-263
+- fn `evictExpiredSessions(): number` (L352-367)
+  - @brief Evicts and closes all stateful HTTP sessions whose idle duration exceeds `sessionIdleTtlMs`.
+  - @details Invoked periodically by the unref'd reaper and opportunistically prior to
+session-cap enforcement on new initialize requests (REQ-263, REQ-264). Complexity O(sessions).
+  - @return {number} Count of sessions evicted in this sweep.
+  - @satisfies REQ-263, REQ-264
+- fn `private createMcpServer(): McpServer` (L369-386)
+- fn `async connect(transport: Transport): Promise<void>` (L388-401)
+- fn `private notifyDrainIfIdle(): void` (L407-414)
   - @brief Signals any waiters blocked on in-flight request drain once count hits zero.
   - @return {void}
-- fn `private waitForRequestDrain(timeoutMs: number): Promise<boolean>` (L230-255)
+- fn `private waitForRequestDrain(timeoutMs: number): Promise<boolean>` (L424-449)
   - @brief Waits until all in-flight non-SSE HTTP requests complete or `timeoutMs` elapses.
   - @details Bounded by a timer with `.unref()` so a hung request never blocks shutdown
 indefinitely (REQ-247).
   - @param timeoutMs {number} Maximum drain wait in milliseconds.
   - @return {Promise<boolean>} True if drained cleanly; false if timed out.
   - @satisfies REQ-247
-- fn `const onDrained = () =>` (L237-242)
-- fn `async startHttpServer(port: number, host: string = "127.0.0.1"): Promise<void>` (L274-559)
+- fn `const onDrained = () =>` (L431-436)
+- fn `const onDone = () =>` (L547-552)
   - @brief Starts the Streamable HTTP listener and resolves once it is accepting connections.
-  - @details Configures Express for local reverse-proxy interoperability (`x-powered-by` disabled,
-`trust proxy` set to `"loopback"`, `keepAliveTimeout` >= 95s and `headersTimeout` >
-`keepAliveTimeout`, REQ-260), exposes `GET /health` with `Cache-Control: no-store` (200 ok /
-503 shutting_down, REQ-262), enforces soft-shutdown admission control (HTTP 503 +
-`Connection: close`, REQ-246), parses JSON bodies with 4MB limit and JSON error responses
-(400 `-32700`, 405 with `Allow: GET, POST, DELETE`, 404 with `Cache-Control: no-store`,
-caught async 500 `-32603`, REQ-261), and routes `/mcp` POST/GET/DELETE with distinct 400
-(missing session ID) vs 404 (`-32001` unknown/expired session ID) handling (REQ-003, REQ-004).
+  - @details Configures Express for local reverse-proxy and Cloudflare Tunnel interoperability
+(`x-powered-by` disabled, `trust proxy` set to `"loopback"`, `keepAliveTimeout` >= 95s,
+`headersTimeout` > `keepAliveTimeout`, `requestTimeout` 30s, socket inactivity timeout 0,
+explicit SSE keep-alive heartbeats at 15s, REQ-260, REQ-265), exposes `GET /health`
+unconditionally with `Cache-Control: no-store` (200 ok / 503 shutting_down, REQ-262),
+enforces optional Origin/Host allowlisting with strict matched-origin CORS and `OPTIONS /mcp`
+204 without `*` (REQ-268), verifies optional Cloudflare Access `Cf-Access-Jwt-Assertion`
+JWTs on `/mcp` returning 401 JSON with `WWW-Authenticate: Bearer` and `no-store` (DES-035,
+REQ-267), logs redacted `/mcp` request summaries including `CF-Ray`, client IP, and Access
+email (REQ-266), enforces idle session TTL eviction via an unref'd reaper (REQ-263) and a
+bounded active session cap returning 503 `-32000` (REQ-264), and supports selectable
+stateful or `--stateless` per-request isolated MCP transports (DES-036, REQ-269).
 Default host is loopback `127.0.0.1` (REQ-008); pass `0.0.0.0` to bind all interfaces.
   - @param port {number} TCP port to listen on (1-65535; 0 for ephemeral in tests).
   - @param host {string} Bind address; defaults to `127.0.0.1`.
+  - @param options {BaseMcpServerHttpOptions} Optional transport, Cloudflare Access, CORS, and timeout settings.
   - @return {Promise<void>} Resolves when listening; rejects with the listen error.
-  - @throws {Error} Rejects when the HTTP listener emits an error (port in use, permission denied).
-  - @satisfies DES-005, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-016, REQ-017, REQ-018, REQ-095, REQ-246, REQ-247, REQ-260, REQ-261, REQ-262
-- fn `const onDone = () =>` (L316-321)
-- fn `const handleSessionRequest = async (req: Request, res: Response) =>` (L448-502)
-- fn `async startStdio(): Promise<void>` (L561-564)
-- fn `async stopHttpServer(options: StopHttpServerOptions = {}): Promise<void>` (L580-639)
+  - @throws {Error} Rejects when option validation fails or the HTTP listener emits an error.
+  - @satisfies DES-005, DES-035, DES-036, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-016, REQ-017, REQ-018, REQ-095, REQ-246, REQ-247, REQ-260, REQ-261, REQ-262, REQ-263, REQ-264, REQ-265, REQ-266, REQ-267, REQ-268, REQ-269
+- fn `const emitSummary = () =>` (L563-588)
+- fn `const cleanup = () =>` (L745-752)
+- fn `const handleSessionRequest = async (req: Request, res: Response) =>` (L892-966)
+- fn `async startStdio(): Promise<void>` (L1045-1048)
+- fn `async stopHttpServer(options: StopHttpServerOptions = {}): Promise<void>` (L1064-1125)
   - @brief Performs bounded HTTP soft-shutdown: reject new traffic, drain active requests, close transports and sockets.
   - @details Idempotent: concurrent or repeated invocations share the active shutdown promise
 or return immediately when already stopped. Sequence (REQ-096, REQ-246, REQ-247):
@@ -588,34 +645,43 @@ or return immediately when already stopped. Sequence (REQ-096, REQ-246, REQ-247)
   - @return {Promise<void>} Resolves once the listener has closed; rejects when `server.close` errors.
   - @throws {Error} Rejects with the `server.close` error.
   - @satisfies REQ-096, REQ-246, REQ-247
-- fn `const runShutdown = async (): Promise<void> =>` (L593-635)
+- fn `const runShutdown = async (): Promise<void> =>` (L1078-1121)
 
 ## Symbol Index
 |Symbol|Kind|Vis|Lines|Sig|
 |---|---|---|---|---|
-|`readSessionIdHeader`|fn||47-55|function readSessionIdHeader(req: Request): string | unde...|
-|`classifyBodyParserError`|fn||65-80|function classifyBodyParserError(error: unknown): "parse"...|
-|`StopHttpServerOptions`|iface||83-86|export interface StopHttpServerOptions|
-|`ToolConfig`|iface||89-95|export interface ToolConfig|
-|`SessionContext`|iface||97-100|export interface SessionContext|
-|`BaseMcpServer`|class||102-640|export class BaseMcpServer|
-|`BaseMcpServer.constructor`|fn||114-118|constructor(name: string, tools: ToolConfig[])|
-|`BaseMcpServer.updateTools`|fn||129-132|updateTools(tools: ToolConfig[]): void|
-|`BaseMcpServer.getTools`|fn||138-140|getTools(): readonly ToolConfig[]|
-|`BaseMcpServer.getBoundAddress`|fn||146-152|getBoundAddress(): { host: string; port: number } | null|
-|`BaseMcpServer.getHttpServer`|fn||160-162|getHttpServer(): Server | null|
-|`BaseMcpServer.getExpressApp`|fn||171-173|getExpressApp(): Express | null|
-|`BaseMcpServer.createMcpServer`|fn||175-192|private createMcpServer(): McpServer|
-|`BaseMcpServer.connect`|fn||194-207|async connect(transport: Transport): Promise<void>|
-|`BaseMcpServer.notifyDrainIfIdle`|fn||213-220|private notifyDrainIfIdle(): void|
-|`BaseMcpServer.waitForRequestDrain`|fn||230-255|private waitForRequestDrain(timeoutMs: number): Promise<b...|
-|`BaseMcpServer.onDrained`|fn||237-242|const onDrained = () =>|
-|`BaseMcpServer.startHttpServer`|fn||274-559|async startHttpServer(port: number, host: string = "127.0...|
-|`BaseMcpServer.onDone`|fn||316-321|const onDone = () =>|
-|`BaseMcpServer.handleSessionRequest`|fn||448-502|const handleSessionRequest = async (req: Request, res: Re...|
-|`BaseMcpServer.startStdio`|fn||561-564|async startStdio(): Promise<void>|
-|`BaseMcpServer.stopHttpServer`|fn||580-639|async stopHttpServer(options: StopHttpServerOptions = {})...|
-|`BaseMcpServer.runShutdown`|fn||593-635|const runShutdown = async (): Promise<void> =>|
+|`readTrimmedHeader`|fn||104-112|function readTrimmedHeader(req: Request, headerName: stri...|
+|`sanitizeLogField`|fn||120-126|function sanitizeLogField(value: string | undefined): string|
+|`readSessionIdHeader`|fn||136-138|function readSessionIdHeader(req: Request): string | unde...|
+|`normalizeRequestOrigin`|fn||146-156|function normalizeRequestOrigin(rawOrigin: string): strin...|
+|`classifyBodyParserError`|fn||166-181|function classifyBodyParserError(error: unknown): "parse"...|
+|`StopHttpServerOptions`|iface||184-187|export interface StopHttpServerOptions|
+|`BaseMcpServerHttpOptions`|iface||194-219|export interface BaseMcpServerHttpOptions|
+|`ToolConfig`|iface||222-228|export interface ToolConfig|
+|`SessionContext`|iface||230-234|export interface SessionContext|
+|`BaseMcpServer`|class||236-1126|export class BaseMcpServer|
+|`BaseMcpServer.constructor`|fn||252-256|constructor(name: string, tools: ToolConfig[])|
+|`BaseMcpServer.updateTools`|fn||267-270|updateTools(tools: ToolConfig[]): void|
+|`BaseMcpServer.getTools`|fn||276-278|getTools(): readonly ToolConfig[]|
+|`BaseMcpServer.getBoundAddress`|fn||284-290|getBoundAddress(): { host: string; port: number } | null|
+|`BaseMcpServer.getHttpServer`|fn||298-300|getHttpServer(): Server | null|
+|`BaseMcpServer.getExpressApp`|fn||309-311|getExpressApp(): Express | null|
+|`BaseMcpServer.getActiveSessionCount`|fn||318-320|getActiveSessionCount(): number|
+|`BaseMcpServer.clearSessionReaper`|fn||327-332|private clearSessionReaper(): void|
+|`BaseMcpServer.isSessionExpired`|fn||341-343|private isSessionExpired(context: SessionContext, nowMs: ...|
+|`BaseMcpServer.evictExpiredSessions`|fn||352-367|evictExpiredSessions(): number|
+|`BaseMcpServer.createMcpServer`|fn||369-386|private createMcpServer(): McpServer|
+|`BaseMcpServer.connect`|fn||388-401|async connect(transport: Transport): Promise<void>|
+|`BaseMcpServer.notifyDrainIfIdle`|fn||407-414|private notifyDrainIfIdle(): void|
+|`BaseMcpServer.waitForRequestDrain`|fn||424-449|private waitForRequestDrain(timeoutMs: number): Promise<b...|
+|`BaseMcpServer.onDrained`|fn||431-436|const onDrained = () =>|
+|`BaseMcpServer.onDone`|fn||547-552|const onDone = () =>|
+|`BaseMcpServer.emitSummary`|fn||563-588|const emitSummary = () =>|
+|`BaseMcpServer.cleanup`|fn||745-752|const cleanup = () =>|
+|`BaseMcpServer.handleSessionRequest`|fn||892-966|const handleSessionRequest = async (req: Request, res: Re...|
+|`BaseMcpServer.startStdio`|fn||1045-1048|async startStdio(): Promise<void>|
+|`BaseMcpServer.stopHttpServer`|fn||1064-1125|async stopHttpServer(options: StopHttpServerOptions = {})...|
+|`BaseMcpServer.runShutdown`|fn||1078-1121|const runShutdown = async (): Promise<void> =>|
 
 
 ---
@@ -1729,12 +1795,12 @@ flushing, or replacement fails; the temporary file is best-effort removed.
 
 ---
 
-# clientSnippets.ts | TypeScript | 98L | 5 symbols | 0 imports | 8 comments
+# clientSnippets.ts | TypeScript | 143L | 6 symbols | 0 imports | 9 comments
 > Path: `src/utils/clientSnippets.ts`
 - @brief Generic MCP-client registration snippet renderer for stdio and Streamable HTTP.
 - @details Produces valid JSON `mcpServers` registration snippets without targeting
-specific CLI agents or modifying any file on disk (PRJ-010, REQ-092, REQ-093).
-- @satisfies PRJ-010, REQ-092, REQ-093
+specific CLI agents or modifying any file on disk (PRJ-010, REQ-092, REQ-093, REQ-270).
+- @satisfies PRJ-010, REQ-092, REQ-093, REQ-270
 
 ## Definitions
 
@@ -1742,41 +1808,245 @@ specific CLI agents or modifying any file on disk (PRJ-010, REQ-092, REQ-093).
 - @brief Supported MCP transports for the generated registration entry.
 - type `export type SnippetLauncher = "npx" | "node" | "bin";` (L13)
 - @brief stdio launcher strategy: `npx` one-shot, `node` with a script path, or the installed `bin`.
-### iface `export interface SnippetOptions` (L20-27)
+### iface `export interface SnippetOptions` (L22-30)
 - @brief Options controlling generic snippet rendering.
 - @details All fields optional; defaults: transport `stdio`, launcher `npx`,
-serverName `mcp-google-api`, HTTP host `127.0.0.1`, port 3000.
+serverName `mcp-google-api`, HTTP host `127.0.0.1`, port 3000. When `url` is
+set under HTTP transport, it overrides `host`/`port` after `http:`/`https:` validation.
+- @satisfies REQ-092, REQ-270
 
-### iface `export interface SnippetResult` (L35-38)
+### iface `export interface SnippetResult` (L38-41)
 - @brief Rendered snippet plus stderr guidance notes.
 - @details `json` is a complete pretty-printed `mcpServers` registration
 object (parses with `JSON.parse`); `notes` are human guidance lines the CLI
 prints on stderr so stdout stays pure JSON (PRJ-008).
 
-### fn `export function renderClientSnippet(options: SnippetOptions = {}): SnippetResult` (L62-98)
+### fn `export function validateSnippetHttpUrl(rawUrl: string): string` (L59-80)
+- @brief Validates an explicit HTTP/HTTPS endpoint URL for `snippet --transport http --url`.
+- @details Trims input, verifies it parses with `URL`, enforces `http:` or `https:` protocol,
+rejects embedded credentials or whitespace, and returns the exact trimmed URL string
+(REQ-270). Pure; complexity O(n).
+- @param rawUrl {string} Raw `--url` argument from the CLI or caller.
+- @return {string} Validated remote endpoint URL string.
+- @throws {Error} When the URL is empty, malformed, contains credentials, or is not `http:`/`https:`.
+- @satisfies REQ-270
+
+### fn `export function renderClientSnippet(options: SnippetOptions = {}): SnippetResult` (L99-143)
 - @brief Renders a valid generic MCP-client registration snippet without writing files.
 - @details stdio transport: launcher `npx` -> `npx -y mcp-google-api start
 --stdio`; `bin` -> installed `mcp-google-api start --stdio`; `node` ->
 `node <commandPath> start --stdio` and throws when `commandPath` is
-missing. HTTP transport: emits `{ url: "http://<host>:<port>/mcp" }`.
-Entries embed no API key and no environment payload (REQ-093): the
-registered server loads its key at startup from the persisted `api-key`
-setting (REQ-142), and the stderr notes say so. Pure: no filesystem or
-network access; output is JSON.stringify'd with 2-space indent.
+missing. HTTP transport: when `options.url` is provided, validates it as an
+`https://` or `http://` URL (REQ-270) and emits `{ url }`; otherwise emits
+`{ url: "http://<host>:<port>/mcp" }`. Entries embed no API key and no
+environment payload (REQ-093): the registered server loads its key at startup
+from the persisted `api-key` setting (REQ-142), and the stderr notes say so.
+Pure: no filesystem or network access; output is JSON.stringify'd with 2-space indent.
 Complexity O(1).
 - @param options {SnippetOptions} Rendering options; defaults apply when omitted.
 - @return {SnippetResult} Pretty-printed JSON snippet plus stderr notes.
-- @throws {Error} When launcher is `node` and `commandPath` is missing.
-- @satisfies PRJ-010, REQ-092, REQ-093
+- @throws {Error} When launcher is `node` without `commandPath`, or `--url` is invalid.
+- @satisfies PRJ-010, REQ-092, REQ-093, REQ-270
 
 ## Symbol Index
 |Symbol|Kind|Vis|Lines|Sig|
 |---|---|---|---|---|
 |`SnippetTransport`|type||10||
 |`SnippetLauncher`|type||13||
-|`SnippetOptions`|iface||20-27|export interface SnippetOptions|
-|`SnippetResult`|iface||35-38|export interface SnippetResult|
-|`renderClientSnippet`|fn||62-98|export function renderClientSnippet(options: SnippetOptio...|
+|`SnippetOptions`|iface||22-30|export interface SnippetOptions|
+|`SnippetResult`|iface||38-41|export interface SnippetResult|
+|`validateSnippetHttpUrl`|fn||59-80|export function validateSnippetHttpUrl(rawUrl: string): s...|
+|`renderClientSnippet`|fn||99-143|export function renderClientSnippet(options: SnippetOptio...|
+
+
+---
+
+# cloudflareAccess.ts | TypeScript | 635L | 24 symbols | 1 imports | 45 comments
+> Path: `src/utils/cloudflareAccess.ts`
+- @brief Origin-side Cloudflare Access JWT verification and Origin/Host allowlist parsing.
+- @details Implements zero-dependency Cloudflare Access JWT (`Cf-Access-Jwt-Assertion`)
+verification using Node.js `node:crypto` (`RS256`, `ES256`) and cached JWKS fetches
+from `https://<team-domain>/cdn-cgi/access/certs` with single-retry key-rotation
+refresh (DES-035, REQ-267). Also provides strict `--allowed-origins` and
+`--allowed-hosts` CLI/runtime parsers rejecting wildcard `*` (REQ-268).
+- @satisfies DES-035, REQ-267, REQ-268
+
+## Imports
+```
+import { createPublicKey, verify as cryptoVerify, type JsonWebKey, type KeyObject } from "node:crypto";
+```
+
+## Definitions
+
+### iface `export interface CloudflareAccessConfig` (L33-38)
+- @brief Validated Cloudflare Access origin verification settings.
+
+### iface `export interface CloudflareAccessClaims` (L41-50)
+- @brief Decoded JWT payload claims validated by `CloudflareAccessVerifier`.
+
+- type `export type CloudflareAccessVerifyResult =` (L53)
+- @brief Discriminated outcome returned by `CloudflareAccessVerifier.verify`.
+### iface `export interface CloudflareAccessVerifierLike` (L65-67)
+- @brief Minimal verifier contract accepted by `BaseMcpServer` for dependency injection.
+
+### iface `export interface CloudflareAccessVerifierOptions` (L70-85)
+- @brief Constructor options for `CloudflareAccessVerifier`.
+
+### iface `interface ParsedJwtHeader` (L88-91)
+
+### iface `interface CachedJwksKey` (L94-98)
+
+### iface `interface CachedJwks` (L101-105)
+
+### fn `export function normalizeCloudflareTeamDomain(raw: string): string` (L118-141)
+- @brief Normalizes and validates a Cloudflare Access team domain.
+- @details Accepts either a bare hostname (`myteam.cloudflareaccess.com`) or an
+`https://` origin (`https://myteam.cloudflareaccess.com/`), strips the `https://`
+scheme and trailing slash, lowercases the hostname, and rejects non-HTTPS schemes,
+paths, ports, credentials, or malformed DNS names. Pure; complexity O(n).
+- @param raw {string} Raw team domain value from CLI or configuration.
+- @return {string} Normalized lowercase team domain hostname.
+- @throws {Error} When the value is empty, uses non-HTTPS, or is not a valid hostname.
+- @satisfies DES-035, REQ-267
+
+### fn `export function validateCloudflareAccessConfig(teamDomain?: string, audience?: string): CloudflareAccessConfig | undefined` (L161-182)
+- @brief Validates paired `--cf-access-team-domain` and `--cf-access-aud` inputs.
+- @details Returns `undefined` when both are omitted so origin verification stays
+opt-in. Throws when only one of the pair is supplied or when either value is invalid.
+Pure; complexity O(n).
+- @param teamDomain {string | undefined} Raw `--cf-access-team-domain` argument.
+- @param audience {string | undefined} Raw `--cf-access-aud` argument.
+- @return {CloudflareAccessConfig | undefined} Validated config pair, or undefined when disabled.
+- @throws {Error} When only one option is provided or validation fails.
+- @satisfies DES-035, REQ-267
+
+### fn `export function parseAllowedOrigins(raw: string | readonly string[] | undefined): string[]` (L195-229)
+- @brief Parses and validates `--allowed-origins` entries for strict CORS enforcement.
+- @details Accepts a comma-separated string or string array, validates every item as a
+concrete `http://` or `https://` origin without paths/queries/fragments, deduplicates,
+and rejects wildcard `*` so `Access-Control-Allow-Origin: *` is never emitted (REQ-268).
+Pure; complexity O(n).
+- @param raw {string | readonly string[] | undefined} Raw origin allowlist input.
+- @return {string[]} Deduplicated normalized origin list (empty when undefined).
+- @throws {Error} On wildcard `*`, empty list when flag was explicitly passed, or invalid origin URL.
+- @satisfies REQ-268
+
+### fn `export function parseAllowedHosts(raw: string | readonly string[] | undefined): string[]` (L241-273)
+- @brief Parses and validates `--allowed-hosts` entries for HTTP `Host` header allowlisting.
+- @details Accepts a comma-separated string or string array, trims and lowercases each
+`host` or `host:port` token, deduplicates, and rejects wildcards, schemes, or paths
+(REQ-268). Pure; complexity O(n).
+- @param raw {string | readonly string[] | undefined} Raw host allowlist input.
+- @return {string[]} Deduplicated lowercase host list (empty when undefined).
+- @throws {Error} On wildcard `*`, empty list when flag was explicitly passed, or malformed host token.
+- @satisfies REQ-268
+
+### fn `export function extractCloudflareAccessJwt(headers: Record<string, string | string[] | undefined>): string | undefined` (L283-293)
+- @brief Extracts the trimmed `Cf-Access-Jwt-Assertion` header value from HTTP headers.
+- @details Handles both string and string-array representations, returning undefined when
+absent or blank. Pure; complexity O(1).
+- @param headers {Record<string, string | string[] | undefined>} Incoming HTTP request headers.
+- @return {string | undefined} Raw compact JWT string, or undefined if absent.
+- @satisfies DES-035, REQ-267
+
+### fn `function decodeJwtJsonSegment(segment: string): Record<string, unknown> | null` (L301-315)
+- @brief Decodes one base64url-encoded JSON object segment from a compact JWT.
+- @param segment {string} Base64url-encoded header or payload segment.
+- @return {Record<string, unknown> | null} Parsed plain object, or null when invalid.
+- @satisfies DES-035
+
+### fn `function verifySignatureWithKey(alg: string, signingInput: Buffer, signature: Buffer, key: CachedJwksKey): boolean` (L328-356)
+- @brief Verifies a compact JWS signature against a candidate `KeyObject`.
+- @details Supports `RS256` (`RSA-SHA256`) and `ES256` (`SHA256` with IEEE P1363 encoding
+as mandated by RFC 7515). Pure; complexity O(1) cryptographic verify.
+- @param alg {string} JWS algorithm identifier (`RS256` or `ES256`).
+- @param signingInput {Buffer} ASCII bytes of `<header>.<payload>`.
+- @param signature {Buffer} Raw decoded signature bytes.
+- @param key {CachedJwksKey} Candidate JWK public key object.
+- @return {boolean} True when the signature is cryptographically valid.
+- @satisfies DES-035, REQ-267
+
+### class `export class CloudflareAccessVerifier implements CloudflareAccessVerifierLike` : CloudflareAccessVerifierLike (L367-635)
+- @brief Origin-side Cloudflare Access JWT verifier backed by cached JWKS and `node:crypto`.
+- @details Verifies `Cf-Access-Jwt-Assertion` tokens (`RS256` and `ES256`), validates
+`iss`, `aud`, `exp`, and `nbf` claims with bounded clock skew, caches JWKS from
+`https://<team-domain>/cdn-cgi/access/certs`, deduplicates concurrent certificate
+fetches, and performs a single cache-busting refresh when an unseen `kid` appears
+during Cloudflare Access key rotation (DES-035, REQ-267). Zero external dependencies.
+- @satisfies DES-035, REQ-267
+- fn `constructor(options: CloudflareAccessVerifierOptions)` (L386-400)
+  - @brief Constructs a verifier for one Cloudflare Access team domain and application AUD.
+  - @param options {CloudflareAccessVerifierOptions} Team domain, AUD tag, and injectable seams.
+  - @throws {Error} When `teamDomain` or `audience` is invalid.
+  - @satisfies DES-035, REQ-267
+- fn `getIssuer(): string` (L407-409)
+  - @brief Returns the normalized Cloudflare Access issuer URL (`https://<team-domain>`).
+  - @return {string} Expected JWT `iss` claim value.
+  - @satisfies DES-035, REQ-267
+- fn `getCertsUrl(): string` (L416-418)
+  - @brief Returns the Cloudflare Access JWKS endpoint URL.
+  - @return {string} `https://<team-domain>/cdn-cgi/access/certs`.
+  - @satisfies DES-035, REQ-267
+- fn `clearCache(): void` (L425-427)
+  - @brief Clears the cached JWKS key set.
+  - @return {void}
+  - @satisfies DES-035
+- fn `private async getJwks(forceRefresh: boolean): Promise<{ jwks: CachedJwks; fromCache: boolean }>` (L438-460)
+  - @brief Fetches and parses the Cloudflare Access JWKS document, honoring TTL caching.
+  - @details Shares concurrent in-flight refreshes to prevent thundering-herd requests.
+Side effects: outbound HTTPS GET to `certsUrl` on cache miss or forced rotation refresh.
+  - @param forceRefresh {boolean} True to bypass a fresh cache entry (key rotation retry).
+  - @return {Promise<{ jwks: CachedJwks; fromCache: boolean }>} Resolved key set and cache hit flag.
+  - @throws {Error} When the HTTP fetch fails or returns an invalid JWKS payload.
+  - @satisfies DES-035, REQ-267
+- fn `private async fetchJwksFromOrigin(): Promise<CachedJwks>` (L468-514)
+  - @brief Executes one HTTP fetch against `certsUrl` and compiles valid JWK public keys.
+  - @return {Promise<CachedJwks>} Compiled `KeyObject` index keyed by `kid`.
+  - @throws {Error} On network error, non-2xx HTTP status, or malformed JWKS JSON.
+  - @satisfies DES-035, REQ-267
+- fn `async verify(token: string): Promise<CloudflareAccessVerifyResult>` (L526-619)
+  - @brief Verifies a compact `Cf-Access-Jwt-Assertion` JWT string.
+  - @details Validates compact 3-part syntax, `RS256`/`ES256` algorithm, `iss`, `aud`,
+`exp`, `nbf`, and cryptographic signature against cached JWKS (retrying once with
+cache refresh on an unknown `kid`). Never throws; failures return `{ ok: false, reason }`
+without echoing the raw token. Complexity O(k) in JWKS key count (O(1) with `kid`).
+  - @param token {string} Compact JWT from `Cf-Access-Jwt-Assertion`.
+  - @return {Promise<CloudflareAccessVerifyResult>} Verified claims/email or failure reason.
+  - @satisfies DES-035, REQ-267
+- fn `private selectCandidateKeys(jwks: CachedJwks, kid?: string): CachedJwksKey[]` (L628-634)
+  - @brief Selects candidate JWKS keys matching the JWT header `kid` (or all keys if `kid` is absent).
+  - @param jwks {CachedJwks} Loaded JWKS snapshot.
+  - @param kid {string | undefined} Optional JWT header key identifier.
+  - @return {CachedJwksKey[]} Candidate public keys for signature verification.
+  - @satisfies DES-035
+
+## Symbol Index
+|Symbol|Kind|Vis|Lines|Sig|
+|---|---|---|---|---|
+|`CloudflareAccessConfig`|iface||33-38|export interface CloudflareAccessConfig|
+|`CloudflareAccessClaims`|iface||41-50|export interface CloudflareAccessClaims|
+|`CloudflareAccessVerifyResult`|type||53||
+|`CloudflareAccessVerifierLike`|iface||65-67|export interface CloudflareAccessVerifierLike|
+|`CloudflareAccessVerifierOptions`|iface||70-85|export interface CloudflareAccessVerifierOptions|
+|`ParsedJwtHeader`|iface||88-91|interface ParsedJwtHeader|
+|`CachedJwksKey`|iface||94-98|interface CachedJwksKey|
+|`CachedJwks`|iface||101-105|interface CachedJwks|
+|`normalizeCloudflareTeamDomain`|fn||118-141|export function normalizeCloudflareTeamDomain(raw: string...|
+|`validateCloudflareAccessConfig`|fn||161-182|export function validateCloudflareAccessConfig(teamDomain...|
+|`parseAllowedOrigins`|fn||195-229|export function parseAllowedOrigins(raw: string | readonl...|
+|`parseAllowedHosts`|fn||241-273|export function parseAllowedHosts(raw: string | readonly ...|
+|`extractCloudflareAccessJwt`|fn||283-293|export function extractCloudflareAccessJwt(headers: Recor...|
+|`decodeJwtJsonSegment`|fn||301-315|function decodeJwtJsonSegment(segment: string): Record<st...|
+|`verifySignatureWithKey`|fn||328-356|function verifySignatureWithKey(alg: string, signingInput...|
+|`CloudflareAccessVerifier`|class||367-635|export class CloudflareAccessVerifier implements Cloudfla...|
+|`CloudflareAccessVerifier.constructor`|fn||386-400|constructor(options: CloudflareAccessVerifierOptions)|
+|`CloudflareAccessVerifier.getIssuer`|fn||407-409|getIssuer(): string|
+|`CloudflareAccessVerifier.getCertsUrl`|fn||416-418|getCertsUrl(): string|
+|`CloudflareAccessVerifier.clearCache`|fn||425-427|clearCache(): void|
+|`CloudflareAccessVerifier.getJwks`|fn||438-460|private async getJwks(forceRefresh: boolean): Promise<{ j...|
+|`CloudflareAccessVerifier.fetchJwksFromOrigin`|fn||468-514|private async fetchJwksFromOrigin(): Promise<CachedJwks>|
+|`CloudflareAccessVerifier.verify`|fn||526-619|async verify(token: string): Promise<CloudflareAccessVeri...|
+|`CloudflareAccessVerifier.selectCandidateKeys`|fn||628-634|private selectCandidateKeys(jwks: CachedJwks, kid?: strin...|
 
 
 ---
@@ -2916,7 +3186,7 @@ Rejects non-Linux platforms for systemd operations other than `unit`.
 
 ---
 
-# serviceRuntime.ts | TypeScript | 387L | 18 symbols | 8 imports | 25 comments
+# serviceRuntime.ts | TypeScript | 400L | 19 symbols | 8 imports | 26 comments
 > Path: `src/utils/serviceRuntime.ts`
 - @brief Unattended systemd service runtime loop: HTTP serving, OS signals, live SIGHUP reload, and fatal error containment.
 - @details Coordinates `BaseMcpServer`, `Logger`, `ApiKeyManager`, and `ServiceUpdater`
@@ -2935,7 +3205,7 @@ soft-shutdown, and non-zero exit (REQ-252).
 ## Imports
 ```
 import serverConfigs, { filterTools } from "../config.js";
-import { BaseMcpServer, DEFAULT_HTTP_SHUTDOWN_TIMEOUT_MS, type StopHttpServerOptions, type ToolConfig } from "../core/BaseMcpServer.js";
+import {
 import { Logger, maskSecret, type LogLevel } from "../index.js";
 import { ApiKeyManager } from "./apiKeyManager.js";
 import {
@@ -2946,28 +3216,28 @@ import { ServiceUpdater, type ServiceUpdaterConfig } from "./serviceUpdater.js";
 
 ## Definitions
 
-### iface `export interface ServiceHttpServerLike` (L33-37)
+### iface `export interface ServiceHttpServerLike` (L39-43)
 - @brief Minimal HTTP server interface consumed by `startServiceRuntime` for testability.
 
-### iface `export interface ServiceUpdaterLike` (L40-44)
+### iface `export interface ServiceUpdaterLike` (L46-50)
 - @brief Minimal periodic updater interface consumed by `startServiceRuntime`.
 
-### iface `export interface ServiceRuntimeLogger` (L47-55)
+### iface `export interface ServiceRuntimeLogger` (L53-61)
 - @brief Minimal logger interface consumed by `startServiceRuntime`.
 
-### iface `export interface ServiceRuntimeOptions` (L58-69)
+### iface `export interface ServiceRuntimeOptions` (L64-77)
 - @brief Options controlling service runtime startup.
 
-### iface `export interface ServiceRuntimeDeps` (L72-86)
+### iface `export interface ServiceRuntimeDeps` (L80-94)
 - @brief Injectable dependencies for deterministic `serviceRuntime` unit tests.
 
-### iface `export interface ActiveServiceState` (L89-98)
+### iface `export interface ActiveServiceState` (L97-106)
 - @brief Active configuration snapshot exposed by `ServiceRuntimeHandle`.
 
-### iface `export interface ServiceRuntimeHandle` (L101-110)
+### iface `export interface ServiceRuntimeHandle` (L109-118)
 - @brief Control handle returned by `startServiceRuntime`.
 
-### fn `export async function startServiceRuntime(options: ServiceRuntimeOptions, deps: ServiceRuntimeDeps = {}` (L125-127)
+### fn `export async function startServiceRuntime(options: ServiceRuntimeOptions, deps: ServiceRuntimeDeps = {}` (L133-135)
 - @brief Starts the unattended MCP Google API systemd service runtime.
 - @details Configures ANSI-free stderr logging at the configured `logLevel`, validates the
 HTTP bind endpoint, boots Streamable HTTP serving, starts periodic transparent
@@ -2980,49 +3250,52 @@ auto-update checks (`ServiceUpdater`), and attaches OS signal (`SIGTERM`, `SIGIN
 - @throws {Error} When initial HTTP endpoint validation or initial listener bind fails.
 - @satisfies PRJ-030, DES-033, REQ-248, REQ-249, REQ-250, REQ-251, REQ-252
 
-### fn `const stop = async (reason: string, exitCode = 0): Promise<void> =>` (L192-211)
+### fn `const startListener = (server: ServiceHttpServerLike, port: number, host: string): Promise<void> =>` (L183-201)
 
-### fn `const executeShutdown = async (): Promise<void> =>` (L197-208)
+### fn `const stop = async (reason: string, exitCode = 0): Promise<void> =>` (L205-224)
 
-### fn `const executeReload = async (): Promise<boolean> =>` (L229-329)
+### fn `const executeShutdown = async (): Promise<void> =>` (L210-221)
+
+### fn `const executeReload = async (): Promise<boolean> =>` (L242-342)
 - @brief Executes one live configuration reload cycle (REQ-250, REQ-251).
 - @return {Promise<boolean>} True when the new configuration was validated and applied.
 
-### fn `const reload = (): Promise<boolean> =>` (L331-335)
+### fn `const reload = (): Promise<boolean> =>` (L344-348)
 
-### fn `const onSigTerm = () =>` (L338-340)
+### fn `const onSigTerm = () =>` (L351-353)
 
-### fn `const onSigInt = () =>` (L341-343)
+### fn `const onSigInt = () =>` (L354-356)
 
-### fn `const onSigHup = () =>` (L344-346)
+### fn `const onSigHup = () =>` (L357-359)
 
-### fn `const onUncaughtException = (error: unknown) =>` (L347-351)
+### fn `const onUncaughtException = (error: unknown) =>` (L360-364)
 
-### fn `const onUnhandledRejection = (reason: unknown) =>` (L352-356)
+### fn `const onUnhandledRejection = (reason: unknown) =>` (L365-369)
 
-### fn `const disposeListeners = (): void =>` (L358-364)
+### fn `const disposeListeners = (): void =>` (L371-377)
 
 ## Symbol Index
 |Symbol|Kind|Vis|Lines|Sig|
 |---|---|---|---|---|
-|`ServiceHttpServerLike`|iface||33-37|export interface ServiceHttpServerLike|
-|`ServiceUpdaterLike`|iface||40-44|export interface ServiceUpdaterLike|
-|`ServiceRuntimeLogger`|iface||47-55|export interface ServiceRuntimeLogger|
-|`ServiceRuntimeOptions`|iface||58-69|export interface ServiceRuntimeOptions|
-|`ServiceRuntimeDeps`|iface||72-86|export interface ServiceRuntimeDeps|
-|`ActiveServiceState`|iface||89-98|export interface ActiveServiceState|
-|`ServiceRuntimeHandle`|iface||101-110|export interface ServiceRuntimeHandle|
-|`startServiceRuntime`|fn||125-127|export async function startServiceRuntime(options: Servic...|
-|`stop`|fn||192-211|const stop = async (reason: string, exitCode = 0): Promis...|
-|`executeShutdown`|fn||197-208|const executeShutdown = async (): Promise<void> =>|
-|`executeReload`|fn||229-329|const executeReload = async (): Promise<boolean> =>|
-|`reload`|fn||331-335|const reload = (): Promise<boolean> =>|
-|`onSigTerm`|fn||338-340|const onSigTerm = () =>|
-|`onSigInt`|fn||341-343|const onSigInt = () =>|
-|`onSigHup`|fn||344-346|const onSigHup = () =>|
-|`onUncaughtException`|fn||347-351|const onUncaughtException = (error: unknown) =>|
-|`onUnhandledRejection`|fn||352-356|const onUnhandledRejection = (reason: unknown) =>|
-|`disposeListeners`|fn||358-364|const disposeListeners = (): void =>|
+|`ServiceHttpServerLike`|iface||39-43|export interface ServiceHttpServerLike|
+|`ServiceUpdaterLike`|iface||46-50|export interface ServiceUpdaterLike|
+|`ServiceRuntimeLogger`|iface||53-61|export interface ServiceRuntimeLogger|
+|`ServiceRuntimeOptions`|iface||64-77|export interface ServiceRuntimeOptions|
+|`ServiceRuntimeDeps`|iface||80-94|export interface ServiceRuntimeDeps|
+|`ActiveServiceState`|iface||97-106|export interface ActiveServiceState|
+|`ServiceRuntimeHandle`|iface||109-118|export interface ServiceRuntimeHandle|
+|`startServiceRuntime`|fn||133-135|export async function startServiceRuntime(options: Servic...|
+|`startListener`|fn||183-201|const startListener = (server: ServiceHttpServerLike, por...|
+|`stop`|fn||205-224|const stop = async (reason: string, exitCode = 0): Promis...|
+|`executeShutdown`|fn||210-221|const executeShutdown = async (): Promise<void> =>|
+|`executeReload`|fn||242-342|const executeReload = async (): Promise<boolean> =>|
+|`reload`|fn||344-348|const reload = (): Promise<boolean> =>|
+|`onSigTerm`|fn||351-353|const onSigTerm = () =>|
+|`onSigInt`|fn||354-356|const onSigInt = () =>|
+|`onSigHup`|fn||357-359|const onSigHup = () =>|
+|`onUncaughtException`|fn||360-364|const onUncaughtException = (error: unknown) =>|
+|`onUnhandledRejection`|fn||365-369|const onUnhandledRejection = (reason: unknown) =>|
+|`disposeListeners`|fn||371-377|const disposeListeners = (): void =>|
 
 
 ---
@@ -3703,8 +3976,8 @@ forwarded `--force` forced-reinstall option, REQ-187); `--uninstall` ->
 
 | Requirement ID | Symbols |
 |---|---|
-| **CTN-003** | `src/cli.ts:handleUndispatchedEntry (L942)` |
-| **DES-005** | `src/core/BaseMcpServer.ts:startHttpServer (L274)`, `src/utils/apiKeyManager.ts:ApiKeyManager (L14)`, `src/utils/apiKeyManager.ts:getHeaderApiKey (L61)`, `src/utils/apiKeyManager.ts:getApiKey (L90)` |
+| **CTN-003** | `src/cli.ts:handleUndispatchedEntry (L954)` |
+| **DES-005** | `src/core/BaseMcpServer.ts:onDone (L547)`, `src/utils/apiKeyManager.ts:ApiKeyManager (L14)`, `src/utils/apiKeyManager.ts:getHeaderApiKey (L61)`, `src/utils/apiKeyManager.ts:getApiKey (L90)` |
 | **DES-006** | `src/utils/apiKeyManager.ts:ApiKeyManager (L14)`, `src/utils/apiKeyManager.ts:setDefaultApiKey (L47)`, `src/utils/requestContext.ts:getCurrentApiKey (L26)`, `src/utils/requestContext.ts:runWithContext (L40)` |
 | **DES-015** | `src/utils/configResolver.ts:ResolvedRuntimeConfig (L56)`, `src/utils/configResolver.ts:resolveRuntimeConfig (L88)` |
 | **DES-016** | `src/utils/configResolver.ts:describeRuntimeConfig (L161)`, `src/utils/logger.ts (file)`, `src/utils/logger.ts:maskSecret (L89)`, `src/utils/logger.ts:sanitizeLogText (L144)` |
@@ -3719,51 +3992,53 @@ forwarded `--force` forced-reinstall option, REQ-187); `--uninstall` ->
 | **DES-029** | `src/utils/configSchema.ts (file)`, `src/utils/configView.ts (file)` |
 | **DES-031** | `src/utils/cliSettings.ts (file)`, `src/utils/cliSettings.ts:resolveUserHome (L60)`, `src/utils/cliSettings.ts:resolveCliSettingsPath (L75)`, `src/utils/serviceManager.ts (file)`, `src/utils/serviceManager.ts:resolveServiceUnitPath (L98)` |
 | **DES-032** | `src/utils/serviceManager.ts (file)`, `src/utils/serviceManager.ts:ServiceUnitOptions (L53)`, `src/utils/serviceManager.ts:ServiceCommandOptions (L72)`, `src/utils/serviceManager.ts:resolveServiceUnitPath (L98)`, `src/utils/serviceManager.ts:resolveDefaultCliEntryPath (L111)`, `src/utils/serviceManager.ts:renderServiceUnit (L195)`, `src/utils/serviceManager.ts:writeServiceUnitAtomic (L241)`, `src/utils/serviceManager.ts:runSystemctl (L272)`, `src/utils/serviceManager.ts:runServiceCommand (L321)` |
-| **DES-033** | `src/utils/serviceRuntime.ts (file)`, `src/utils/serviceRuntime.ts:startServiceRuntime (L125)` |
+| **DES-033** | `src/utils/serviceRuntime.ts (file)`, `src/utils/serviceRuntime.ts:startServiceRuntime (L133)` |
 | **DES-034** | `src/utils/serviceUpdater.ts (file)`, `src/utils/serviceUpdater.ts:ServiceUpdaterDeps (L79)`, `src/utils/serviceUpdater.ts:ServiceUpdater (L194)` |
+| **DES-035** | `src/core/BaseMcpServer.ts:BaseMcpServerHttpOptions (L194)`, `src/core/BaseMcpServer.ts:onDone (L547)`, `src/utils/cloudflareAccess.ts (file)`, `src/utils/cloudflareAccess.ts:normalizeCloudflareTeamDomain (L118)`, `src/utils/cloudflareAccess.ts:validateCloudflareAccessConfig (L161)`, `src/utils/cloudflareAccess.ts:extractCloudflareAccessJwt (L283)`, `src/utils/cloudflareAccess.ts:decodeJwtJsonSegment (L301)`, `src/utils/cloudflareAccess.ts:verifySignatureWithKey (L328)`, `src/utils/cloudflareAccess.ts:CloudflareAccessVerifier (L367)`, `src/utils/cloudflareAccess.ts:constructor (L386)`, `src/utils/cloudflareAccess.ts:getIssuer (L407)`, `src/utils/cloudflareAccess.ts:getCertsUrl (L416)`, `src/utils/cloudflareAccess.ts:clearCache (L425)`, `src/utils/cloudflareAccess.ts:getJwks (L438)`, `src/utils/cloudflareAccess.ts:fetchJwksFromOrigin (L468)`, `src/utils/cloudflareAccess.ts:verify (L526)`, `src/utils/cloudflareAccess.ts:selectCandidateKeys (L628)` |
+| **DES-036** | `src/core/BaseMcpServer.ts:BaseMcpServerHttpOptions (L194)`, `src/core/BaseMcpServer.ts:onDone (L547)` |
 | **PKG-035** | `src/index.ts (file)` |
 | **PKG-129** | `src/index.ts (file)` |
-| **PRJ-003** | `src/cli.ts:isEntryMainModule (L887)`, `src/utils/upgradeManager.ts:parseManagementCommand (L511)`, `src/utils/upgradeManager.ts:runManagementCommand (L1058)` |
+| **PRJ-003** | `src/cli.ts:isEntryMainModule (L899)`, `src/utils/upgradeManager.ts:parseManagementCommand (L511)`, `src/utils/upgradeManager.ts:runManagementCommand (L1058)` |
 | **PRJ-006** | `src/config.ts:filterTools (L187)`, `src/utils/configResolver.ts:resolveEnabledToolNames (L253)` |
 | **PRJ-009** | `src/utils/toolProfiles.ts:getToolProfile (L107)`, `src/utils/toolProfiles.ts:describeToolsProfile (L133)` |
-| **PRJ-010** | `src/cli.ts:runSnippetCommand (L623)`, `src/utils/clientSnippets.ts (file)`, `src/utils/clientSnippets.ts:renderClientSnippet (L62)` |
+| **PRJ-010** | `src/cli.ts:runSnippetCommand (L635)`, `src/utils/clientSnippets.ts (file)`, `src/utils/clientSnippets.ts:renderClientSnippet (L99)` |
 | **PRJ-023** | `src/utils/configCli.ts (file)`, `src/utils/configCli.ts:ConfigAction (L42)`, `src/utils/configCli.ts:ConfigCommandInvocation (L57)`, `src/utils/configCli.ts:parseConfigCommand (L152)`, `src/utils/configCli.ts:runConfigCommandInvocation (L437)`, `src/utils/configCli.ts:runConfigCommandIfMatched (L467)` |
-| **PRJ-030** | `src/utils/serviceManager.ts (file)`, `src/utils/serviceManager.ts:runServiceCommand (L321)`, `src/utils/serviceRuntime.ts (file)`, `src/utils/serviceRuntime.ts:startServiceRuntime (L125)` |
+| **PRJ-030** | `src/utils/serviceManager.ts (file)`, `src/utils/serviceManager.ts:runServiceCommand (L321)`, `src/utils/serviceRuntime.ts (file)`, `src/utils/serviceRuntime.ts:startServiceRuntime (L133)` |
 | **PRJ-031** | `src/utils/serviceUpdater.ts (file)`, `src/utils/serviceUpdater.ts:ServiceUpdater (L194)` |
-| **REQ-002** | `src/core/BaseMcpServer.ts:startHttpServer (L274)` |
-| **REQ-003** | `src/core/BaseMcpServer.ts:readSessionIdHeader (L47)`, `src/core/BaseMcpServer.ts:startHttpServer (L274)` |
-| **REQ-004** | `src/core/BaseMcpServer.ts:readSessionIdHeader (L47)`, `src/core/BaseMcpServer.ts:startHttpServer (L274)` |
-| **REQ-005** | `src/core/BaseMcpServer.ts:startHttpServer (L274)` |
-| **REQ-006** | `src/core/BaseMcpServer.ts:startHttpServer (L274)` |
-| **REQ-007** | `src/core/BaseMcpServer.ts:startHttpServer (L274)` |
-| **REQ-008** | `src/cli.ts:startServer (L66)`, `src/cli.ts:buildServerCommandOptions (L1116)`, `src/core/BaseMcpServer.ts:startHttpServer (L274)`, `src/utils/configResolver.ts:resolveRuntimeConfig (L88)` |
-| **REQ-009** | `src/cli.ts:startServer (L66)`, `src/utils/configResolver.ts:validateHttpEndpoint (L218)` |
+| **REQ-002** | `src/core/BaseMcpServer.ts:onDone (L547)` |
+| **REQ-003** | `src/core/BaseMcpServer.ts:readSessionIdHeader (L136)`, `src/core/BaseMcpServer.ts:onDone (L547)` |
+| **REQ-004** | `src/core/BaseMcpServer.ts:readSessionIdHeader (L136)`, `src/core/BaseMcpServer.ts:onDone (L547)` |
+| **REQ-005** | `src/core/BaseMcpServer.ts:onDone (L547)` |
+| **REQ-006** | `src/core/BaseMcpServer.ts:onDone (L547)` |
+| **REQ-007** | `src/core/BaseMcpServer.ts:onDone (L547)` |
+| **REQ-008** | `src/cli.ts:startServer (L73)`, `src/cli.ts:buildServerCommandOptions (L1129)`, `src/core/BaseMcpServer.ts:onDone (L547)`, `src/utils/configResolver.ts:resolveRuntimeConfig (L88)` |
+| **REQ-009** | `src/cli.ts:startServer (L73)`, `src/utils/configResolver.ts:validateHttpEndpoint (L218)` |
 | **REQ-010** | `src/config.ts:filterTools (L187)`, `src/utils/configResolver.ts:resolveEnabledToolNames (L253)` |
 | **REQ-011** | `src/config.ts:filterTools (L187)`, `src/utils/configResolver.ts:resolveEnabledToolNames (L253)` |
 | **REQ-012** | `src/config.ts:filterTools (L187)`, `src/utils/configResolver.ts:resolveEnabledToolNames (L253)` |
-| **REQ-015** | `src/cli.ts:handleUndispatchedEntry (L942)`, `src/index.ts (file)`, `src/utils/logger.ts (file)`, `src/utils/logger.ts:LogLevel (L28)`, `src/utils/logger.ts:LoggerStream (L34)`, `src/utils/logger.ts:LoggerConfig (L44)`, `src/utils/logger.ts:emit (L168)` |
-| **REQ-016** | `src/core/BaseMcpServer.ts:startHttpServer (L274)`, `src/utils/apiKeyManager.ts:ApiKeyManager (L14)`, `src/utils/apiKeyManager.ts:getHeaderApiKey (L61)`, `src/utils/apiKeyManager.ts:getApiKey (L90)` |
-| **REQ-017** | `src/core/BaseMcpServer.ts:startHttpServer (L274)`, `src/utils/apiKeyManager.ts:ApiKeyManager (L14)`, `src/utils/apiKeyManager.ts:getHeaderApiKey (L61)`, `src/utils/apiKeyManager.ts:getApiKey (L90)` |
-| **REQ-018** | `src/core/BaseMcpServer.ts:startHttpServer (L274)`, `src/utils/apiKeyManager.ts:ApiKeyManager (L14)`, `src/utils/apiKeyManager.ts:getApiKey (L90)`, `src/utils/requestContext.ts:getCurrentApiKey (L26)` |
+| **REQ-015** | `src/cli.ts:handleUndispatchedEntry (L954)`, `src/index.ts (file)`, `src/utils/logger.ts (file)`, `src/utils/logger.ts:LogLevel (L28)`, `src/utils/logger.ts:LoggerStream (L34)`, `src/utils/logger.ts:LoggerConfig (L44)`, `src/utils/logger.ts:emit (L168)` |
+| **REQ-016** | `src/core/BaseMcpServer.ts:onDone (L547)`, `src/utils/apiKeyManager.ts:ApiKeyManager (L14)`, `src/utils/apiKeyManager.ts:getHeaderApiKey (L61)`, `src/utils/apiKeyManager.ts:getApiKey (L90)` |
+| **REQ-017** | `src/core/BaseMcpServer.ts:onDone (L547)`, `src/utils/apiKeyManager.ts:ApiKeyManager (L14)`, `src/utils/apiKeyManager.ts:getHeaderApiKey (L61)`, `src/utils/apiKeyManager.ts:getApiKey (L90)` |
+| **REQ-018** | `src/core/BaseMcpServer.ts:onDone (L547)`, `src/utils/apiKeyManager.ts:ApiKeyManager (L14)`, `src/utils/apiKeyManager.ts:getApiKey (L90)`, `src/utils/requestContext.ts:getCurrentApiKey (L26)` |
 | **REQ-019** | `src/utils/apiKeyManager.ts:ApiKeyManager (L14)` |
 | **REQ-020** | `src/utils/apiKeyManager.ts:ApiKeyManager (L14)`, `src/utils/apiKeyManager.ts:isValidApiKeyFormat (L124)` |
-| **REQ-070** | `src/cli.ts:runDoctor (L508)` |
-| **REQ-071** | `src/cli.ts:runDoctor (L508)` |
-| **REQ-072** | `src/cli.ts:runDoctor (L508)` |
-| **REQ-079** | `src/cli.ts:buildServerCommandOptions (L1116)`, `src/cli.ts:runServerCommand (L1165)` |
-| **REQ-080** | `src/cli.ts:runServerCommand (L1165)` |
-| **REQ-082** | `src/cli.ts:runServerCommand (L1165)`, `src/utils/autoUpdate.ts:probeLatestVersion (L120)`, `src/utils/autoUpdate.ts:checkForUpdates (L305)` |
+| **REQ-070** | `src/cli.ts:runDoctor (L520)` |
+| **REQ-071** | `src/cli.ts:runDoctor (L520)` |
+| **REQ-072** | `src/cli.ts:runDoctor (L520)` |
+| **REQ-079** | `src/cli.ts:buildServerCommandOptions (L1129)`, `src/cli.ts:runServerCommand (L1201)` |
+| **REQ-080** | `src/cli.ts:runServerCommand (L1201)` |
+| **REQ-082** | `src/cli.ts:runServerCommand (L1201)`, `src/utils/autoUpdate.ts:probeLatestVersion (L120)`, `src/utils/autoUpdate.ts:checkForUpdates (L305)` |
 | **REQ-083** | `src/utils/autoUpdate.ts:probeLatestVersion (L120)`, `src/utils/autoUpdate.ts:isAutoUpdateDisabled (L244)`, `src/utils/autoUpdate.ts:checkForUpdates (L305)` |
 | **REQ-084** | `src/utils/autoUpdate.ts:isNewerVersion (L263)`, `src/utils/autoUpdate.ts:checkForUpdates (L305)` |
 | **REQ-085** | `src/utils/autoUpdate.ts:checkForUpdates (L305)` |
-| **REQ-089** | `src/cli.ts:runDoctor (L508)`, `src/utils/configResolver.ts:describeRuntimeConfig (L161)`, `src/utils/configResolver.ts:formatConfigDiagnostics (L188)`, `src/utils/logger.ts:maskSecret (L89)` |
-| **REQ-090** | `src/cli.ts:runDoctor (L508)`, `src/utils/toolProfiles.ts:describeToolsProfile (L133)` |
-| **REQ-091** | `src/cli.ts:parseDoctorProbes (L449)`, `src/cli.ts:runDoctor (L508)` |
-| **REQ-092** | `src/cli.ts:runSnippetCommand (L623)`, `src/utils/clientSnippets.ts (file)`, `src/utils/clientSnippets.ts:renderClientSnippet (L62)` |
-| **REQ-093** | `src/cli.ts:runSnippetCommand (L623)`, `src/utils/clientSnippets.ts (file)`, `src/utils/clientSnippets.ts:renderClientSnippet (L62)` |
-| **REQ-094** | `src/cli.ts:describeUndispatchedServerStart (L914)`, `src/cli.ts:handleUndispatchedEntry (L942)` |
-| **REQ-095** | `src/cli.ts:runServerCommand (L1165)`, `src/core/BaseMcpServer.ts:startHttpServer (L274)` |
-| **REQ-096** | `src/cli.ts:startServer (L66)`, `src/cli.ts:createShutdownHandler (L140)`, `src/cli.ts:installShutdownHandlers (L166)`, `src/core/BaseMcpServer.ts:stopHttpServer (L580)` |
+| **REQ-089** | `src/cli.ts:runDoctor (L520)`, `src/utils/configResolver.ts:describeRuntimeConfig (L161)`, `src/utils/configResolver.ts:formatConfigDiagnostics (L188)`, `src/utils/logger.ts:maskSecret (L89)` |
+| **REQ-090** | `src/cli.ts:runDoctor (L520)`, `src/utils/toolProfiles.ts:describeToolsProfile (L133)` |
+| **REQ-091** | `src/cli.ts:parseDoctorProbes (L461)`, `src/cli.ts:runDoctor (L520)` |
+| **REQ-092** | `src/cli.ts:runSnippetCommand (L635)`, `src/utils/clientSnippets.ts (file)`, `src/utils/clientSnippets.ts:SnippetOptions (L22)`, `src/utils/clientSnippets.ts:renderClientSnippet (L99)` |
+| **REQ-093** | `src/cli.ts:runSnippetCommand (L635)`, `src/utils/clientSnippets.ts (file)`, `src/utils/clientSnippets.ts:renderClientSnippet (L99)` |
+| **REQ-094** | `src/cli.ts:describeUndispatchedServerStart (L926)`, `src/cli.ts:handleUndispatchedEntry (L954)` |
+| **REQ-095** | `src/cli.ts:runServerCommand (L1201)`, `src/core/BaseMcpServer.ts:onDone (L547)` |
+| **REQ-096** | `src/cli.ts:startServer (L73)`, `src/cli.ts:createShutdownHandler (L152)`, `src/cli.ts:installShutdownHandlers (L178)`, `src/core/BaseMcpServer.ts:stopHttpServer (L1064)` |
 | **REQ-120** | `src/utils/upgradeManager.ts:checkVersionIdle (L354)`, `src/utils/upgradeManager.ts:parseManagementCommand (L511)`, `src/utils/upgradeManager.ts:renderVersionReportLine (L891)`, `src/utils/upgradeManager.ts:runVersionCommand (L945)`, `src/utils/upgradeManager.ts:runManagementCommand (L1058)` |
 | **REQ-121** | `src/utils/upgradeManager.ts:resolveIdleCachePath (L253)`, `src/utils/upgradeManager.ts:checkVersionIdle (L354)` |
 | **REQ-122** | `src/utils/upgradeManager.ts:resolveIdleCachePath (L253)`, `src/utils/upgradeManager.ts:loadIdleCache (L266)`, `src/utils/upgradeManager.ts:persistIdleCache (L307)`, `src/utils/upgradeManager.ts:checkVersionIdle (L354)` |
@@ -3774,24 +4049,24 @@ forwarded `--force` forced-reinstall option, REQ-187); `--uninstall` ->
 | **REQ-128** | `src/utils/upgradeManager.ts:runPackageManagerCommand (L593)`, `src/utils/upgradeManager.ts:runCapturedPackageManagerCommand (L748)` |
 | **REQ-132** | `src/utils/upgradeManager.ts:renderUpgradeSummary (L838)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L992)`, `src/utils/upgradeManager.ts:runManagementCommand (L1058)` |
 | **REQ-134** | `src/utils/upgradeManager.ts:renderUpgradeSummary (L838)`, `src/utils/upgradeManager.ts:resolveProbeLatestVersion (L859)`, `src/utils/upgradeManager.ts:resolveUpdatedVersion (L912)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L992)`, `src/utils/upgradeManager.ts:runManagementCommand (L1058)` |
-| **REQ-136** | `src/cli.ts:runApiKeyCommand (L659)` |
-| **REQ-137** | `src/cli.ts:runApiKeyCommand (L659)` |
-| **REQ-139** | `src/cli.ts:runApiKeyCommand (L659)` |
-| **REQ-142** | `src/cli.ts:runServerCommand (L1165)`, `src/utils/apiKeyManager.ts:setDefaultApiKey (L47)`, `src/utils/cliSettings.ts:isUnsetApiKey (L239)`, `src/utils/cliSettings.ts:loadConfiguredApiKey (L282)`, `src/utils/requestContext.ts:getCurrentApiKey (L26)` |
-| **REQ-143** | `src/cli.ts:runServerCommand (L1165)` |
+| **REQ-136** | `src/cli.ts:runApiKeyCommand (L671)` |
+| **REQ-137** | `src/cli.ts:runApiKeyCommand (L671)` |
+| **REQ-139** | `src/cli.ts:runApiKeyCommand (L671)` |
+| **REQ-142** | `src/cli.ts:runServerCommand (L1201)`, `src/utils/apiKeyManager.ts:setDefaultApiKey (L47)`, `src/utils/cliSettings.ts:isUnsetApiKey (L239)`, `src/utils/cliSettings.ts:loadConfiguredApiKey (L282)`, `src/utils/requestContext.ts:getCurrentApiKey (L26)` |
+| **REQ-143** | `src/cli.ts:runServerCommand (L1201)` |
 | **REQ-146** | `src/utils/upgradeManager.ts:runUpgradeCommand (L992)` |
-| **REQ-148** | `src/cli.ts:runAutoUpdateCommand (L703)` |
-| **REQ-149** | `src/cli.ts:runAutoUpdateCommand (L703)` |
-| **REQ-150** | `src/cli.ts:runAutoUpdateCommand (L703)` |
-| **REQ-151** | `src/cli.ts:runAutoUpdateCommand (L703)` |
+| **REQ-148** | `src/cli.ts:runAutoUpdateCommand (L715)` |
+| **REQ-149** | `src/cli.ts:runAutoUpdateCommand (L715)` |
+| **REQ-150** | `src/cli.ts:runAutoUpdateCommand (L715)` |
+| **REQ-151** | `src/cli.ts:runAutoUpdateCommand (L715)` |
 | **REQ-161** | `src/utils/autoUpdate.ts:probeLatestManifestVersion (L183)`, `src/utils/autoUpdate.ts:probeLatestGitHubVersion (L421)`, `src/utils/upgradeManager.ts:runVersionCommand (L945)` |
 | **REQ-162** | `src/utils/upgradeManager.ts:resolveProbeLatestVersion (L859)`, `src/utils/upgradeManager.ts:renderVersionReportLine (L891)`, `src/utils/upgradeManager.ts:runVersionCommand (L945)` |
 | **REQ-163** | `src/utils/autoUpdate.ts:probeLatestGitHubVersion (L421)`, `src/utils/upgradeManager.ts:renderVersionReportLine (L891)`, `src/utils/upgradeManager.ts:runVersionCommand (L945)` |
 | **REQ-164** | `src/utils/upgradeManager.ts:resolveProbeLatestVersion (L859)`, `src/utils/upgradeManager.ts:runVersionCommand (L945)` |
-| **REQ-165** | `src/cli.ts:startServer (L66)`, `src/cli.ts:runServerCommand (L1165)` |
-| **REQ-167** | `src/cli.ts:runToolsCommand (L748)`, `src/utils/cliSettings.ts (file)`, `src/utils/cliSettings.ts:CliSettings (L49)`, `src/utils/cliSettings.ts:loadCliSettings (L251)`, `src/utils/cliSettings.ts:saveCliSettings (L304)` |
-| **REQ-168** | `src/cli.ts:runHostCommand (L805)`, `src/utils/cliSettings.ts (file)`, `src/utils/cliSettings.ts:CliSettings (L49)`, `src/utils/cliSettings.ts:loadCliSettings (L251)`, `src/utils/cliSettings.ts:saveCliSettings (L304)` |
-| **REQ-169** | `src/cli.ts:runPortCommand (L841)`, `src/utils/cliSettings.ts (file)`, `src/utils/cliSettings.ts:CliSettings (L49)`, `src/utils/cliSettings.ts:loadCliSettings (L251)`, `src/utils/cliSettings.ts:saveCliSettings (L304)` |
+| **REQ-165** | `src/cli.ts:startServer (L73)`, `src/cli.ts:runServerCommand (L1201)` |
+| **REQ-167** | `src/cli.ts:runToolsCommand (L760)`, `src/utils/cliSettings.ts (file)`, `src/utils/cliSettings.ts:CliSettings (L49)`, `src/utils/cliSettings.ts:loadCliSettings (L251)`, `src/utils/cliSettings.ts:saveCliSettings (L304)` |
+| **REQ-168** | `src/cli.ts:runHostCommand (L817)`, `src/utils/cliSettings.ts (file)`, `src/utils/cliSettings.ts:CliSettings (L49)`, `src/utils/cliSettings.ts:loadCliSettings (L251)`, `src/utils/cliSettings.ts:saveCliSettings (L304)` |
+| **REQ-169** | `src/cli.ts:runPortCommand (L853)`, `src/utils/cliSettings.ts (file)`, `src/utils/cliSettings.ts:CliSettings (L49)`, `src/utils/cliSettings.ts:loadCliSettings (L251)`, `src/utils/cliSettings.ts:saveCliSettings (L304)` |
 | **REQ-170** | `src/utils/upgradeManager.ts:buildDevelopUpgradeCommand (L150)`, `src/utils/upgradeManager.ts:UpgradeChannel (L426)`, `src/utils/upgradeManager.ts:parseManagementCommand (L511)`, `src/utils/upgradeManager.ts:parseUpgradeChannel (L554)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L992)`, `src/utils/upgradeManager.ts:runManagementCommand (L1058)` |
 | **REQ-171** | `src/utils/autoUpdate.ts:probeLatestGitHubVersion (L421)`, `src/utils/upgradeManager.ts:buildDevelopUpgradeCommand (L150)`, `src/utils/upgradeManager.ts:UpgradeChannel (L426)`, `src/utils/upgradeManager.ts:runCapturedPackageManagerCommand (L748)`, `src/utils/upgradeManager.ts:runPackageUpdateCommand (L807)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L992)` |
 | **REQ-172** | `src/utils/upgradeManager.ts:buildDevelopUpgradeCommand (L150)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L992)` |
@@ -3832,7 +4107,7 @@ forwarded `--force` forced-reinstall option, REQ-187); `--uninstall` ->
 | **REQ-219** | `src/utils/configCli.ts:reportConfigFailure (L210)` |
 | **REQ-222** | `src/utils/configCli.ts:createConfigSchemaContext (L136)`, `src/utils/configSchema.ts:ConfigSchemaContext (L169)`, `src/utils/configSchema.ts:validateConfigValue (L325)`, `src/utils/configView.ts:enabledToolsAllowedValuesTable (L148)`, `src/utils/configView.ts:logLevelAllowedValuesTable (L166)`, `src/utils/configView.ts:buildInfoParameterNode (L215)`, `src/utils/logger.ts:LogLevel (L28)`, `src/utils/logger.ts:isLogLevel (L106)` |
 | **REQ-223** | `src/utils/configCli.ts (file)` |
-| **REQ-224** | `src/cli.ts:wrapHelpText (L991)`, `src/cli.ts:formatHelpEntry (L1031)` |
+| **REQ-224** | `src/cli.ts:wrapHelpText (L1003)`, `src/cli.ts:formatHelpEntry (L1043)` |
 | **REQ-225** | `src/utils/upgradeManager.ts:buildDevelopUpgradeCommand (L150)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L992)` |
 | **REQ-226** | `src/utils/upgradeManager.ts:GlobalPackageTreeFs (L435)`, `src/utils/upgradeManager.ts:resolveGlobalPackageDir (L655)`, `src/utils/upgradeManager.ts:purgeGlobalPackageTree (L698)`, `src/utils/upgradeManager.ts:runPackageUpdateCommand (L807)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L992)` |
 | **REQ-227** | `src/utils/upgradeManager.ts:resolveGlobalPackageDir (L655)`, `src/utils/upgradeManager.ts:purgeGlobalPackageTree (L698)`, `src/utils/upgradeManager.ts:runPackageUpdateCommand (L807)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L992)` |
@@ -3841,13 +4116,13 @@ forwarded `--force` forced-reinstall option, REQ-187); `--uninstall` ->
 | **REQ-242** | `src/utils/configRenderer.ts:renderConfigTable (L178)` |
 | **REQ-243** | `src/utils/configRenderer.ts:renderConfigTable (L178)` |
 | **REQ-245** | `src/index.ts (file)`, `src/utils/logger.ts (file)`, `src/utils/logger.ts:LogLevel (L28)`, `src/utils/logger.ts:LoggerStream (L34)`, `src/utils/logger.ts:LoggerConfig (L44)`, `src/utils/logger.ts:maskSecret (L89)`, `src/utils/logger.ts:isLogLevel (L106)`, `src/utils/logger.ts:isJournalActive (L125)`, `src/utils/logger.ts:sanitizeLogText (L144)`, `src/utils/logger.ts:emit (L168)` |
-| **REQ-246** | `src/core/BaseMcpServer.ts:startHttpServer (L274)`, `src/core/BaseMcpServer.ts:stopHttpServer (L580)` |
-| **REQ-247** | `src/core/BaseMcpServer.ts:waitForRequestDrain (L230)`, `src/core/BaseMcpServer.ts:startHttpServer (L274)`, `src/core/BaseMcpServer.ts:stopHttpServer (L580)` |
-| **REQ-248** | `src/cli.ts:buildServerCommandOptions (L1116)`, `src/cli.ts:runServerCommand (L1165)`, `src/utils/serviceRuntime.ts (file)`, `src/utils/serviceRuntime.ts:startServiceRuntime (L125)` |
-| **REQ-249** | `src/utils/serviceRuntime.ts (file)`, `src/utils/serviceRuntime.ts:startServiceRuntime (L125)`, `src/utils/serviceUpdater.ts:stop (L243)` |
-| **REQ-250** | `src/utils/cliSettings.ts:readCliSettingsDocument (L185)`, `src/utils/configSchema.ts:validateConfigDocument (L444)`, `src/utils/serviceRuntime.ts (file)`, `src/utils/serviceRuntime.ts:startServiceRuntime (L125)` |
-| **REQ-251** | `src/core/BaseMcpServer.ts:updateTools (L129)`, `src/utils/serviceRuntime.ts (file)`, `src/utils/serviceRuntime.ts:startServiceRuntime (L125)`, `src/utils/serviceUpdater.ts:reconfigure (L256)` |
-| **REQ-252** | `src/utils/serviceRuntime.ts (file)`, `src/utils/serviceRuntime.ts:startServiceRuntime (L125)` |
+| **REQ-246** | `src/core/BaseMcpServer.ts:onDone (L547)`, `src/core/BaseMcpServer.ts:stopHttpServer (L1064)` |
+| **REQ-247** | `src/core/BaseMcpServer.ts:waitForRequestDrain (L424)`, `src/core/BaseMcpServer.ts:onDone (L547)`, `src/core/BaseMcpServer.ts:stopHttpServer (L1064)` |
+| **REQ-248** | `src/cli.ts:buildServerCommandOptions (L1129)`, `src/cli.ts:runServerCommand (L1201)`, `src/utils/serviceRuntime.ts (file)`, `src/utils/serviceRuntime.ts:startServiceRuntime (L133)` |
+| **REQ-249** | `src/utils/serviceRuntime.ts (file)`, `src/utils/serviceRuntime.ts:startServiceRuntime (L133)`, `src/utils/serviceUpdater.ts:stop (L243)` |
+| **REQ-250** | `src/utils/cliSettings.ts:readCliSettingsDocument (L185)`, `src/utils/configSchema.ts:validateConfigDocument (L444)`, `src/utils/serviceRuntime.ts (file)`, `src/utils/serviceRuntime.ts:startServiceRuntime (L133)` |
+| **REQ-251** | `src/core/BaseMcpServer.ts:updateTools (L267)`, `src/utils/serviceRuntime.ts (file)`, `src/utils/serviceRuntime.ts:startServiceRuntime (L133)`, `src/utils/serviceUpdater.ts:reconfigure (L256)` |
+| **REQ-252** | `src/utils/serviceRuntime.ts (file)`, `src/utils/serviceRuntime.ts:startServiceRuntime (L133)` |
 | **REQ-253** | `src/utils/serviceManager.ts (file)`, `src/utils/serviceManager.ts:ServiceUnitOptions (L53)`, `src/utils/serviceManager.ts:ServiceCommandOptions (L72)`, `src/utils/serviceManager.ts:resolveServiceUnitPath (L98)`, `src/utils/serviceManager.ts:resolveDefaultCliEntryPath (L111)`, `src/utils/serviceManager.ts:buildServicePathEnv (L150)`, `src/utils/serviceManager.ts:resolveKillBinary (L172)`, `src/utils/serviceManager.ts:renderServiceUnit (L195)`, `src/utils/serviceManager.ts:writeServiceUnitAtomic (L241)`, `src/utils/serviceManager.ts:runSystemctl (L272)`, `src/utils/serviceManager.ts:runServiceCommand (L321)` |
 | **REQ-254** | `src/utils/serviceManager.ts (file)`, `src/utils/serviceManager.ts:ServiceAction (L34)`, `src/utils/serviceManager.ts:ServiceCommandOptions (L72)`, `src/utils/serviceManager.ts:runSystemctl (L272)`, `src/utils/serviceManager.ts:runServiceCommand (L321)` |
 | **REQ-255** | `src/utils/serviceUpdater.ts (file)`, `src/utils/serviceUpdater.ts:ServiceUpdater (L194)`, `src/utils/serviceUpdater.ts:start (L221)`, `src/utils/serviceUpdater.ts:stop (L243)`, `src/utils/serviceUpdater.ts:reconfigure (L256)`, `src/utils/serviceUpdater.ts:checkOnce (L296)` |
@@ -3855,6 +4130,14 @@ forwarded `--force` forced-reinstall option, REQ-187); `--uninstall` ->
 | **REQ-257** | `src/utils/serviceUpdater.ts (file)`, `src/utils/serviceUpdater.ts:runAsyncPackageCommand (L110)`, `src/utils/serviceUpdater.ts:ServiceUpdater (L194)`, `src/utils/serviceUpdater.ts:checkOnce (L296)` |
 | **REQ-258** | `src/utils/serviceUpdater.ts (file)`, `src/utils/serviceUpdater.ts:ServiceUpdater (L194)`, `src/utils/serviceUpdater.ts:checkOnce (L296)` |
 | **REQ-259** | `src/utils/serviceUpdater.ts (file)`, `src/utils/serviceUpdater.ts:ServiceUpdater (L194)`, `src/utils/serviceUpdater.ts:checkOnce (L296)` |
-| **REQ-260** | `src/core/BaseMcpServer.ts:getHttpServer (L160)`, `src/core/BaseMcpServer.ts:getExpressApp (L171)`, `src/core/BaseMcpServer.ts:startHttpServer (L274)` |
-| **REQ-261** | `src/core/BaseMcpServer.ts:classifyBodyParserError (L65)`, `src/core/BaseMcpServer.ts:startHttpServer (L274)` |
-| **REQ-262** | `src/core/BaseMcpServer.ts:startHttpServer (L274)` |
+| **REQ-260** | `src/core/BaseMcpServer.ts:getHttpServer (L298)`, `src/core/BaseMcpServer.ts:getExpressApp (L309)`, `src/core/BaseMcpServer.ts:onDone (L547)` |
+| **REQ-261** | `src/core/BaseMcpServer.ts:classifyBodyParserError (L166)`, `src/core/BaseMcpServer.ts:onDone (L547)` |
+| **REQ-262** | `src/core/BaseMcpServer.ts:onDone (L547)` |
+| **REQ-263** | `src/core/BaseMcpServer.ts:BaseMcpServerHttpOptions (L194)`, `src/core/BaseMcpServer.ts:getActiveSessionCount (L318)`, `src/core/BaseMcpServer.ts:clearSessionReaper (L327)`, `src/core/BaseMcpServer.ts:isSessionExpired (L341)`, `src/core/BaseMcpServer.ts:evictExpiredSessions (L352)`, `src/core/BaseMcpServer.ts:onDone (L547)` |
+| **REQ-264** | `src/core/BaseMcpServer.ts:BaseMcpServerHttpOptions (L194)`, `src/core/BaseMcpServer.ts:getActiveSessionCount (L318)`, `src/core/BaseMcpServer.ts:evictExpiredSessions (L352)`, `src/core/BaseMcpServer.ts:onDone (L547)` |
+| **REQ-265** | `src/core/BaseMcpServer.ts:BaseMcpServerHttpOptions (L194)`, `src/core/BaseMcpServer.ts:onDone (L547)` |
+| **REQ-266** | `src/core/BaseMcpServer.ts:readTrimmedHeader (L104)`, `src/core/BaseMcpServer.ts:sanitizeLogField (L120)`, `src/core/BaseMcpServer.ts:BaseMcpServerHttpOptions (L194)`, `src/core/BaseMcpServer.ts:onDone (L547)` |
+| **REQ-267** | `src/cli.ts:startServer (L73)`, `src/cli.ts:buildServerCommandOptions (L1129)`, `src/cli.ts:runServerCommand (L1201)`, `src/core/BaseMcpServer.ts:BaseMcpServerHttpOptions (L194)`, `src/core/BaseMcpServer.ts:onDone (L547)`, `src/utils/cloudflareAccess.ts (file)`, `src/utils/cloudflareAccess.ts:normalizeCloudflareTeamDomain (L118)`, `src/utils/cloudflareAccess.ts:validateCloudflareAccessConfig (L161)`, `src/utils/cloudflareAccess.ts:extractCloudflareAccessJwt (L283)`, `src/utils/cloudflareAccess.ts:verifySignatureWithKey (L328)`, `src/utils/cloudflareAccess.ts:CloudflareAccessVerifier (L367)`, `src/utils/cloudflareAccess.ts:constructor (L386)`, `src/utils/cloudflareAccess.ts:getIssuer (L407)`, `src/utils/cloudflareAccess.ts:getCertsUrl (L416)`, `src/utils/cloudflareAccess.ts:getJwks (L438)`, `src/utils/cloudflareAccess.ts:fetchJwksFromOrigin (L468)`, `src/utils/cloudflareAccess.ts:verify (L526)` |
+| **REQ-268** | `src/cli.ts:startServer (L73)`, `src/cli.ts:buildServerCommandOptions (L1129)`, `src/cli.ts:runServerCommand (L1201)`, `src/core/BaseMcpServer.ts:readTrimmedHeader (L104)`, `src/core/BaseMcpServer.ts:normalizeRequestOrigin (L146)`, `src/core/BaseMcpServer.ts:BaseMcpServerHttpOptions (L194)`, `src/core/BaseMcpServer.ts:onDone (L547)`, `src/utils/cloudflareAccess.ts (file)`, `src/utils/cloudflareAccess.ts:parseAllowedOrigins (L195)`, `src/utils/cloudflareAccess.ts:parseAllowedHosts (L241)` |
+| **REQ-269** | `src/cli.ts:startServer (L73)`, `src/cli.ts:buildServerCommandOptions (L1129)`, `src/cli.ts:runServerCommand (L1201)`, `src/core/BaseMcpServer.ts:BaseMcpServerHttpOptions (L194)`, `src/core/BaseMcpServer.ts:onDone (L547)` |
+| **REQ-270** | `src/cli.ts:runSnippetCommand (L635)`, `src/utils/clientSnippets.ts (file)`, `src/utils/clientSnippets.ts:SnippetOptions (L22)`, `src/utils/clientSnippets.ts:validateSnippetHttpUrl (L59)`, `src/utils/clientSnippets.ts:renderClientSnippet (L99)` |

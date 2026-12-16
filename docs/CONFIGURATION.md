@@ -80,12 +80,17 @@ mcp-google-api start --service    # unattended Streamable HTTP service mode (sys
 
 ### Reverse proxy, Cloudflare Tunnel, and Cloudflare Access (OAuth 2.1)
 
-The Streamable HTTP listener is ready to run behind a local reverse proxy such as `cloudflared` (Cloudflare Tunnel) with Cloudflare Access and Managed OAuth (OAuth 2.1):
+The Streamable HTTP listener is optimized to run behind `cloudflared` (Cloudflare Tunnel) with Cloudflare Access and Managed OAuth (OAuth 2.1):
 
 - **Loopback bind and proxy trust**: keep the default bind address `127.0.0.1` so only the local tunnel daemon reaches the server directly. Express disables `x-powered-by`, sets `trust proxy` to `"loopback"`, and accepts the external `Host` header forwarded by `cloudflared`.
-- **Health probe**: `GET /health` responds with `Cache-Control: no-store`, returning HTTP `200` `{"status":"ok"}` while serving and HTTP `503` `{"status":"shutting_down"}` with `Connection: close` during soft-shutdown.
+- **Health probe**: `GET /health` responds with `Cache-Control: no-store`, returning HTTP `200` `{"status":"ok"}` while serving and HTTP `503` `{"status":"shutting_down"}` with `Connection: close` during soft-shutdown. It stays open even when origin JWT verification or Host/Origin allowlists are enabled.
 - **Authorization header isolation**: `Authorization: Bearer` tokens and Cloudflare Access JWTs are ignored during Google Maps API key resolution (only `X-Google-Maps-API-Key` overrides the configured key) and redacted from stderr diagnostic logs.
-- **Keep-alive, SSE, and automatic session recovery**: `keepAliveTimeout` (`95s`) and `headersTimeout` (`96s`) exceed Cloudflare Tunnel's default 90-second origin keep-alive timeout to avoid keep-alive race 502 errors; `GET /mcp` SSE streams emit `Cache-Control: no-cache, no-transform` and `X-Accel-Buffering: no`; unknown or expired `mcp-session-id` headers return HTTP `404` (JSON-RPC `-32001`, `"Session not found"`) so remote MCP clients automatically reinitialize after service restarts or auto-updates.
+- **Keep-alive, SSE heartbeats, timeouts, and session lifecycle**: `keepAliveTimeout` (`95s`) and `headersTimeout` (`96s`) exceed Cloudflare Tunnel's default 90-second origin keep-alive timeout; `requestTimeout` is bounded (`30s`) while socket inactivity timeout is disabled (`0`); SSE streams emit `: keepalive` heartbeats every `15s` (well below Cloudflare's 100s read timeout) with `Cache-Control: no-cache, no-transform` and `X-Accel-Buffering: no`. Idle stateful sessions expire after 30 minutes via an unref'd reaper, active stateful sessions are capped at `1000` (returning HTTP `503` JSON-RPC `-32000` when saturated), and unknown or expired `mcp-session-id` headers return HTTP `404` (`-32001`, `"Session not found"`).
+- **Redacted Cloudflare request logs**: every `/mcp` request logs a stderr summary containing `CF-Ray`, client IP (`CF-Connecting-IP` or `req.ip`), Access email, HTTP status, session ID, and duration under secret/JWT redaction.
+- **Origin-side Cloudflare Access JWT verification**: pass `--cf-access-team-domain <domain>` and `--cf-access-aud <aud>` to `start` or `run` (including `--service`) to cryptographically verify `Cf-Access-Jwt-Assertion` (`RS256`/`ES256`, `iss`, `aud`, `exp`, `nbf`, cached JWKS with key-rotation refresh) on `/mcp`, returning HTTP `401` JSON (`WWW-Authenticate: Bearer`, `Cache-Control: no-store`) on invalid or missing tokens.
+- **Origin/Host allowlists and strict CORS**: pass `--allowed-origins <origins>` and/or `--allowed-hosts <hosts>` to reject untrusted `Origin`/`Host` headers on `/mcp` with HTTP `403` JSON (`-32000`, `Cache-Control: no-store`) and serve strict matched-origin CORS plus `OPTIONS /mcp` `204` without wildcard `*`.
+- **Stateless mode**: pass `--stateless` to `start` or `run` to disable server-side session storage (`sessionIdGenerator: undefined`) with an isolated per-request `McpServer` and API-key context.
+- **Remote endpoint snippets**: run `mcp-google-api snippet --transport http --url https://maps.example.com/mcp` to render a client snippet targeting your Cloudflare Tunnel hostname.
 
 ## Systemd user service
 
