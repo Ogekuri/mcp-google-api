@@ -1,5 +1,27 @@
 # Changelog
 
+## [Unreleased]
+### 🚜  Changes
+- register the OpenCode V2 mcp.servers entry with absolute paths [useReq] *(cliTargets)*
+  Defect: mcp-google-api 0.28.0 and earlier registered opencode directly under `mcp`
+  (JSON `mcp` map, `{ command, args }` without `type`); OpenCode V2 does not accept that
+  position and shape (2.3.0 logs `skipped malformed recognized value`), so the server was
+  never exposed in OpenCode.
+  Requirements: REQ-112/REQ-114/REQ-115/REQ-232/REQ-237/REQ-238/REQ-241/LIM-010/TST-036 updated
+  with stable IDs; the behavior of the other six targets is unchanged.
+  Source: CliTarget gains jsonMcpMapKeys, jsonLegacyMcpMapKeys, jsonEntryShape, and
+  launcherPathStyle; install writes `mcp.servers.mcp-google-api` as
+  `{ "type": "local", "command": [<node>, <launcher>, "start", "--stdio"] }` with absolute
+  paths and no other key (OpenCode V2 passes command elements verbatim), removes the matching
+  legacy `mcp.mcp-google-api` entry surgically, and uninstall removes both positions; show
+  decodes both stored shapes and marks a legacy-position entry STALE; resolveInstalledLauncher
+  returns the home-referenced and the absolute launcher.
+  Tests: registrationBinding suite covers the V2 entry write, the legacy-position removal,
+  show OK/STALE, the both-position uninstall, and the unchanged `{ command, args }` entries of
+  the other six targets; npm test 237/237 pass.
+  Docs: README.md and docs/CONFIGURATION.md describe the OpenCode V2 entry and the legacy
+  migration; WORKFLOW.md and REFERENCES.md refreshed.
+
 ## [0.28.0](https://github.com/Ogekuri/mcp-google-api/compare/v0.27.0..v0.28.0) - 2026-12-11
 ### 🚜  Changes
 - BREAKING CHANGE: remove skill management support from CLI, packaging, tests and specs [useReq] *(cli)*

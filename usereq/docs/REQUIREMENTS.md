@@ -441,19 +441,19 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 #### CLI Configuration Management
 - **REQ-110**: MUST resolve CLI names antigravity, claude, codex, copilot, openclaw, opencode, pi case-insensitively; unsupported names MUST fail listing supported names in alphabetical order.
 - **REQ-111**: `enable <cli>` MUST add and `disable <cli>` MUST remove the resolved CLI name in the persisted enabled set; both MUST be idempotent.
-- **REQ-112**: MUST resolve MCP configuration files: pi `~/.pi/agent/mcp.json`, openclaw `~/.openclaw/openclaw.json`, codex `~/.codex/config.toml` (`mcp_servers` table), antigravity `~/.gemini/settings.json`, claude `~/.claude.json`, copilot `~/.copilot/mcp.json` (JSON `mcpServers` map), opencode `~/.config/opencode/opencode.json` (JSON `mcp` map).
-- **REQ-114**: `install` MUST register per enabled CLI the stdio entry `mcp-google-api` launching the Node.js executable plus the global launcher path with `start --stdio`, embedding no key or environment payload.
-- **REQ-232**: `install`, `api-key`, and the post-`--upgrade` install refresh MUST overwrite any existing `npx`-based entry with the resolved home-referenced launcher.
+- **REQ-112**: MUST resolve MCP configuration files: pi `~/.pi/agent/mcp.json`, openclaw `~/.openclaw/openclaw.json`, codex `~/.codex/config.toml` (`mcp_servers` table), antigravity `~/.gemini/settings.json`, claude `~/.claude.json`, copilot `~/.copilot/mcp.json` (JSON `mcpServers` map), opencode `~/.config/opencode/opencode.json` (JSON `mcp.servers.<name>` map, never directly under `mcp`).
+- **REQ-114**: `install` MUST register per enabled CLI the stdio entry `mcp-google-api` launching the Node.js executable plus the global launcher with `start --stdio`, no key or environment payload; opencode stores only `{"type": "local", "command": [<node>, <launcher>, <args>]}`.
+- **REQ-232**: `install`, `api-key`, and the post-`--upgrade` install refresh MUST overwrite any existing `npx`-based entry with the resolved launcher (REQ-114, REQ-238) and remove a legacy opencode `mcp.<name>` entry (`command` string, `args` array, no `type`).
 - **REQ-233**: The registered launcher MUST execute the global installation regardless of the client launch directory, including a same-name local project directory.
 - **REQ-234**: `install` MUST resolve the global launcher through `npm prefix -g` and MUST NOT persist a name-only spec resolved at client launch time.
 - **REQ-235**: When the running entrypoint is a source checkout or an npm `_npx` cache directory, `install` MUST persist no registration and MUST exit non-zero naming `npm install -g mcp-google-api@latest`.
 - **REQ-236**: When the global launcher cannot be resolved or is absent, `install` MUST persist no registration and MUST exit non-zero with remediation guidance.
-- **REQ-237**: `show` MUST report each registered launcher and MUST mark its server row `STALE` when it differs from the resolved global launcher.
-- **REQ-238**: `install` MUST express every registered launcher executable or script path located inside the user home directory as a `~/`-rooted home reference.
+- **REQ-237**: `show` MUST report each registered launcher and MUST mark its server row `STALE` when it differs from the resolved global launcher; opencode reads `mcp.servers.<name>` first, then the legacy `mcp.<name>`, which is always `STALE`.
+- **REQ-238**: `install` MUST express every registered launcher executable or script path located inside the user home directory as a `~/`-rooted home reference, except in the opencode entry, which keeps absolute paths.
 - **REQ-239**: `install` MUST keep every registered launcher path outside the user home directory absolute.
 - **REQ-240**: `show` MUST render every home-rooted MCP configuration path and launcher path as a `~/`-rooted home reference.
-- **REQ-241**: `show` MUST classify a stored launcher as `OK` when its home-referenced paths equal the resolved global launcher in either spelling.
-- **REQ-115**: `uninstall` MUST remove per enabled CLI the `mcp-google-api` MCP entry; absent entries MUST count as removed without failure.
+- **REQ-241**: `show` MUST classify a stored launcher as `OK` when its home-referenced paths equal the resolved global launcher in either spelling or storage shape.
+- **REQ-115**: `uninstall` MUST remove per enabled CLI the `mcp-google-api` MCP entry, including both opencode positions; absent entries MUST count as removed without failure.
 - **REQ-116**: `install` and `uninstall` MUST process enabled CLIs only, report per-CLI counts, continue on per-CLI failures, and exit 1 when any failure occurs.
 - **REQ-117**: `show` MUST print a CLI Configuration table with columns CLI, Enabled, MCP Config Path covering all seven supported CLIs in alphabetical order.
 - **REQ-118**: `show` MUST print an Installation Status table with columns Name, CLI, Enabled, Installed, Launcher listing the server per enabled CLI with OK, MISSING, or STALE status.
@@ -517,7 +517,7 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 - **LIM-007**: `maps_search_places` `pageToken` is copied into the request but silently dropped by `@googlemaps/places` SDK protos (verified up to v3.1.0), so pagination requests have no server-side effect.
 - **LIM-008**: npm's nested `prepare` install for a global git-ref install reifies the destination tree twice, yielding `spawn sh ENOENT`; the develop channel installs the REQ-171 release tarball asset instead.
 - **LIM-009**: `--set Settings:enabled` and `--set Settings:apiKey` update the settings file only; MCP registrations refresh only when `install` or `api-key` runs.
-- **LIM-010**: A `~/`-rooted registered launcher path spawns only in MCP clients that expand a leading `~/` in command or arguments; a client passing arguments literally cannot resolve it.
+- **LIM-010**: A `~/`-rooted registered launcher path spawns only in MCP clients that expand a leading `~/`; OpenCode V2 passes command elements verbatim, so the opencode entry MUST keep absolute paths.
 
 ## 4. Test Requirements
 - **TST-001**: MUST verify REQ-073/REQ-074/REQ-075 by running `npm test` (`tests/cliExec.unit.test.ts`): injected runners assert stdout JSON on success, stderr JSON plus exit code 1 on failure responses, thrown errors, and canonical tool-name resolution; pass when all assertions hold.
@@ -552,7 +552,7 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 - **TST-032**: MUST verify PKG-129/PKG-130 by running `npm test` (`tests/buildOutputContract.unit.test.ts`): a sandboxed `build` lifecycle MUST emit only `dist/cli.js` and MUST remove every stale generated output of an earlier build; pass when all assertions hold.
 - **TST-033**: MUST verify PKG-131 by running `npm test` (`tests/buildOutputContract.unit.test.ts`): a sandboxed lifecycle MUST exit non-zero when the compiler fails; pass when all assertions hold.
 - **TST-035**: MUST verify PRJ-019/PRJ-024/PRJ-026/PRJ-029 by running `npm test` (`tests/launcherBundleSource.unit.test.ts`): sandboxed launcher runs assert compiler-preferred build, committed-tarball fallback, dual-source abort, `dist/` byte identity, and temporary-directory cleanup.
-- **TST-036**: MUST verify REQ-114/REQ-232-REQ-234/REQ-236/REQ-237 by running `npm test` (`tests/registrationBinding.unit.test.ts`): the resolver returns absolute Node and global launcher paths, install rewrites a legacy `npx` entry, unresolved roots persist nothing, and `show` marks a legacy entry STALE.
+- **TST-036**: MUST verify REQ-112/REQ-114/REQ-115/REQ-232-REQ-234/REQ-236/REQ-237/REQ-238/REQ-241 by running `npm test` (`tests/registrationBinding.unit.test.ts`): absolute Node and launcher resolution, legacy `npx` rewrite, unresolved roots persist nothing, `show` OK/STALE by stored shape, OpenCode V2 entry, legacy-position removal, both-position uninstall, unchanged other targets.
 - **TST-037**: MUST verify REQ-235 by running `npm test` (`tests/registrationBinding.unit.test.ts`): a source-checkout or `_npx` entrypoint yields a refusal naming `npm install -g mcp-google-api@latest` and no registration write.
 - **TST-038**: MUST verify PKG-140/PKG-141/PKG-142/PKG-143/PKG-144/PKG-145 by running `npm test` (`tests/preReleaseCheck.unit.test.ts`): stubbed-`npm` sandbox runs assert no install in default mode, `npm ci` provisioning under `--install`, provisioning failure aborting in the `provisioning` phase, an unchanged integrity baseline after provisioning, and rejection of unsupported arguments.
 - **TST-039**: MUST verify REQ-242/REQ-243 by running `npm test` (`tests/configTableRenderer.unit.test.ts`, `tests/configRenderer.unit.test.ts`, `tests/configCommands.unit.test.ts`): structural validators accept only rounded-corner borders with the `╞═╪═╡` header separator and golden comparisons assert the new table border style; pass when all assertions hold.

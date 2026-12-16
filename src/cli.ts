@@ -707,7 +707,7 @@ export function runEnableDisableCliCommand(
  * the DES-016 masked key, then one line per processed CLI with its install
  * result, or the enable hint when zero CLIs are enabled.
  * @param key {string | undefined} Raw key argument from the command line.
- * @param options {object} `{ home?, streams? }`; streams default to process streams.
+ * @param options {object} `{ home?, streams?, launcher?, absoluteLauncher? }`; streams default to process streams.
  * @return {number} Exit code: 0 on success or zero enabled CLIs, 1 on validation, persistence, or install failure.
  * @see loadCliSettings
  * @see saveCliSettings
@@ -716,7 +716,12 @@ export function runEnableDisableCliCommand(
  */
 export function runApiKeyCommand(
   key: string | undefined,
-  options: { home?: string; streams?: ExecStreams; launcher?: McpServerRegistration }
+  options: {
+    home?: string;
+    streams?: ExecStreams;
+    launcher?: McpServerRegistration;
+    absoluteLauncher?: McpServerRegistration;
+  }
 ): number {
   const streams = options.streams ?? { stdout: process.stdout, stderr: process.stderr };
   const trimmed = (key ?? "").trim();
@@ -742,6 +747,7 @@ export function runApiKeyCommand(
     install = installEnabledCliResources({
       home: options.home,
       ...(options.launcher === undefined ? {} : { launcher: options.launcher }),
+      ...(options.absoluteLauncher === undefined ? {} : { absoluteLauncher: options.absoluteLauncher }),
     });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
@@ -941,19 +947,26 @@ export function runPortCommand(
 }
 
 /**
- * @brief Resolve the absolute global launcher required by install-kind commands.
+ * @brief Resolve the global launcher required by install-kind commands.
  * @details Runs `resolveInstalledLauncher` and then classifies the running
  * package root (`<module dir>/..`) through `describeEntrypointBinding`: a
  * source checkout or an npm `_npx` cache copy refuses registration
  * (REQ-235), and an unresolvable or absent global root refuses as well
- * (REQ-236). Every refusal names `npm install -g mcp-google-api@latest`.
- * @return {{ launcher?: McpServerRegistration; error?: string }} Absolute launcher or refusal diagnostic.
+ * (REQ-236). Every refusal names `npm install -g mcp-google-api@latest`. The
+ * resolved launcher is returned in both path forms so the opencode entry
+ * keeps absolute paths whatever `--home` overrides the configuration root
+ * (REQ-238).
+ * @return {{ launcher?: McpServerRegistration; absoluteLauncher?: McpServerRegistration; error?: string }} Launcher in both path forms or refusal diagnostic.
  * @note Complexity O(1) plus one child round-trip. Pure decision logic.
  * @see resolveInstalledLauncher
  * @see describeEntrypointBinding
- * @satisfies REQ-235, REQ-236
+ * @satisfies REQ-235, REQ-236, REQ-238
  */
-function resolveGlobalInstallLauncher(): { launcher?: McpServerRegistration; error?: string } {
+function resolveGlobalInstallLauncher(): {
+  launcher?: McpServerRegistration;
+  absoluteLauncher?: McpServerRegistration;
+  error?: string;
+} {
   const resolution = resolveInstalledLauncher();
   if (!resolution.ok) {
     return { error: resolution.error };
@@ -962,7 +975,7 @@ function resolveGlobalInstallLauncher(): { launcher?: McpServerRegistration; err
   if (bindingError !== undefined) {
     return { error: bindingError };
   }
-  return { launcher: resolution.launcher };
+  return { launcher: resolution.launcher, absoluteLauncher: resolution.absoluteLauncher };
 }
 
 /**
@@ -990,7 +1003,7 @@ function reportLauncherRefusal(error: string): number {
  * collected (REQ-116). With zero enabled CLIs prints the enable hint and
  * exits 0 (REQ-119).
  * @param operation {"install" | "uninstall"} Requested reciprocal operation.
- * @param options {object} `{ home?, streams? }`.
+ * @param options {object} `{ home?, streams?, launcher?, absoluteLauncher? }`.
  * @return {number} Exit code: 0 on success or zero enabled CLIs, 1 on failures.
  * @see installEnabledCliResources
  * @see uninstallEnabledCliResources
@@ -1002,6 +1015,7 @@ export function runInstallUninstallCommand(
     home?: string;
     streams?: ExecStreams;
     launcher?: McpServerRegistration;
+    absoluteLauncher?: McpServerRegistration;
   }
 ): number {
   const streams = options.streams ?? { stdout: process.stdout, stderr: process.stderr };
@@ -1016,6 +1030,7 @@ export function runInstallUninstallCommand(
         ? installEnabledCliResources({
             home: options.home,
             ...(options.launcher === undefined ? {} : { launcher: options.launcher }),
+            ...(options.absoluteLauncher === undefined ? {} : { absoluteLauncher: options.absoluteLauncher }),
           })
         : uninstallEnabledCliResources({ home: options.home });
   } catch (error: unknown) {
@@ -1697,6 +1712,9 @@ if (isMainModule) {
           process.exitCode = runApiKeyCommand(argv.key as string | undefined, {
             home: argv.home as string | undefined,
             ...(resolution.launcher === undefined ? {} : { launcher: resolution.launcher }),
+            ...(resolution.absoluteLauncher === undefined
+              ? {}
+              : { absoluteLauncher: resolution.absoluteLauncher }),
           });
         }
       )
@@ -1723,6 +1741,9 @@ if (isMainModule) {
           process.exitCode = runInstallUninstallCommand("install", {
             home: argv.home as string | undefined,
             ...(resolution.launcher === undefined ? {} : { launcher: resolution.launcher }),
+            ...(resolution.absoluteLauncher === undefined
+              ? {}
+              : { absoluteLauncher: resolution.absoluteLauncher }),
           });
         }
       )

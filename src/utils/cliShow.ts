@@ -10,7 +10,7 @@
  */
 
 import { loadCliSettings, MCP_SERVER_NAME } from "./cliSettings.js";
-import { CLI_TARGETS, readServerRegistration, type CliTargetId, type McpServerRegistration } from "./cliTargets.js";
+import { CLI_TARGETS, readStoredServerRegistration, type CliTargetId, type McpServerRegistration } from "./cliTargets.js";
 import {
   compareServerRegistration,
   formatServerRegistration,
@@ -136,10 +136,12 @@ function buildCliRows(home?: string): string[][] {
 /**
  * @brief Build the Installation Status table rows.
  * @details Emits one `mcp-google-api` server row per enabled CLI with
- * OK / MISSING / STALE detection: the stored launcher is compared with the
- * resolved global launcher and the stored command line is rendered in the
- * `Launcher` column with `~/`-rooted home references (REQ-118, REQ-237,
- * REQ-240, REQ-241). Complexity O(C) over the enabled CLI set.
+ * OK / MISSING / STALE detection: the stored launcher is decoded from either
+ * stored shape, compared with the resolved global launcher, and reported
+ * `STALE` whenever it was read from a deprecated legacy position (REQ-237,
+ * REQ-241); the stored command line is rendered in the `Launcher` column
+ * with `~/`-rooted home references (REQ-118, REQ-240). Complexity O(C) over
+ * the enabled CLI set.
  * @param home {string | undefined} Home-directory override.
  * @param expected {McpServerRegistration | undefined} Resolved global launcher; omitted when unresolvable.
  * @return {string[][]} `(Name, CLI, Enabled, Installed, Launcher)` rows.
@@ -154,13 +156,13 @@ function buildInstallRows(
   for (const cli of enabled) {
     const target = CLI_TARGETS[cli as CliTargetId];
     if (target === undefined) continue;
-    const binding = readServerRegistration(target, MCP_SERVER_NAME, home);
+    const stored = readStoredServerRegistration(target, MCP_SERVER_NAME, home);
     rows.push([
       MCP_SERVER_NAME,
       target.id,
       "yes",
-      compareServerRegistration(binding, expected, home),
-      formatServerRegistration(binding, home),
+      compareServerRegistration(stored?.entry, expected, home, stored?.legacy === true),
+      formatServerRegistration(stored?.entry, home),
     ]);
   }
   return rows;

@@ -165,7 +165,7 @@ mcp-google-api --unset Settings:host
 
 ## CLI agents: registration and removal
 
-`mcp-google-api install` registers, for every enabled CLI, the stdio entry `mcp-google-api` launching the Node.js executable plus the launcher of the globally installed package (`<npm global prefix>/…/bin/mcp-google-api.mjs`) with `start --stdio`, with no API key or environment payload embedded (the registered server reads its key from the settings file at startup). Every registered path inside the user home is written as a `~/`-rooted home reference instead of an absolute home-prefixed path; a path outside the home (for example a system `/usr/bin/node`) stays absolute. The entry always executes the global installation regardless of the MCP client launch directory and rewrites any legacy `npx -y mcp-google-api start --stdio` entry on the next run. `mcp-google-api show` reports the same paths home-rooted in both tables. `install` exits non-zero without writing any configuration when the running entrypoint is a source checkout or an npm `_npx` cache copy, naming `npm install -g mcp-google-api@latest`. It prints a per-CLI activity report and exits 1 on any per-CLI failure. `mcp-google-api uninstall` is the exact reciprocal; absent entries count as removed. Unrelated configuration entries are always preserved. With no enabled CLI both commands print an enable hint and exit 0. After changing a registration, reconnect the MCP client (pi: `/reload`) so the new entry is spawned; a client that does not expand a leading `~/` in `command` and `args` cannot resolve the home-referenced launcher.
+`mcp-google-api install` registers, for every enabled CLI, the stdio entry `mcp-google-api` launching the Node.js executable plus the launcher of the globally installed package (`<npm global prefix>/…/bin/mcp-google-api.mjs`) with `start --stdio`, with no API key or environment payload embedded (the registered server reads its key from the settings file at startup). Every registered path inside the user home is written as a `~/`-rooted home reference instead of an absolute home-prefixed path; a path outside the home (for example a system `/usr/bin/node`) stays absolute. The entry always executes the global installation regardless of the MCP client launch directory and rewrites any legacy `npx -y mcp-google-api start --stdio` entry on the next run. `mcp-google-api show` reports the same paths home-rooted in both tables. `install` exits non-zero without writing any configuration when the running entrypoint is a source checkout or an npm `_npx` cache copy, naming `npm install -g mcp-google-api@latest`. It prints a per-CLI activity report and exits 1 on any per-CLI failure. `mcp-google-api uninstall` is the exact reciprocal; absent entries count as removed. Unrelated configuration entries are always preserved. With no enabled CLI both commands print an enable hint and exit 0. After changing a registration, reconnect the MCP client (pi: `/reload`) so the new entry is spawned. A client that does not expand a leading `~/` in `command` and `args` cannot resolve the home-referenced launcher; OpenCode is such a client, so its entry is written differently (see below).
 
 | CLI | MCP configuration |
 | --- | --- |
@@ -174,12 +174,32 @@ mcp-google-api --unset Settings:host
 | codex | `~/.codex/config.toml` (`mcp_servers` table) |
 | copilot | `~/.copilot/mcp.json` (`mcpServers` map) |
 | openclaw | `~/.openclaw/openclaw.json` |
-| opencode | `~/.config/opencode/opencode.json` (`mcp` map) |
+| opencode | `~/.config/opencode/opencode.json` (`mcp.servers` map, OpenCode V2) |
 | pi | `~/.pi/agent/mcp.json` |
 
 - **pi**: reload the pi session after `install` or `uninstall` so the changed MCP configuration is loaded.
 - **OpenClaw**: reload the gateway or restart the agent session so the new server is connected.
+- **OpenCode**: reload OpenCode after `install` or `uninstall` so the changed MCP configuration is loaded; the entry follows the OpenCode V2 contract described below.
 - `mcp-google-api show` prints the CLI Configuration table (all seven agents) and the Installation Status table (server per enabled CLI, with OK, MISSING, or STALE status).
+
+### OpenCode V2 entry
+
+OpenCode V2 does not place server names directly under `mcp`, and it passes every command element verbatim, without a shell and without `~/` expansion. `install` therefore writes `mcp.servers.mcp-google-api` in `~/.config/opencode/opencode.json` as a `local` entry whose `command` array holds the Node.js executable, the launcher, `start`, and `--stdio`, every path absolute and no other key present (`<home>` is the absolute user home directory resolved at install time):
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "mcp-google-api": {
+        "type": "local",
+        "command": ["/usr/bin/node", "<home>/.npm-global/lib/node_modules/mcp-google-api/bin/mcp-google-api.mjs", "start", "--stdio"]
+      }
+    }
+  }
+}
+```
+
+`install`, `api-key`, and the post-`--upgrade` refresh also remove the deprecated `mcp.mcp-google-api` entry (`command` string plus `args` array) written by mcp-google-api 0.28.0 or earlier, which OpenCode V2 rejects, while preserving every unrelated key. `show` reports such a legacy entry `STALE` and `uninstall` removes both positions.
 
 ## Running the server
 

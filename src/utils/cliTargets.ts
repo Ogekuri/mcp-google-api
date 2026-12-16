@@ -6,11 +6,15 @@
  * `pi`) resolving the MCP configuration file from an injectable home root.
  * Registry iteration order is alphabetical, driving every printed CLI list
  * (REQ-110, REQ-117). MCP registration applies read-modify-write: JSON
- * targets merge the managed entry inside the target's MCP map (`mcpServers`,
- * or `mcp` for opencode, REQ-112) preserving every unrelated key; the TOML
- * target (codex) appends or removes the `[mcp_servers.<name>]` table without
- * touching other tables.
- * @satisfies DES-017, DES-019, REQ-110, REQ-112
+ * targets merge the managed entry inside the target's MCP map (the key path
+ * `jsonMcpMapKeys`: `mcpServers` by default, `mcp.servers` for opencode,
+ * REQ-112) preserving every unrelated key; the TOML target (codex) appends
+ * or removes the `[mcp_servers.<name>]` table without touching other
+ * tables. The opencode adapter stores the OpenCode V2 local entry
+ * `{ "type": "local", "command": [<command>, ...<args>] }` (REQ-114) and
+ * removes the deprecated `mcp.<name>` entry written by earlier versions
+ * surgically (REQ-232, REQ-115).
+ * @satisfies DES-017, DES-019, REQ-110, REQ-112, REQ-114
  */
 
 import {
@@ -37,8 +41,11 @@ export type CliTargetId =
   | "pi";
 
 /**
- * @brief MCP-server registration entry written into CLI configurations.
- * @details stdio launcher shape consumed by every supported CLI agent.
+ * @brief Canonical MCP-server registration entry shared by every supported CLI agent.
+ * @details In-memory stdio launcher shape `{ command, args }` produced by the
+ * launcher resolver and consumed by the `show` comparison. Each JSON target
+ * serializes it into its own stored shape (`serializeRegistrationEntry`,
+ * REQ-114).
  */
 export interface McpServerRegistration {
   command: string;
@@ -47,10 +54,40 @@ export interface McpServerRegistration {
 }
 
 /**
+ * @brief OpenCode V2 local MCP entry stored under `mcp.servers.<name>`.
+ * @details `command` holds the executable followed by every argument; the
+ * OpenCode V2 schema accepts no other required key and rejects unknown keys
+ * (REQ-114).
+ */
+export interface LocalCommandArrayMcpEntry {
+  type: "local";
+  command: string[];
+}
+
+/** @brief JSON value of one managed server entry in either supported stored shape. */
+export type StoredMcpServerEntry = McpServerRegistration | LocalCommandArrayMcpEntry;
+
+/**
+ * @brief Stored JSON shape of one managed server entry.
+ * @details `commandArgs` stores the canonical `{ command, args }` object;
+ * `localCommandArray` stores the OpenCode V2 local shape
+ * `{ "type": "local", "command": [<command>, ...<args>] }` (REQ-114).
+ */
+export type JsonEntryShape = "commandArgs" | "localCommandArray";
+
+/**
+ * @brief Path form of the registered launcher executable and script.
+ * @details `homeReference` renders every home-rooted path as `~/...`
+ * (REQ-238, REQ-239); `absolute` keeps every path absolute because the
+ * client passes command elements verbatim (LIM-010, REQ-238).
+ */
+export type LauncherPathStyle = "homeReference" | "absolute";
+
+/**
  * @brief Configuration format of one CLI's MCP configuration file.
- * @details `json` targets expose an MCP object map keyed per CLI
- * (`mcpServers` by default; `mcp` for opencode, REQ-112); `toml` targets
- * expose `mcp_servers` tables (codex `config.toml`).
+ * @details `json` targets expose an MCP object map at the adapter key path
+ * (`mcpServers` by default; `mcp.servers` for opencode, REQ-112); `toml`
+ * targets expose `mcp_servers` tables (codex `config.toml`).
  */
 export type CliConfigFormat = "json" | "toml";
 
@@ -64,11 +101,30 @@ export interface CliTarget {
   configFormat: CliConfigFormat;
   mcpConfigPath(home?: string): string;
   /**
-   * @brief JSON root key holding the MCP-server map of a `json` target.
-   * @details Defaults to `mcpServers`; opencode uses `mcp` (REQ-112).
-   * Ignored by `toml` targets.
+   * @brief JSON key path from the configuration root to the MCP-server map of a `json` target.
+   * @details Defaults to `["mcpServers"]`; opencode uses `["mcp", "servers"]`,
+   * the OpenCode V2 position that never holds server names directly under
+   * `mcp` (REQ-112). Ignored by `toml` targets.
    */
-  jsonMcpMapKey?: string;
+  jsonMcpMapKeys?: readonly string[];
+  /**
+   * @brief Deprecated JSON key path still holding entries written by earlier versions.
+   * @details opencode: `["mcp"]`, where versions <= 0.28.0 wrote the managed
+   * entry and which OpenCode V2 rejects. `install` removes a matching legacy
+   * entry surgically (REQ-232), `uninstall` removes it (REQ-115), and `show`
+   * reads it as a fallback (REQ-237). Absent for every other target.
+   */
+  jsonLegacyMcpMapKeys?: readonly string[];
+  /**
+   * @brief Stored JSON shape of the managed entry; defaults to `commandArgs`.
+   * @details opencode stores `localCommandArray` (REQ-114). Ignored by `toml` targets.
+   */
+  jsonEntryShape?: JsonEntryShape;
+  /**
+   * @brief Path form of the registered launcher; defaults to `homeReference`.
+   * @details opencode uses `absolute` (REQ-238, LIM-010).
+   */
+  launcherPathStyle?: LauncherPathStyle;
 }
 
 /** @brief Resolve the effective home root. */
@@ -120,12 +176,20 @@ const COPILOT_TARGET: CliTarget = {
 
 /**
  * @brief opencode adapter: `~/.config/opencode/opencode.json`.
- * @details MCP registration targets the JSON `mcp` map (REQ-112).
+ * @details MCP registration targets the OpenCode V2 `mcp.servers` map with a
+ * `localCommandArray` entry whose paths stay absolute (REQ-112, REQ-114,
+ * REQ-238); the deprecated `mcp` map only ever holds entries written by
+ * versions <= 0.28.0, which are removed surgically and never written again
+ * (REQ-232).
+ * @satisfies REQ-112, REQ-114, REQ-238
  */
 const OPENCODE_TARGET: CliTarget = {
   id: "opencode",
   configFormat: "json",
-  jsonMcpMapKey: "mcp",
+  jsonMcpMapKeys: ["mcp", "servers"],
+  jsonLegacyMcpMapKeys: ["mcp"],
+  jsonEntryShape: "localCommandArray",
+  launcherPathStyle: "absolute",
   mcpConfigPath: (home) => join(homeRoot(home), ".config", "opencode", "opencode.json"),
 };
 
@@ -202,45 +266,237 @@ function writeJsonConfig(configPath: string, value: Record<string, unknown>): vo
   renameSync(temporary, configPath);
 }
 
+/** @brief JSON key path of the default MCP-server map. */
+const DEFAULT_JSON_MCP_MAP_KEYS: readonly string[] = ["mcpServers"];
+
+/** @brief Stored `type` discriminator of the OpenCode V2 local MCP entry. */
+const LOCAL_COMMAND_ARRAY_TYPE = "local";
+
+/**
+ * @brief Resolve the JSON key path holding the MCP-server map of a `json` target.
+ * @param target {CliTarget} CLI adapter.
+ * @return {readonly string[]} Key path from the configuration root; `["mcpServers"]` by default.
+ * @note Complexity O(1). Pure; no side effects.
+ */
+function jsonMcpMapKeys(target: CliTarget): readonly string[] {
+  return target.jsonMcpMapKeys ?? DEFAULT_JSON_MCP_MAP_KEYS;
+}
+
+/**
+ * @brief Read the object stored at a JSON key path.
+ * @details Walks the path through plain objects only and returns undefined as
+ * soon as a level is missing, null, an array, or not an object, so a
+ * hand-edited file degrades to "absent" instead of throwing.
+ * @param config {Record<string, unknown>} Parsed configuration object.
+ * @param mapKeys {readonly string[]} Key path from the configuration root.
+ * @return {Record<string, unknown> | undefined} Object at the path; undefined when absent or malformed.
+ * @note Complexity O(path length). Pure; no side effects.
+ */
+function readJsonObjectPath(
+  config: Record<string, unknown>,
+  mapKeys: readonly string[]
+): Record<string, unknown> | undefined {
+  let node: unknown = config;
+  for (const key of mapKeys) {
+    node = (node as Record<string, unknown>)[key];
+    if (node === null || typeof node !== "object" || Array.isArray(node)) {
+      return undefined;
+    }
+  }
+  return node as Record<string, unknown>;
+}
+
+/**
+ * @brief Locate the MCP-server map of a JSON configuration for reading or removal.
+ * @details Returns undefined when a path level is absent; throws naming the
+ * offending key when a present level is null or not a plain object, so a
+ * malformed file is never overwritten.
+ * @param config {Record<string, unknown>} Parsed configuration object.
+ * @param mapKeys {readonly string[]} Key path from the configuration root.
+ * @param configPath {string} Target configuration file path, used in diagnostics.
+ * @return {Record<string, unknown> | undefined} Existing map object; undefined when absent.
+ * @throws {Error} When a present path level is not a plain object.
+ * @note Complexity O(path length). Pure; no side effects.
+ */
+function findJsonMap(
+  config: Record<string, unknown>,
+  mapKeys: readonly string[],
+  configPath: string
+): Record<string, unknown> | undefined {
+  let node: unknown = config;
+  for (const key of mapKeys) {
+    node = (node as Record<string, unknown>)[key];
+    if (node === undefined) return undefined;
+    if (node === null || typeof node !== "object" || Array.isArray(node)) {
+      throw new Error(`${key} is not an object: ${configPath}`);
+    }
+  }
+  return node as Record<string, unknown>;
+}
+
+/**
+ * @brief Locate or create the MCP-server map of a JSON configuration for an upsert.
+ * @details Every missing level is created as an empty object in place; a
+ * present level that is not a plain object throws naming the offending key,
+ * so a malformed file is never overwritten.
+ * @param config {Record<string, unknown>} Parsed configuration object; mutated in place.
+ * @param mapKeys {readonly string[]} Key path from the configuration root.
+ * @param configPath {string} Target configuration file path, used in diagnostics.
+ * @return {Record<string, unknown>} Existing or newly created map object.
+ * @throws {Error} When a present path level is not a plain object.
+ * @note Complexity O(path length). Side effects: creates missing path levels inside `config`.
+ */
+function ensureJsonMap(
+  config: Record<string, unknown>,
+  mapKeys: readonly string[],
+  configPath: string
+): Record<string, unknown> {
+  let node: Record<string, unknown> = config;
+  for (const key of mapKeys) {
+    const child: unknown = node[key] ?? {};
+    if (typeof child !== "object" || Array.isArray(child)) {
+      throw new Error(`${key} is not an object: ${configPath}`);
+    }
+    const record = child as Record<string, unknown>;
+    node[key] = record;
+    node = record;
+  }
+  return node;
+}
+
+/**
+ * @brief Detect the legacy `{ command, args }` entry written by versions <= 0.28.0.
+ * @details Matches a plain object carrying a string `command`, an `args`
+ * array, and no `type` key: exactly the shape earlier releases wrote at the
+ * deprecated opencode `mcp` position. Any other content at that key is left
+ * untouched (REQ-232).
+ * @param value {unknown} Stored JSON value of the managed server key.
+ * @return {boolean} True when the value matches the legacy shape.
+ * @note Complexity O(1). Pure; no side effects.
+ * @satisfies REQ-232
+ */
+function isLegacyCommandArgsEntry(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.command === "string" && Array.isArray(record.args) && record.type === undefined
+  );
+}
+
+/**
+ * @brief Accept an array holding strings only.
+ * @param value {unknown} Candidate array.
+ * @return {string[] | undefined} The array when every element is a string; undefined otherwise.
+ * @note Complexity O(n). Pure; no side effects.
+ */
+function asStringArray(value: unknown): string[] | undefined {
+  if (!Array.isArray(value) || !value.every((item) => typeof item === "string")) return undefined;
+  return value as string[];
+}
+
+/**
+ * @brief Serialize one canonical registration entry into the stored JSON shape of a target.
+ * @details `commandArgs` targets store the entry verbatim. The OpenCode
+ * `localCommandArray` target stores `{ "type": "local", "command": [<command>, ...<args>] }`
+ * and nothing else, because the OpenCode V2 schema rejects additional keys;
+ * `env` is never serialized because managed registrations carry none
+ * (REQ-114).
+ * @param target {CliTarget} CLI adapter.
+ * @param entry {McpServerRegistration} Canonical `{ command, args }` registration entry.
+ * @return {StoredMcpServerEntry} JSON value to store under the managed server key.
+ * @note Complexity O(arguments). Pure; no side effects.
+ * @satisfies REQ-114
+ */
+function serializeRegistrationEntry(target: CliTarget, entry: McpServerRegistration): StoredMcpServerEntry {
+  if (target.jsonEntryShape !== "localCommandArray") {
+    return entry;
+  }
+  return { type: LOCAL_COMMAND_ARRAY_TYPE, command: [entry.command, ...(entry.args ?? [])] };
+}
+
+/**
+ * @brief Decode one stored JSON entry into the canonical `{ command, args }` shape.
+ * @details `commandArgs` targets return the stored value unchanged. The
+ * OpenCode `localCommandArray` target accepts both stored shapes: the V2
+ * entry (`"type": "local"` plus a non-empty `command` string array) splits
+ * into `command` and `args`, and the legacy object (`command` string plus
+ * optional `args` string array) passes through; anything else yields
+ * undefined (REQ-237, REQ-241).
+ * @param target {CliTarget} CLI adapter.
+ * @param value {unknown} Stored JSON value of the managed server key.
+ * @return {McpServerRegistration | undefined} Canonical registration entry; undefined when absent or unrecognized.
+ * @note Complexity O(arguments). Pure; no side effects.
+ * @satisfies REQ-237, REQ-241
+ */
+function decodeRegistrationEntry(target: CliTarget, value: unknown): McpServerRegistration | undefined {
+  if (value === undefined || target.jsonEntryShape !== "localCommandArray") {
+    return value as McpServerRegistration | undefined;
+  }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  if (record.type === LOCAL_COMMAND_ARRAY_TYPE) {
+    const command = asStringArray(record.command);
+    if (command === undefined || command.length === 0) return undefined;
+    const entry: McpServerRegistration = { command: command[0] };
+    if (command.length > 1) entry.args = command.slice(1);
+    return entry;
+  }
+  if (typeof record.command === "string") {
+    const entry: McpServerRegistration = { command: record.command };
+    const args = asStringArray(record.args);
+    if (args !== undefined) entry.args = args;
+    return entry;
+  }
+  return undefined;
+}
+
 /**
  * @brief Register an MCP-server entry in a JSON MCP-map configuration.
  * @details Read-modify-write: parses the file (missing files start as `{}`),
- * upserts `<mapKey>.<serverName>` (default `mcpServers`; `mcp` for opencode,
- * REQ-112) leaving every unrelated key untouched, and replaces the file
- * atomically.
+ * upserts the entry at `<mapKeys>.<serverName>` (default `mcpServers`;
+ * `mcp.servers` for opencode, REQ-112) leaving every unrelated key untouched,
+ * removes the managed entry from the deprecated `legacyMapKeys` position when
+ * it matches the legacy shape written by earlier versions (REQ-232), and
+ * replaces the file atomically in one write.
  * @param configPath {string} JSON configuration file path.
  * @param serverName {string} Server key inside the MCP map.
- * @param entry {McpServerRegistration} Registration entry to upsert.
- * @param mapKey {string} JSON root key holding the MCP map; defaults to `mcpServers`.
+ * @param entry {StoredMcpServerEntry} Stored registration value to upsert.
+ * @param mapKeys {readonly string[]} JSON key path to the MCP map; defaults to `["mcpServers"]`.
+ * @param legacyMapKeys {readonly string[] | undefined} JSON key path of the deprecated MCP map to clean.
  * @return {void}
  * @throws {Error} When the existing file is malformed or the write fails.
- * @satisfies DES-019, REQ-112
+ * @satisfies DES-019, REQ-112, REQ-232
  */
 export function writeJsonMcpServerEntry(
   configPath: string,
   serverName: string,
-  entry: McpServerRegistration,
-  mapKey = "mcpServers"
+  entry: StoredMcpServerEntry,
+  mapKeys: readonly string[] = DEFAULT_JSON_MCP_MAP_KEYS,
+  legacyMapKeys?: readonly string[]
 ): void {
   const config = readJsonConfig(configPath);
-  const mcpServers = (config[mapKey] ?? {}) as Record<string, unknown>;
-  if (mcpServers === null || typeof mcpServers !== "object" || Array.isArray(mcpServers)) {
-    throw new Error(`${mapKey} is not an object: ${configPath}`);
+  const map = ensureJsonMap(config, mapKeys, configPath);
+  map[serverName] = entry;
+  if (legacyMapKeys !== undefined) {
+    const legacyMap = readJsonObjectPath(config, legacyMapKeys);
+    if (legacyMap !== undefined && isLegacyCommandArgsEntry(legacyMap[serverName])) {
+      delete legacyMap[serverName];
+    }
   }
-  mcpServers[serverName] = entry;
-  config[mapKey] = mcpServers;
   writeJsonConfig(configPath, config);
 }
 
 /**
  * @brief Remove an MCP-server entry from a JSON MCP-map configuration.
- * @details Deletes `<mapKey>.<serverName>` (default `mcpServers`; `mcp` for
- * opencode, REQ-112) when present and rewrites the file atomically; an
- * empty map object is kept to minimize disruption. Missing files are a
- * successful no-op.
+ * @details Deletes `<mapKeys>.<serverName>` (default `mcpServers`;
+ * `mcp.servers` for opencode, REQ-112) and the same key at the deprecated
+ * `legacyMapKeys` position (`mcp` for opencode, REQ-115) when present, then
+ * rewrites the file atomically once; an empty map object is kept to minimize
+ * disruption. Missing files and absent entries are a successful no-op.
  * @param configPath {string} JSON configuration file path.
  * @param serverName {string} Server key inside the MCP map.
- * @param mapKey {string} JSON root key holding the MCP map; defaults to `mcpServers`.
+ * @param mapKeys {readonly string[]} JSON key path to the MCP map; defaults to `["mcpServers"]`.
+ * @param legacyMapKeys {readonly string[] | undefined} JSON key path of the deprecated MCP map to clean.
  * @return {boolean} True when an entry was removed; false when absent.
  * @throws {Error} When the existing file is malformed or the write fails.
  * @satisfies DES-019, REQ-115
@@ -248,42 +504,45 @@ export function writeJsonMcpServerEntry(
 export function removeJsonMcpServerEntry(
   configPath: string,
   serverName: string,
-  mapKey = "mcpServers"
+  mapKeys: readonly string[] = DEFAULT_JSON_MCP_MAP_KEYS,
+  legacyMapKeys?: readonly string[]
 ): boolean {
   if (!existsSync(configPath)) return false;
   const config = readJsonConfig(configPath);
-  const mcpServers = config[mapKey];
-  if (mcpServers === undefined) return false;
-  if (mcpServers === null || typeof mcpServers !== "object" || Array.isArray(mcpServers)) {
-    throw new Error(`${mapKey} is not an object: ${configPath}`);
+  const map = findJsonMap(config, mapKeys, configPath);
+  const legacyMap =
+    legacyMapKeys === undefined ? undefined : readJsonObjectPath(config, legacyMapKeys);
+  let removed = false;
+  if (map !== undefined && serverName in map) {
+    delete map[serverName];
+    removed = true;
   }
-  const map = mcpServers as Record<string, unknown>;
-  if (!(serverName in map)) return false;
-  delete map[serverName];
-  config[mapKey] = map;
+  if (legacyMap !== undefined && serverName in legacyMap) {
+    delete legacyMap[serverName];
+    removed = true;
+  }
+  if (!removed) return false;
   writeJsonConfig(configPath, config);
   return true;
 }
 
 /**
  * @brief Read one MCP-server entry from a JSON MCP-map configuration.
+ * @details Tolerant presence read: a missing file, malformed JSON, or a
+ * non-object map level yields undefined instead of throwing.
  * @param configPath {string} JSON configuration file path.
  * @param serverName {string} Server key inside the MCP map.
- * @param mapKey {string} JSON root key holding the MCP map; defaults to `mcpServers`.
- * @return {McpServerRegistration | undefined} Entry when registered; undefined otherwise.
+ * @param mapKeys {readonly string[]} JSON key path to the MCP map; defaults to `["mcpServers"]`.
+ * @return {StoredMcpServerEntry | undefined} Stored value when present; undefined otherwise.
  */
 export function readJsonMcpServerEntry(
   configPath: string,
   serverName: string,
-  mapKey = "mcpServers"
-): McpServerRegistration | undefined {
+  mapKeys: readonly string[] = DEFAULT_JSON_MCP_MAP_KEYS
+): StoredMcpServerEntry | undefined {
   try {
-    const config = readJsonConfig(configPath);
-    const mcpServers = config[mapKey];
-    if (mcpServers === null || typeof mcpServers !== "object" || Array.isArray(mcpServers)) {
-      return undefined;
-    }
-    return (mcpServers as Record<string, McpServerRegistration>)[serverName];
+    const map = readJsonObjectPath(readJsonConfig(configPath), mapKeys);
+    return map === undefined ? undefined : (map[serverName] as StoredMcpServerEntry | undefined);
   } catch {
     return undefined;
   }
@@ -498,51 +757,117 @@ function readTomlSection(content: string, serverName: string): McpServerRegistra
 }
 
 /**
+ * @brief Managed server entry of one CLI target as stored on disk.
+ * @details `entry` is the decoded canonical `{ command, args }` shape shared
+ * by the `show` comparison and the Launcher column (REQ-237, REQ-241).
+ * `legacy` marks an entry read from a deprecated position that its client
+ * rejects; `show` always reports such an entry `STALE` (REQ-237).
+ * @satisfies REQ-237
+ */
+export interface StoredServerRegistration {
+  entry: McpServerRegistration;
+  legacy: boolean;
+}
+
+/**
  * @brief Read the managed server entry of one CLI target in either config format.
- * @details JSON targets delegate to `readJsonMcpServerEntry`; TOML targets
- * parse the managed table through `readTomlSection`. Missing files and
- * unparseable content yield undefined so `show` reports MISSING instead of failing.
+ * @details JSON targets read `<mapKeys>.<serverName>` first and fall back to
+ * the deprecated `legacyMapKeys` position (flagged `legacy`) when the primary
+ * position holds no entry; both stored shapes decode into the canonical
+ * `{ command, args }` entry (REQ-237, REQ-241). TOML targets parse the
+ * managed table through `readTomlSection`. Missing files and unparseable
+ * content yield undefined so `show` reports MISSING instead of failing.
  * @param target {CliTarget} CLI adapter.
  * @param serverName {string} Managed server key.
  * @param home {string | undefined} Home-directory override.
- * @return {McpServerRegistration | undefined} Stored registration entry, when present.
+ * @return {StoredServerRegistration | undefined} Stored registration entry, when present.
  * @note Complexity O(file size). Read-only.
- * @satisfies REQ-237
+ * @satisfies REQ-237, REQ-241
+ */
+export function readStoredServerRegistration(
+  target: CliTarget,
+  serverName: string,
+  home?: string
+): StoredServerRegistration | undefined {
+  const configPath = target.mcpConfigPath(home);
+  if (target.configFormat === "toml") {
+    if (!existsSync(configPath)) return undefined;
+    try {
+      const entry = readTomlSection(readFileSync(configPath, "utf-8"), serverName);
+      return entry === undefined ? undefined : { entry, legacy: false };
+    } catch {
+      return undefined;
+    }
+  }
+  const entry = decodeRegistrationEntry(
+    target,
+    readJsonMcpServerEntry(configPath, serverName, jsonMcpMapKeys(target))
+  );
+  if (entry !== undefined) {
+    return { entry, legacy: false };
+  }
+  if (target.jsonLegacyMcpMapKeys === undefined) {
+    return undefined;
+  }
+  const legacyEntry = decodeRegistrationEntry(
+    target,
+    readJsonMcpServerEntry(configPath, serverName, target.jsonLegacyMcpMapKeys)
+  );
+  return legacyEntry === undefined ? undefined : { entry: legacyEntry, legacy: true };
+}
+
+/**
+ * @brief Read the canonical managed server entry of one CLI target in either config format.
+ * @details Convenience view of `readStoredServerRegistration` returning only
+ * the decoded `{ command, args }` entry.
+ * @param target {CliTarget} CLI adapter.
+ * @param serverName {string} Managed server key.
+ * @param home {string | undefined} Home-directory override.
+ * @return {McpServerRegistration | undefined} Decoded registration entry, when present.
+ * @note Complexity O(file size). Read-only.
+ * @satisfies REQ-237, REQ-241
  */
 export function readServerRegistration(
   target: CliTarget,
   serverName: string,
   home?: string
 ): McpServerRegistration | undefined {
-  const configPath = target.mcpConfigPath(home);
-  if (target.configFormat === "toml") {
-    if (!existsSync(configPath)) return undefined;
-    try {
-      return readTomlSection(readFileSync(configPath, "utf-8"), serverName);
-    } catch {
-      return undefined;
-    }
-  }
-  return readJsonMcpServerEntry(configPath, serverName, target.jsonMcpMapKey);
+  return readStoredServerRegistration(target, serverName, home)?.entry;
 }
 
 /**
  * @brief Detect whether a CLI has the managed server entry registered.
+ * @details True when the entry/table is present at the primary position or,
+ * for opencode, at the deprecated `mcp.<name>` position (REQ-237).
  * @param target {CliTarget} CLI adapter.
  * @param serverName {string} Managed server key.
  * @param home {string | undefined} Home-directory override.
  * @return {boolean} True when the entry/table is present and parseable.
+ * @satisfies REQ-237
  */
 export function isServerRegistered(target: CliTarget, serverName: string, home?: string): boolean {
   const configPath = target.mcpConfigPath(home);
   if (target.configFormat === "toml") {
     return hasTomlMcpServerSection(configPath, serverName);
   }
-  return readJsonMcpServerEntry(configPath, serverName, target.jsonMcpMapKey) !== undefined;
+  if (readJsonMcpServerEntry(configPath, serverName, jsonMcpMapKeys(target)) !== undefined) {
+    return true;
+  }
+  return (
+    target.jsonLegacyMcpMapKeys !== undefined &&
+    readJsonMcpServerEntry(configPath, serverName, target.jsonLegacyMcpMapKeys) !== undefined
+  );
 }
 
 /**
  * @brief Write or remove the managed server entry for one CLI target.
+ * @details TOML targets append or remove the managed table. JSON targets
+ * upsert the entry serialized into the target's stored shape at the adapter
+ * key path (`mcp.servers` with the OpenCode V2 local entry for opencode,
+ * REQ-112, REQ-114), which also removes a matching legacy entry from the
+ * deprecated position (REQ-232); removal deletes both positions (REQ-115).
+ * @pre A `localCommandArray` target MUST receive absolute paths: OpenCode V2
+ * passes command elements verbatim and never expands `~/` (LIM-010, REQ-238).
  * @param target {CliTarget} CLI adapter.
  * @param serverName {string} Managed server key.
  * @param entry {McpServerRegistration | undefined} Entry to register;
@@ -550,7 +875,7 @@ export function isServerRegistered(target: CliTarget, serverName: string, home?:
  * @param home {string | undefined} Home-directory override.
  * @return {void}
  * @throws {Error} When the configuration read-modify-write fails.
- * @satisfies DES-019, REQ-112, REQ-115
+ * @satisfies DES-019, REQ-112, REQ-114, REQ-115, REQ-232
  */
 export function applyServerRegistration(
   target: CliTarget,
@@ -568,8 +893,14 @@ export function applyServerRegistration(
     return;
   }
   if (entry === undefined) {
-    removeJsonMcpServerEntry(configPath, serverName, target.jsonMcpMapKey);
+    removeJsonMcpServerEntry(configPath, serverName, jsonMcpMapKeys(target), target.jsonLegacyMcpMapKeys);
   } else {
-    writeJsonMcpServerEntry(configPath, serverName, entry, target.jsonMcpMapKey);
+    writeJsonMcpServerEntry(
+      configPath,
+      serverName,
+      serializeRegistrationEntry(target, entry),
+      jsonMcpMapKeys(target),
+      target.jsonLegacyMcpMapKeys
+    );
   }
 }
