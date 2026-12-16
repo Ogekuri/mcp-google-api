@@ -22,7 +22,7 @@
 <p align="center">
   <strong>MCP Google API server — Google APIs for AI agents over the <a href="https://modelcontextprotocol.io">Model Context Protocol</a></strong>
   <br>
-  The server exposes Google API families to AI agents over stdio or Streamable HTTP. The currently implemented family is <strong>Google Maps</strong>, providing 18 read-only tools: geocoding and reverse geocoding, Places API (New) text search with server-side filters (<code>priceLevels</code>, <code>minRating</code>, <code>strictTypeFiltering</code>), nearby search with client-side <code>openNow</code> and <code>minRating</code> post-filters, place details, directions, distance matrix, timezone, elevation, weather, air quality, static maps, batch geocode, and the composite tools explore-area, plan-route, compare-places, search-along-route, and local-rank-tracker. Tools are declared read-only, non-destructive, idempotent, and open-world via MCP annotations. The server installs itself into supported CLI agents (antigravity, claude, codex, copilot, openclaw, opencode, pi) with one command.
+  The server exposes Google API families to AI agents over stdio or Streamable HTTP. The currently implemented family is <strong>Google Maps</strong>, providing 18 read-only tools: geocoding and reverse geocoding, Places API (New) text search with server-side filters (<code>priceLevels</code>, <code>minRating</code>, <code>strictTypeFiltering</code>), nearby search with client-side <code>openNow</code> and <code>minRating</code> post-filters, place details, directions, distance matrix, timezone, elevation, weather, air quality, static maps, batch geocode, and the composite tools explore-area, plan-route, compare-places, search-along-route, and local-rank-tracker. Tools are declared read-only, non-destructive, idempotent, and open-world via MCP annotations. On Linux, the server also runs unattended as a <code>systemd --user</code> HTTP service with live configuration reload and transparent periodic auto-updates.
 </p>
 
 <p align="center">
@@ -41,15 +41,15 @@
 
 # Feature Highlights
 
-`install` registers the server in every enabled CLI agent; one configuration file holds every setting.
+One configuration file holds every setting; run locally over stdio, share over Streamable HTTP, or deploy unattended as a Linux `systemd --user` service.
 
 - **18 Google Maps tools** — geocoding, Places API (New) search and details, directions, distance matrix, weather, air quality, timezone, elevation, static maps, batch geocode, plus composite tools that chain geocoding, search, details, and routing (full catalog: [docs/TOOLS.md](https://github.com/Ogekuri/mcp-google-api/blob/main/docs/TOOLS.md)).
 - **Two transports** — stdio for locally registered MCP clients and Streamable HTTP at `/mcp` with per-session isolation.
-- **CLI agent integration** — `enable` selects agents (`antigravity`, `claude`, `codex`, `copilot`, `openclaw`, `opencode`, `pi`); `install` registers the server with a per-CLI activity report; `show` reports OK, MISSING, or STALE status.
-- **Single-file configuration** — the Google Maps API key, enabled agents, exposed tools, HTTP host and port, and the update check live in `~/.config/mcp-google-api/config.json`, managed through dedicated commands or the configuration interface; no environment variables.
+- **Linux systemd user service** — `mcp-google-api service` manages `~/.config/systemd/user/mcp-google-api.service` running `start --service`, with `SIGHUP` live configuration reload, `SIGTERM`/`SIGINT` soft-shutdown, `journalctl`-compatible syslog-prefixed logging, and transparent periodic auto-updates (default every 5 minutes).
+- **Single-file configuration** — the Google Maps API key, exposed tools, HTTP host and port, log level, and update settings live in `~/.config/mcp-google-api/config.json`, managed through dedicated commands or the configuration interface; no environment variables.
 - **Per-request credentials** — HTTP requests may override the configured key with the `X-Google-Maps-API-Key` or `Authorization: Bearer` header; each session keeps its own key.
-- **Standalone CLI** — `doctor` self-checks, `exec` one-shot tool calls, `batch-geocode` with bounded concurrency, `snippet` registration JSON.
-- **Automatic update check** — compares the running version against the npm registry at startup (stderr only, never blocks startup, on by default); `--ver` and `--upgrade` management commands.
+- **Standalone CLI** — `doctor` self-checks, `exec` one-shot tool calls, `batch-geocode` with bounded concurrency, and generic `snippet` registration JSON (stdio or Streamable HTTP).
+- **Automatic updates** — compares the running version against the npm registry at startup (stderr only, never blocks startup, on by default), polls periodically in `--service` mode for transparent self-updates, plus `--ver`, `--upgrade`, and `--uninstall` management commands.
 
 # Quick Start
 
@@ -68,16 +68,14 @@ mcp-google-api api-key "AIza..."
 mcp-google-api doctor          # local self-check: Node, package, key, settings (no network)
 ```
 
-**3. Run** — select the CLI agents to register (supported: `antigravity`, `claude`, `codex`, `copilot`, `openclaw`, `opencode`, `pi`), register the server, then start it:
+**3. Run** — start over stdio, Streamable HTTP, or as a Linux systemd user service (and optionally print a generic MCP client registration snippet):
 
 ```bash
-mcp-google-api enable pi
-mcp-google-api install         # registers the server in every enabled CLI
-mcp-google-api start --stdio   # stdio transport (used by the registered CLI entries)
-mcp-google-api start           # Streamable HTTP at http://127.0.0.1:3000/mcp
+mcp-google-api start --stdio                    # stdio transport (for locally registered MCP clients)
+mcp-google-api start                            # Streamable HTTP at http://127.0.0.1:3000/mcp
+mcp-google-api service install --enable --start # Linux systemd user service (unattended HTTP mode)
+mcp-google-api snippet                          # print a generic stdio MCP registration JSON snippet
 ```
-
-Reload the enabled CLI agent after `install` so it loads the registered `mcp-google-api` server and its tools.
 
 # Requirements
 
@@ -96,7 +94,8 @@ Reload the enabled CLI agent after `install` so it loads the registered `mcp-goo
 | **Weather API** | `maps_weather` (unsupported locations return a dedicated error) |
 | **Air Quality API** | `maps_air_quality` |
 
-- **MCP client** (optional): any Model Context Protocol client using stdio or Streamable HTTP. The CLI agents with automated registration are `antigravity`, `claude`, `codex`, `copilot`, `openclaw`, `opencode`, and `pi`.
+- **MCP client** (optional): any Model Context Protocol client using stdio or Streamable HTTP. Use `mcp-google-api snippet` to generate copy-pasteable registration JSON without modifying client files.
+- **Linux systemd** (optional): required only for the `mcp-google-api service` user-service lifecycle commands (`service unit` prints the unit template on any platform).
 
 After installation verify the setup with `mcp-google-api doctor` (no network calls) and optionally `mcp-google-api doctor --live` (billable probes). Restrict the exposed tool set with `mcp-google-api tools` (see [User's Guide](#users-guide)).
 
@@ -104,33 +103,35 @@ After installation verify the setup with `mcp-google-api doctor` (no network cal
 
 ## Configuration file
 
-Every setting is persisted in `~/.config/mcp-google-api/config.json` through dedicated commands; **no environment variables are used**. `api-key` is the only API-key configuration path.
+Every setting is persisted in `~/.config/mcp-google-api/config.json` through dedicated commands or the configuration interface; **no environment variables are used**. `api-key` is the only API-key configuration path.
 
 ```json
 {
-  "enabled": ["pi"],
   "apiKey": "AIza...",
   "autoUpdate": true,
+  "autoUpdateIntervalMinutes": 5,
   "enabledTools": "*",
   "host": "127.0.0.1",
-  "port": 3000
+  "port": 3000,
+  "logLevel": "info"
 }
 ```
 
 | Command | Field | Purpose |
 | --- | --- | --- |
-| `mcp-google-api api-key <key>` | `apiKey` | Validate (20-50 characters: letters, digits, hyphens, underscores), persist the Google Maps API key, then refresh every enabled CLI registration; masked in every report |
-| `mcp-google-api enable <cli>` / `disable <cli>` | `enabled` | Add or remove a CLI agent (idempotent, case-insensitive; an unsupported name exits 2 with the ordered list of supported names) |
+| `mcp-google-api api-key <key>` | `apiKey` | Validate (20-50 characters: letters, digits, hyphens, underscores) and persist the Google Maps API key; masked in every report and log line |
 | `mcp-google-api tools <names\|*>` | `enabledTools` | Restrict the exposed tools with a comma-separated list, e.g. `maps_geocode,maps_search_places`; `*` exposes all 18 tools; unknown names are rejected; a persisted list matching zero tools falls back to the full set with an error log |
 | `mcp-google-api host <host>` | `host` | HTTP bind host (default `127.0.0.1` loopback; `0.0.0.0` for all interfaces) |
 | `mcp-google-api port <port>` | `port` | HTTP listen port, integer 1-65535 (default `3000`) |
-| `mcp-google-api auto-update <enable\|disable\|1\|0>` | `autoUpdate` | Enable or disable the startup update check (enabled by default) |
+| `mcp-google-api auto-update <enable\|disable\|1\|0>` | `autoUpdate` | Enable or disable startup update checks and periodic `--service` auto-updates (default `true`) |
+| `mcp-google-api --set Settings:autoUpdateIntervalMinutes <1-1440>` | `autoUpdateIntervalMinutes` | Polling interval in minutes for periodic `--service` auto-updates, integer 1-1440 (default `5`) |
+| `mcp-google-api --set Settings:logLevel <debug\|info\|warn\|error>` | `logLevel` | Diagnostic log verbosity threshold on stderr (default `"info"`) |
 
-The `--host` and `--port` flags (`-p`) override the persisted settings for a single `start` or `run` invocation. Missing or malformed settings content loads with normalized defaults. The configuration and registration commands (`enable`, `disable`, `auto-update`, `tools`, `host`, `port`, `api-key`, `install`, `uninstall`, `show`) accept `--home <dir>` to target an alternative home root.
+The `--host` and `--port` flags (`-p`) override the persisted settings for a single `start` or `run` invocation. Missing or malformed settings content loads with normalized defaults. The settings and service commands (`auto-update`, `tools`, `host`, `port`, `api-key`, `service`) accept `--home <dir>` to target an alternative home root.
 
 ## Configuration interface
 
-The settings file is also readable and writable through canonical paths. The root section is `Settings` with parameters `enabled`, `apiKey`, `autoUpdate`, `enabledTools`, `host`, and `port`. Path segments are separated by `:` and are case-sensitive.
+The settings file is also readable and writable through canonical paths. The root section is `Settings` with parameters `apiKey`, `autoUpdate`, `autoUpdateIntervalMinutes`, `enabledTools`, `host`, `port`, and `logLevel`. Path segments are separated by `:` and are case-sensitive.
 
 | Flag | Purpose |
 | --- | --- |
@@ -139,67 +140,21 @@ The settings file is also readable and writable through canonical paths. The roo
 | `--print-raw` | Print the settings file bytes unchanged |
 | `--get Path` | Print one value as bare JSON (pipeable) |
 | `--set Path Value` | Set a value; non-string parameters take a JSON literal |
-| `--unset Path` | Restore the schema default, or delete one array element |
-
-Array operations on `Settings:enabled`:
-
-- `Settings:enabled:<Idx>` — read (`--get`), replace (`--set`), or delete (`--unset`); `0 <= Idx < length`.
-- `Settings:enabled:+` or `Settings:enabled:append` — append one element (write only).
-- `Settings:enabled:insert:<Idx>` — insert one element; `0 <= Idx <= length` (write only).
+| `--unset Path` | Restore the schema default for a parameter or section |
 
 ```bash
 mcp-google-api --print
-mcp-google-api --info Settings:enabled
+mcp-google-api --info Settings:logLevel
 mcp-google-api --get Settings:port
 mcp-google-api --set Settings:port 3100
-mcp-google-api --set Settings:enabled:+ "pi"
-mcp-google-api --unset Settings:enabled:0
+mcp-google-api --set Settings:autoUpdateIntervalMinutes 15
+mcp-google-api --set Settings:logLevel "debug"
 mcp-google-api --unset Settings:host
 ```
 
 - The settings file and its directory are created from defaults when missing; an existing file is never rewritten by display commands.
 - `--set` and `--unset` validate the whole document. Malformed JSON, wrong types, violated constraints, or invalid existing content exit 1 with a stderr diagnostic and leave the file unchanged.
 - Successful `--set` and `--unset` print one confirmation naming the full canonical path.
-- `enabled` accepts only supported CLI names (stored in lowercase) and rejects duplicates.
-- `--set Settings:enabled` and `--set Settings:apiKey` update the settings file only; run `install` or `api-key` to refresh registrations.
-
-## CLI agents: registration and removal
-
-`mcp-google-api install` registers, for every enabled CLI, the stdio entry `mcp-google-api` launching the Node.js executable plus the launcher of the globally installed package (`<npm global prefix>/…/bin/mcp-google-api.mjs`) with `start --stdio`, with no API key or environment payload embedded (the registered server reads its key from the settings file at startup). Every registered path inside the user home is written as a `~/`-rooted home reference instead of an absolute home-prefixed path; a path outside the home (for example a system `/usr/bin/node`) stays absolute. The entry always executes the global installation regardless of the MCP client launch directory and rewrites any legacy `npx -y mcp-google-api start --stdio` entry on the next run. `mcp-google-api show` reports the same paths home-rooted in both tables. `install` exits non-zero without writing any configuration when the running entrypoint is a source checkout or an npm `_npx` cache copy, naming `npm install -g mcp-google-api@latest`. It prints a per-CLI activity report and exits 1 on any per-CLI failure. `mcp-google-api uninstall` is the exact reciprocal; absent entries count as removed. Unrelated configuration entries are always preserved. With no enabled CLI both commands print an enable hint and exit 0. After changing a registration, reconnect the MCP client (pi: `/reload`) so the new entry is spawned. A client that does not expand a leading `~/` in `command` and `args` cannot resolve the home-referenced launcher; OpenCode is such a client, so its entry is written differently (see below).
-
-| CLI | MCP configuration |
-| --- | --- |
-| antigravity | `~/.gemini/settings.json` |
-| claude | `~/.claude.json` |
-| codex | `~/.codex/config.toml` (`mcp_servers` table) |
-| copilot | `~/.copilot/mcp.json` (`mcpServers` map) |
-| openclaw | `~/.openclaw/openclaw.json` |
-| opencode | `~/.config/opencode/opencode.json` (`mcp.servers` map, OpenCode V2) |
-| pi | `~/.pi/agent/mcp.json` |
-
-- **pi**: reload the pi session after `install` or `uninstall` so the changed MCP configuration is loaded.
-- **OpenClaw**: reload the gateway or restart the agent session so the new server is connected.
-- **OpenCode**: reload OpenCode after `install` or `uninstall` so the changed MCP configuration is loaded; the entry follows the OpenCode V2 contract described below.
-- `mcp-google-api show` prints the CLI Configuration table (all seven agents) and the Installation Status table (server per enabled CLI, with OK, MISSING, or STALE status).
-
-### OpenCode V2 entry
-
-OpenCode V2 does not place server names directly under `mcp`, and it passes every command element verbatim, without a shell and without `~/` expansion. `install` therefore writes `mcp.servers.mcp-google-api` in `~/.config/opencode/opencode.json` as a `local` entry whose `command` array holds the Node.js executable, the launcher, `start`, and `--stdio`, every path absolute and no other key present (`<home>` is the absolute user home directory resolved at install time):
-
-```json
-{
-  "mcp": {
-    "servers": {
-      "mcp-google-api": {
-        "type": "local",
-        "command": ["/usr/bin/node", "<home>/.npm-global/lib/node_modules/mcp-google-api/bin/mcp-google-api.mjs", "start", "--stdio"]
-      }
-    }
-  }
-}
-```
-
-`install`, `api-key`, and the post-`--upgrade` refresh also remove the deprecated `mcp.mcp-google-api` entry (`command` string plus `args` array) written by mcp-google-api 0.28.0 or earlier, which OpenCode V2 rejects, while preserving every unrelated key. `show` reports such a legacy entry `STALE` and `uninstall` removes both positions.
 
 ## Running the server
 
@@ -207,24 +162,60 @@ OpenCode V2 does not place server names directly under `mcp`, and it passes ever
 mcp-google-api start --stdio                    # stdio transport (stdout reserved for JSON-RPC; logs on stderr)
 mcp-google-api start                            # Streamable HTTP at http://127.0.0.1:3000/mcp
 mcp-google-api start --host 0.0.0.0 --port 3100 # override host and port for one run
+mcp-google-api start --service                  # unattended Streamable HTTP service mode (Linux systemd)
 mcp-google-api run --stdio                      # alias of start
 ```
 
 - **Loopback default**: the HTTP server binds to `127.0.0.1`. The default was migrated from `0.0.0.0`; pass `--host 0.0.0.0` for one run, or persist it with `mcp-google-api host 0.0.0.0`, to listen on all interfaces.
-- `SIGINT` and `SIGTERM` close all HTTP sessions and the listening socket before exit. The process exits non-zero when no instance can listen (invalid or taken port).
-- stdio mode refuses to start without a configured key: it exits 1 with a stderr JSON error naming the `api-key` command. HTTP mode starts anyway and logs a warning; per-request header keys remain usable.
-- The automatic update check runs at startup (on by default): a newer npm version is reported on stderr only, with the current version, the latest version, and an upgrade command. It never blocks startup.
+- `SIGINT` and `SIGTERM` perform an orderly soft-shutdown: draining active requests and closing all HTTP sessions and the listening socket before exit. The process exits non-zero when no instance can listen (invalid or taken port).
+- stdio mode refuses to start without a configured key: it exits 1 with a stderr JSON error naming the `api-key` command. HTTP mode starts anyway and logs a warning; per-request header keys remain usable. `--service` and `--stdio` cannot be combined.
+- In foreground `start`/`run` mode, the automatic update check runs at startup (on by default): a newer npm version is reported on stderr only, with the current version, the latest version, and an upgrade command. It never blocks startup.
 
 ### stdio vs Streamable HTTP
 
 | | stdio | Streamable HTTP |
 |---|---|---|
-| Launch | `mcp-google-api start --stdio` (what `install` registers in MCP-client configs) | `mcp-google-api start` or `run`, with optional `--host` and `--port` |
+| Launch | `mcp-google-api start --stdio` (or `run --stdio`) | `mcp-google-api start` (or `run`), with optional `--host`, `--port`, or `--service` |
 | Channel | JSON-RPC 2.0 frames over stdin and stdout; stdout carries only protocol traffic, diagnostics go to stderr | HTTP POST, GET, and DELETE on `http://<host>:<port>/mcp`; GET serves SSE for server-to-client notifications |
 | API key | resolved once at startup from the persisted `apiKey` setting; startup fails without one | per-request `X-Google-Maps-API-Key` or `Authorization: Bearer` header, then the session key, then the configured setting; startup only warns without one |
-| Typical use | locally registered MCP clients (antigravity, claude, codex, copilot, openclaw, opencode, pi) launched by `install` | remote or multi-client access to one shared server, each client isolated by its `mcp-session-id` |
+| Typical use | locally registered MCP clients launching the server directly | remote, multi-client, or unattended background (`--service`) access to one shared server, each client isolated by its `mcp-session-id` |
 
 Use **stdio** when a local MCP client launches the server from its own configuration. Use **Streamable HTTP** when several clients, local or remote, share one server instance. Both transports expose the same 18 tools.
+
+## Systemd user service (Linux)
+
+On Linux, `mcp-google-api` can run unattended in the background as a `systemd --user` service (`~/.config/systemd/user/mcp-google-api.service`) executing `start --service` over Streamable HTTP.
+
+### Managing the user service
+
+```bash
+mcp-google-api service install                  # write unit file and run systemctl --user daemon-reload
+mcp-google-api service install --enable --start # install, enable on login, and start immediately
+mcp-google-api service status                   # delegate to systemctl --user status
+mcp-google-api service start                    # start the service
+mcp-google-api service stop                     # graceful soft-shutdown via SIGTERM
+mcp-google-api service restart                  # restart the service
+mcp-google-api service reload                   # live config reload via SIGHUP
+mcp-google-api service unit                     # print the generated unit file without writing
+mcp-google-api service uninstall                # stop, disable, remove unit, and daemon-reload
+```
+
+You can also control the unit and inspect logs directly with `systemctl --user` and `journalctl`:
+
+```bash
+systemctl --user status mcp-google-api
+systemctl --user start mcp-google-api
+systemctl --user stop mcp-google-api
+systemctl --user reload mcp-google-api
+journalctl --user -u mcp-google-api -f
+```
+
+### Runtime signals, logging, and periodic auto-update
+
+- **Live configuration reload (`SIGHUP`)**: `mcp-google-api service reload` (or `systemctl --user reload mcp-google-api`) reloads `~/.config/mcp-google-api/config.json` strictly through schema validation. Valid reloads apply `apiKey`, `enabledTools`, `logLevel`, `autoUpdate`, and `autoUpdateIntervalMinutes` live, and rebind the HTTP listener whenever `host` or `port` changed. Invalid JSON or values are logged as errors while keeping the previous active configuration running.
+- **Graceful soft-shutdown (`SIGTERM`, `SIGINT`)**: stops the periodic update timer, rejects new `/mcp` requests with HTTP `503` and `Connection: close`, stops accepting new TCP connections, closes idle keep-alive connections, drains active in-flight HTTP requests up to a bounded timeout, closes active MCP session transports, and exits `0`.
+- **Journald logging**: all diagnostics write to stderr with secret masking and ANSI codes stripped. Under systemd (`JOURNAL_STREAM` set), log lines carry syslog severity prefixes (`<7>` debug, `<6>` info, `<4>` warn, `<3>` error) so `journalctl` classifies severities accurately; outside journald, lines carry UTC ISO-8601 timestamps.
+- **Transparent periodic auto-update**: in `--service` mode, when `autoUpdate` is `true` (default), the service checks the npm registry every `autoUpdateIntervalMinutes` minutes (default `5`, configurable `1-1440`), bypassing the 24-hour startup idle cache. When running from a global npm install and a newer version is published, it runs `npm install -g mcp-google-api@latest` asynchronously without blocking active HTTP requests, logs the version transition, and performs a soft-shutdown exiting `0` so systemd (`Restart=always`) starts the newly installed version automatically. Local source checkouts skip self-installation with a warning; network or npm failures are logged while the current service continues serving uninterrupted.
 
 ## Per-request API keys
 
@@ -256,43 +247,45 @@ cat addresses.txt | mcp-google-api batch-geocode -i -           # read addresses
 ## Registration snippets
 
 ```bash
-mcp-google-api snippet --client pi                      # stdio snippet (npx launcher)
-mcp-google-api snippet --transport http --port 3100     # Streamable HTTP URL snippet
-mcp-google-api snippet --client pi --launcher node --command /abs/path/dist/cli.js
+mcp-google-api snippet                                                   # generic stdio snippet (npx launcher)
+mcp-google-api snippet --launcher bin                                    # stdio snippet using the global binary
+mcp-google-api snippet --launcher node --command /abs/path/dist/cli.js   # stdio snippet with an explicit script path
+mcp-google-api snippet --transport http --port 3100                      # generic Streamable HTTP URL snippet
 ```
 
-- `--client` accepts `generic`, `claude`, `cursor`, `pi`; `--launcher` accepts `npx`, `node`, `bin`; `--transport` accepts `stdio`, `http`.
-- `--host` and `--port` shape the HTTP URL, and `--name` sets the server key inside `mcpServers` (default `mcp-google-api`).
+- `--transport` accepts `stdio` (default) or `http`; `--launcher` accepts `npx` (default), `node`, or `bin`.
+- `--host` and `--port` shape the HTTP URL (defaults `127.0.0.1` and `3000`), and `--name` sets the server key inside `mcpServers` (default `mcp-google-api`).
 - `snippet` prints a valid `mcpServers` JSON registration on stdout and guidance notes on stderr. It never writes files. Entries embed no API key and no environment payload; configure the key with `api-key`.
 
 ## Version management and removal
 
 ```bash
 mcp-google-api --ver                        # installed, npm latest, and GitHub latest versions (three lines)
-mcp-google-api --upgrade                    # npm install -g mcp-google-api@latest, then refresh MCP registrations
+mcp-google-api --upgrade                    # npm install -g mcp-google-api@latest
 mcp-google-api --upgrade --develop          # install the latest tagged GitHub release (alias --dev)
 mcp-google-api --upgrade --force            # force package re-download and complete reinstallation
 mcp-google-api --upgrade --develop --force  # forced reinstall of the latest tagged GitHub release
-mcp-google-api uninstall                    # remove MCP registrations from every enabled CLI
 mcp-google-api --uninstall                  # npm uninstall -g mcp-google-api
 ```
 
-- `--upgrade` reinstalls the package on every invocation, with no pre-upgrade version comparison. After a successful upgrade it re-runs `install` through the upgraded package and prints the starting version, the updated version, and one entry per processed CLI.
+- `--upgrade` reinstalls the package on every invocation, with no pre-upgrade version comparison, and prints the starting and updated version summary.
 - `--develop` (alias `--dev`) selects the latest tagged GitHub release regardless of the branch carrying the tag.
 - `--force` can be combined with either channel, in any option order. Standard runs stay unforced.
+- If the Linux systemd user service is installed, run `mcp-google-api service uninstall` before `--uninstall` to remove the user unit file as well.
 
 # Documentation
 
 ## Reference documents
 
 - [docs/TOOLS.md](https://github.com/Ogekuri/mcp-google-api/blob/main/docs/TOOLS.md) — catalog and parameters of the 18 exposed tools.
-- [docs/CONFIGURATION.md](https://github.com/Ogekuri/mcp-google-api/blob/main/docs/CONFIGURATION.md) — configuration reference: settings file, commands, transports, per-request keys, registration.
+- [docs/CONFIGURATION.md](https://github.com/Ogekuri/mcp-google-api/blob/main/docs/CONFIGURATION.md) — configuration reference: settings file, commands, transports, systemd user service, per-request keys.
 
 ## Data locations
 
 - `~/.config/mcp-google-api/config.json` — settings file, created with mode `0600` because it holds the API key.
-- `~/.cache/mcp-google-api/check_version_idle-time.json` — idle cache of the automatic update check.
-- The server keeps tool results and session state in memory only. `install`, `uninstall`, `api-key`, and `--upgrade` write the MCP registrations of the enabled CLI agents (see [CLI agents: registration and removal](#cli-agents-registration-and-removal)).
+- `~/.cache/mcp-google-api/check_version_idle-time.json` — idle cache of the startup automatic update check.
+- `~/.config/systemd/user/mcp-google-api.service` — optional Linux systemd user service unit managed by `mcp-google-api service`.
+- The server keeps tool results and session state in memory only.
 
 ## Known limitations
 
