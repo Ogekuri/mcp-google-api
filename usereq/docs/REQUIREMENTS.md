@@ -240,7 +240,7 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 - **DES-002**: MUST export each tool module as `{ NAME, DESCRIPTION, SCHEMA, ACTION }` where SCHEMA is a zod object record and ACTION is an async handler.
 - **DES-003**: MUST instantiate a new `PlacesSearcher` per tool invocation using `getCurrentApiKey()` from the request context.
 - **DES-004**: MUST create a dedicated `McpServer` instance and `StreamableHTTPServerTransport` per HTTP session initialization (`src/core/BaseMcpServer.ts`).
-- **DES-005**: MUST implement API key resolution priority: `X-Google-Maps-API-Key` header, then `Authorization: Bearer`, then session key, then default key (`ApiKeyManager.getApiKey`).
+- **DES-005**: MUST resolve API keys with priority `X-Google-Maps-API-Key` header, then session key, then default key (`ApiKeyManager.getApiKey`), ignoring `Authorization` headers.
 - **DES-006**: MUST propagate per-request API keys via `AsyncLocalStorage` (`runWithContext`/`getCurrentApiKey`) with fallback to the startup default key configured from the persisted settings.
 - **DES-007**: MUST have facade methods return `{ success: false, error }` objects instead of throwing, except composite methods (`resolveLocation`, `planRoute`, `comparePlaces`, `exploreArea` data errors) which throw.
 - **DES-008**: MUST have every tool ACTION return `{ content: [{ type: "text", ... }], isError }`; failures set `isError: true` with the error text.
@@ -272,10 +272,10 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 #### HTTP Server, Sessions, and Tool Registry
 - **REQ-001**: MUST register all configured tools on `tools/list` with zod-derived JSON input schemas and their annotations (`BaseMcpServer.createMcpServer`).
 - **REQ-002**: MUST create a new session with `randomUUID()` when POST `/mcp` receives an initialize request without a session ID.
-- **REQ-003**: MUST respond HTTP 400 with JSON-RPC error code -32000 to POST `/mcp` requests that carry no valid session ID and are not initialize requests.
-- **REQ-004**: MUST respond HTTP 400 to GET or DELETE `/mcp` requests whose `mcp-session-id` header is missing or unknown.
+- **REQ-003**: MUST respond to non-initialize POST `/mcp` requests with HTTP 400 (`-32000`) when `mcp-session-id` is missing and HTTP 404 (`-32001`, "Session not found") when unknown or expired.
+- **REQ-004**: MUST respond to GET or DELETE `/mcp` requests with HTTP 400 (`-32000`) when `mcp-session-id` is missing and HTTP 404 (`-32001`, "Session not found") when unknown or expired.
 - **REQ-005**: MUST delete the stored session context when the session transport emits `onclose`.
-- **REQ-006**: MUST overwrite the stored session API key when a later request on that session supplies a header-based key.
+- **REQ-006**: MUST set or overwrite the stored session API key only from an explicit `X-Google-Maps-API-Key` header so keyless sessions inherit live default key reloads (REQ-251).
 - **REQ-007**: MUST serve GET `/mcp` for server-to-client SSE notifications and DELETE `/mcp` for session termination through one shared handler.
 - **REQ-008**: MUST bind the HTTP server to `--host` (default: persisted `host` setting or `127.0.0.1`) and port `--port` (default: persisted `port` setting or 3000).
 - **REQ-009**: MUST skip starting a server instance, log remediation guidance, and mark startup failed when its port value is unset or invalid.
@@ -291,7 +291,7 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 
 #### API Key Handling
 - **REQ-016**: MUST resolve the request API key from the `X-Google-Maps-API-Key` header with top priority when present.
-- **REQ-017**: MUST resolve the request API key from a `Bearer` token in the `Authorization` header when no `X-Google-Maps-API-Key` header is present.
+- **REQ-017**: MUST ignore the HTTP `Authorization` header during API key resolution so OAuth 2.1 or reverse-proxy Bearer tokens never override or leak into Google Maps requests.
 - **REQ-018**: MUST fall back to the session API key, then the startup default key configured from the persisted settings, when no header key is supplied.
 - **REQ-019**: MUST abort tool construction with error "Google Maps API Key is required" when the resolved key is empty in any API client constructor.
 - **REQ-020**: SHOULD validate API key format as 20-50 characters of `[A-Za-z0-9_-]` via `ApiKeyManager.isValidApiKeyFormat`.
@@ -447,7 +447,7 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 
 #### Systemd User Service, Signals, and Periodic Auto-Update
 - **REQ-244**: The installed `mcp-google-api` bin launcher (`bin/mcp-google-api.mjs`) MUST spawn `dist/cli.js` asynchronously, forwarding `SIGINT`, `SIGTERM`, and `SIGHUP` to the child and propagating its exit status.
-- **REQ-245**: `Logger` MUST filter messages by configured `logLevel` (`debug|info|warn|error`), mask secrets per DES-016, emit syslog prefixes `<7>`/`<6>`/`<4>`/`<3>` under `JOURNAL_STREAM`, and emit UTC ISO-8601 timestamps otherwise.
+- **REQ-245**: `Logger` MUST filter by `logLevel`, mask secrets, Bearer tokens, and compact JWTs per DES-016, emit syslog prefixes `<7>`..`<3>` under `JOURNAL_STREAM`, and emit UTC ISO-8601 timestamps otherwise.
 - **REQ-246**: During HTTP soft-shutdown, `BaseMcpServer` MUST reject new `/mcp` requests with HTTP 503 and `Connection: close`, stop accepting new TCP connections, and close idle connections.
 - **REQ-247**: During HTTP soft-shutdown, `BaseMcpServer` MUST drain in-flight HTTP requests up to a bounded timeout, close active MCP session transports, and force-close any remaining connections before resolving.
 - **REQ-248**: `start --service` and `run --service` MUST run the HTTP service runtime without interactive TTY assumptions, and MUST exit 1 when combined with `--stdio`.
@@ -462,6 +462,11 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 - **REQ-257**: The service updater MUST execute `npm install -g mcp-google-api@latest` asynchronously with ENOENT global-tree purge recovery so active HTTP requests remain unblocked during upgrade.
 - **REQ-258**: After a successful service self-upgrade, the updater MUST log the version transition and trigger soft-shutdown exiting 0 so systemd `Restart=always` starts the upgraded version transparently.
 - **REQ-259**: On any registry check or upgrade failure in service mode, the updater MUST log the failure to stderr and keep serving uninterrupted until the next scheduled interval.
+
+#### Reverse-Proxy Interoperability and HTTP Hardening
+- **REQ-260**: `BaseMcpServer` MUST disable `x-powered-by`, set Express `trust proxy` to `"loopback"`, and configure `keepAliveTimeout >= 95000` ms with `headersTimeout > keepAliveTimeout` while preserving REQ-246 idle-connection closing.
+- **REQ-261**: `BaseMcpServer` MUST return JSON for bad JSON (400/`-32700`), unsupported `/mcp` methods (405, `Allow: GET, POST, DELETE`, `-32000`), unknown routes (404, `Cache-Control: no-store`), and caught async `/mcp` exceptions (500/`-32603`).
+- **REQ-262**: `BaseMcpServer` MUST expose `GET /health` with `Cache-Control: no-store`, returning HTTP 200 `{"status":"ok"}` when serving and HTTP 503 `{"status":"shutting_down"}` with `Connection: close` during REQ-246 soft-shutdown.
 
 #### ASCII Table Rendering
 - **REQ-242**: Every ASCII table generated by any program module MUST use the rounded corner characters `╭`, `╮`, `╰`, `╯` for its outer borders.
@@ -542,3 +547,4 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 - **TST-041**: MUST verify DES-032/REQ-253/REQ-254 by running `npm test` (`tests/serviceManager.unit.test.ts`): unit rendering, atomic unit installation, `daemon-reload`, idempotent uninstall, and `systemctl --user` delegation pass with injected mocks.
 - **TST-042**: MUST verify DES-033/REQ-015/REQ-245/REQ-248-REQ-252 by running `npm test` (`tests/serviceRuntime.unit.test.ts`): signal shutdown, serialized valid/invalid `SIGHUP` reload, live tool/host/port updates, journald logging, and fatal error exit pass.
 - **TST-043**: MUST verify DES-034/REQ-255-REQ-259 by running `npm test` (`tests/serviceUpdater.unit.test.ts`): interval polling, overlap guard, non-global guard, async ENOENT upgrade recovery, failure resilience, soft-shutdown trigger, and dynamic reschedule pass.
+- **TST-044**: MUST verify DES-005/REQ-003/REQ-004/REQ-006/REQ-017/REQ-245/REQ-260-REQ-262 by running `npm test` (`tests/apiKeyIsolation.unit.test.ts`, `tests/httpLifecycle.unit.test.ts`): Bearer ignoring, session 404/400, health probe, proxy hardening, JSON errors, and token redaction pass.

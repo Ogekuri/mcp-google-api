@@ -3,7 +3,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { isInitializeRequest, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
-import express, { NextFunction, Request, Response } from "express";
+import express, { Express, NextFunction, Request, Response } from "express";
 import { Server } from "http";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -15,6 +15,69 @@ const VERSION = "0.0.1";
 
 /** Default bounded drain timeout during HTTP soft-shutdown (ms). */
 export const DEFAULT_HTTP_SHUTDOWN_TIMEOUT_MS = 10_000;
+
+/**
+ * @brief Default HTTP server keep-alive timeout in milliseconds.
+ * @details Exceeds Cloudflare Tunnel's default 90-second origin keep-alive window
+ * to prevent half-closed keep-alive race HTTP 502 errors while preserving
+ * `closeIdleConnections()` during soft-shutdown (REQ-260, REQ-246).
+ * @satisfies REQ-260
+ */
+export const DEFAULT_HTTP_KEEP_ALIVE_TIMEOUT_MS = 95_000;
+
+/**
+ * @brief Default HTTP server headers timeout in milliseconds.
+ * @details Strictly exceeds `DEFAULT_HTTP_KEEP_ALIVE_TIMEOUT_MS` as required by
+ * Node.js `http.Server` to prevent premature header timeout disconnects (REQ-260).
+ * @satisfies REQ-260
+ */
+export const DEFAULT_HTTP_HEADERS_TIMEOUT_MS = 96_000;
+
+/** Maximum accepted JSON request body size for `/mcp` requests (REQ-261). */
+const DEFAULT_HTTP_JSON_BODY_LIMIT = "4mb";
+
+/**
+ * @brief Extracts a trimmed, non-empty `mcp-session-id` header value from an HTTP request.
+ * @details Handles string and array header representations, treating blank values as absent.
+ * Complexity O(1).
+ * @param req {Request} Incoming HTTP request.
+ * @return {string | undefined} Trimmed session identifier, or undefined when missing/blank.
+ * @satisfies REQ-003, REQ-004
+ */
+function readSessionIdHeader(req: Request): string | undefined {
+  const raw = req.headers["mcp-session-id"];
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  if (typeof value !== "string") {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+/**
+ * @brief Classifies body-parser errors emitted by `express.json()`.
+ * @details Detects JSON syntax errors (`entity.parse.failed` / HTTP 400 SyntaxError)
+ * and oversized bodies (`entity.too.large` / HTTP 413). Complexity O(1).
+ * @param error {unknown} Error forwarded by Express middleware.
+ * @return {"parse" | "too-large" | null} Classified body-parser error kind, or null.
+ * @satisfies REQ-261
+ */
+function classifyBodyParserError(error: unknown): "parse" | "too-large" | null {
+  if (!error || typeof error !== "object") {
+    return null;
+  }
+  const candidate = error as { type?: unknown; status?: unknown; statusCode?: unknown };
+  if (candidate.type === "entity.parse.failed") {
+    return "parse";
+  }
+  if (candidate.type === "entity.too.large" || candidate.status === 413 || candidate.statusCode === 413) {
+    return "too-large";
+  }
+  if (error instanceof SyntaxError && (candidate.status === 400 || candidate.statusCode === 400)) {
+    return "parse";
+  }
+  return null;
+}
 
 /** @brief Options controlling bounded HTTP soft-shutdown. */
 export interface StopHttpServerOptions {
@@ -40,6 +103,7 @@ export class BaseMcpServer {
   protected server: McpServer;
   private sessions: { [sessionId: string]: SessionContext } = {};
   private httpServer: Server | null = null;
+  private expressApp: Express | null = null;
   private serverName: string;
   private tools: ToolConfig[];
   private shuttingDown = false;
@@ -85,6 +149,27 @@ export class BaseMcpServer {
       return null;
     }
     return { host: address.address, port: address.port };
+  }
+
+  /**
+   * @brief Returns the active Node.js `http.Server` instance when running.
+   * @details Exposed for deterministic lifecycle and timeout verification (REQ-260).
+   * @return {Server | null} Active HTTP server, or null when not listening.
+   * @satisfies REQ-260
+   */
+  getHttpServer(): Server | null {
+    return this.httpServer;
+  }
+
+  /**
+   * @brief Returns the active Express application instance when running.
+   * @details Exposed for deterministic Express configuration verification (`x-powered-by`,
+   * `trust proxy`, REQ-260).
+   * @return {Express | null} Active Express application, or null when not listening.
+   * @satisfies REQ-260
+   */
+  getExpressApp(): Express | null {
+    return this.expressApp;
   }
 
   private createMcpServer(): McpServer {
@@ -171,21 +256,41 @@ export class BaseMcpServer {
 
   /**
    * @brief Starts the Streamable HTTP listener and resolves once it is accepting connections.
-   * @details Builds the Express app with soft-shutdown admission control (HTTP 503 +
-   * `Connection: close` while shutting down, REQ-246) and `/mcp` POST/GET/DELETE handlers,
-   * then wraps `app.listen` in a Promise that resolves from the listen callback and rejects
-   * on the server `error` event (e.g. EADDRINUSE). Default host is loopback `127.0.0.1`
-   * (REQ-008); pass `0.0.0.0` to bind all interfaces.
+   * @details Configures Express for local reverse-proxy interoperability (`x-powered-by` disabled,
+   * `trust proxy` set to `"loopback"`, `keepAliveTimeout` >= 95s and `headersTimeout` >
+   * `keepAliveTimeout`, REQ-260), exposes `GET /health` with `Cache-Control: no-store` (200 ok /
+   * 503 shutting_down, REQ-262), enforces soft-shutdown admission control (HTTP 503 +
+   * `Connection: close`, REQ-246), parses JSON bodies with 4MB limit and JSON error responses
+   * (400 `-32700`, 405 with `Allow: GET, POST, DELETE`, 404 with `Cache-Control: no-store`,
+   * caught async 500 `-32603`, REQ-261), and routes `/mcp` POST/GET/DELETE with distinct 400
+   * (missing session ID) vs 404 (`-32001` unknown/expired session ID) handling (REQ-003, REQ-004).
+   * Default host is loopback `127.0.0.1` (REQ-008); pass `0.0.0.0` to bind all interfaces.
    * @param port {number} TCP port to listen on (1-65535; 0 for ephemeral in tests).
    * @param host {string} Bind address; defaults to `127.0.0.1`.
    * @return {Promise<void>} Resolves when listening; rejects with the listen error.
    * @throws {Error} Rejects when the HTTP listener emits an error (port in use, permission denied).
-   * @satisfies REQ-008, REQ-095, REQ-246, REQ-247
+   * @satisfies DES-005, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-016, REQ-017, REQ-018, REQ-095, REQ-246, REQ-247, REQ-260, REQ-261, REQ-262
    */
   async startHttpServer(port: number, host: string = "127.0.0.1"): Promise<void> {
     this.shuttingDown = false;
     this.activeRequests = 0;
     const app = express();
+    this.expressApp = app;
+
+    // Reverse-proxy interoperability and header hardening (REQ-260).
+    app.disable("x-powered-by");
+    app.set("trust proxy", "loopback");
+
+    // Health probe endpoint registered ahead of soft-shutdown JSON-RPC gate (REQ-262).
+    app.get("/health", (_req: Request, res: Response) => {
+      res.setHeader("Cache-Control", "no-store");
+      if (this.shuttingDown) {
+        res.setHeader("Connection", "close");
+        res.status(503).json({ status: "shutting_down" });
+        return;
+      }
+      res.status(200).json({ status: "ok" });
+    });
 
     // Soft-shutdown admission gate and in-flight request tracker (REQ-246, REQ-247).
     app.use((req: Request, res: Response, next: NextFunction) => {
@@ -220,92 +325,180 @@ export class BaseMcpServer {
       next();
     });
 
-    app.use(express.json());
-
-    // Handle POST requests for client-to-server communication
-    app.post("/mcp", async (req: Request, res: Response) => {
-      const sessionId = req.headers["mcp-session-id"] as string | undefined;
-      let context: SessionContext;
-
-      // Extract API key from headers if provided
-      const apiKeyManager = ApiKeyManager.getInstance();
-      const requestApiKey = apiKeyManager.getApiKey(req, sessionId ? this.sessions[sessionId]?.apiKey : undefined);
-
-      Logger.debug(`${this.serverName} API key received from request context`);
-
-      if (sessionId && this.sessions[sessionId]) {
-        // Reuse existing session
-        context = this.sessions[sessionId];
-        // Update API key if provided in this request
-        if (requestApiKey) {
-          context.apiKey = requestApiKey;
-        }
-      } else if (!sessionId && isInitializeRequest(req.body)) {
-        // New initialization request
-        const transport = new StreamableHTTPServerTransport({
-          sessionIdGenerator: () => randomUUID(),
-          onsessioninitialized: (initializedSessionId) => {
-            this.sessions[initializedSessionId] = context;
-            Logger.log(`[${this.serverName}] New session initialized: ${initializedSessionId}`);
-          },
-        });
-
-        // Create session context
-        context = {
-          transport,
-          apiKey: requestApiKey,
-        };
-
-        // Clean up transport when closed
-        transport.onclose = () => {
-          if (transport.sessionId) {
-            delete this.sessions[transport.sessionId];
-            Logger.log(`[${this.serverName}] Session closed: ${transport.sessionId}`);
-          }
-        };
-
-        const sessionServer = this.createMcpServer();
-        await sessionServer.connect(transport);
-      } else {
-        // Invalid request
+    // Bounded JSON parser and JSON-RPC error responder for malformed payloads (REQ-261).
+    app.use(express.json({ limit: DEFAULT_HTTP_JSON_BODY_LIMIT }));
+    app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+      const parserError = classifyBodyParserError(err);
+      if (parserError === "parse") {
         res.status(400).json({
           jsonrpc: "2.0",
           error: {
-            code: -32000,
-            message: "Bad Request: No valid session ID provided",
+            code: -32700,
+            message: "Parse error: Invalid JSON",
           },
           id: null,
         });
         return;
       }
-
-      // Run the request handler with the API key in context
-      await runWithContext({ apiKey: context.apiKey, sessionId }, async () => {
-        await context.transport.handleRequest(req, res, req.body);
-      });
-    });
-
-    // Reusable handler for GET and DELETE requests
-    const handleSessionRequest = async (req: Request, res: Response) => {
-      const sessionId = req.headers["mcp-session-id"] as string | undefined;
-      if (!sessionId || !this.sessions[sessionId]) {
-        res.status(400).send("Invalid or missing session ID");
+      if (parserError === "too-large") {
+        res.status(413).json({
+          jsonrpc: "2.0",
+          error: {
+            code: -32000,
+            message: "Payload Too Large",
+          },
+          id: null,
+        });
         return;
       }
+      next(err);
+    });
 
-      const context = this.sessions[sessionId];
+    // Handle POST requests for client-to-server communication (REQ-002, REQ-003, REQ-006, REQ-261).
+    app.post("/mcp", async (req: Request, res: Response) => {
+      try {
+        const sessionId = readSessionIdHeader(req);
+        let context: SessionContext;
 
-      // Check for updated API key in headers
-      const apiKeyManager = ApiKeyManager.getInstance();
-      const requestApiKey = apiKeyManager.getApiKey(req, context.apiKey);
-      if (requestApiKey) {
-        context.apiKey = requestApiKey;
+        // Only explicit X-Google-Maps-API-Key header sets or overwrites session keys (REQ-006, REQ-016, REQ-017).
+        const apiKeyManager = ApiKeyManager.getInstance();
+        const headerApiKey = apiKeyManager.getHeaderApiKey(req);
+
+        Logger.debug(`${this.serverName} API key received from request context`);
+
+        if (sessionId) {
+          const existing = this.sessions[sessionId];
+          if (!existing) {
+            res.status(404).json({
+              jsonrpc: "2.0",
+              error: {
+                code: -32001,
+                message: "Session not found",
+              },
+              id: null,
+            });
+            return;
+          }
+          context = existing;
+          if (headerApiKey) {
+            context.apiKey = headerApiKey;
+          }
+        } else if (isInitializeRequest(req.body)) {
+          // New initialization request (REQ-002).
+          const transport = new StreamableHTTPServerTransport({
+            sessionIdGenerator: () => randomUUID(),
+            onsessioninitialized: (initializedSessionId) => {
+              this.sessions[initializedSessionId] = context;
+              Logger.log(`[${this.serverName}] New session initialized: ${initializedSessionId}`);
+            },
+          });
+
+          // Store only explicit header API key so keyless sessions inherit live default reloads (REQ-006, REQ-251).
+          context = {
+            transport,
+            apiKey: headerApiKey,
+          };
+
+          // Clean up transport when closed (REQ-005).
+          transport.onclose = () => {
+            if (transport.sessionId) {
+              delete this.sessions[transport.sessionId];
+              Logger.log(`[${this.serverName}] Session closed: ${transport.sessionId}`);
+            }
+          };
+
+          const sessionServer = this.createMcpServer();
+          await sessionServer.connect(transport);
+        } else {
+          // Non-initialize request missing mcp-session-id (REQ-003).
+          res.status(400).json({
+            jsonrpc: "2.0",
+            error: {
+              code: -32000,
+              message: "Bad Request: No valid session ID provided",
+            },
+            id: null,
+          });
+          return;
+        }
+
+        // Resolve effective API key (header -> session -> live default; ignores Authorization) (DES-005, REQ-017, REQ-018).
+        const effectiveApiKey = apiKeyManager.getApiKey(req, context.apiKey);
+        await runWithContext({ apiKey: effectiveApiKey, sessionId }, async () => {
+          await context.transport.handleRequest(req, res, req.body);
+        });
+      } catch (error: unknown) {
+        Logger.error(`[${this.serverName}] Unhandled error in POST /mcp:`, error);
+        if (!res.headersSent) {
+          res.status(500).json({
+            jsonrpc: "2.0",
+            error: {
+              code: -32603,
+              message: "Internal server error",
+            },
+            id: null,
+          });
+        } else if (!res.writableEnded) {
+          res.end();
+        }
       }
+    });
 
-      // Run the request handler with the API key in context
-      await runWithContext({ apiKey: context.apiKey, sessionId }, async () => {
-        await context.transport.handleRequest(req, res);
-      });
+    // Reusable handler for GET and DELETE requests (REQ-004, REQ-006, REQ-007, REQ-261).
+    const handleSessionRequest = async (req: Request, res: Response) => {
+      try {
+        const sessionId = readSessionIdHeader(req);
+        if (!sessionId) {
+          res.status(400).json({
+            jsonrpc: "2.0",
+            error: {
+              code: -32000,
+              message: "Bad Request: Missing mcp-session-id header",
+            },
+            id: null,
+          });
+          return;
+        }
+
+        const context = this.sessions[sessionId];
+        if (!context) {
+          res.status(404).json({
+            jsonrpc: "2.0",
+            error: {
+              code: -32001,
+              message: "Session not found",
+            },
+            id: null,
+          });
+          return;
+        }
+
+        // Update session API key only when an explicit X-Google-Maps-API-Key header is supplied (REQ-006, REQ-017).
+        const apiKeyManager = ApiKeyManager.getInstance();
+        const headerApiKey = apiKeyManager.getHeaderApiKey(req);
+        if (headerApiKey) {
+          context.apiKey = headerApiKey;
+        }
+
+        const effectiveApiKey = apiKeyManager.getApiKey(req, context.apiKey);
+        await runWithContext({ apiKey: effectiveApiKey, sessionId }, async () => {
+          await context.transport.handleRequest(req, res);
+        });
+      } catch (error: unknown) {
+        Logger.error(`[${this.serverName}] Unhandled error in ${req.method} /mcp:`, error);
+        if (!res.headersSent) {
+          res.status(500).json({
+            jsonrpc: "2.0",
+            error: {
+              code: -32603,
+              message: "Internal server error",
+            },
+            id: null,
+          });
+        } else if (!res.writableEnded) {
+          res.end();
+        }
+      }
     };
 
     // Handle GET requests for server-to-client notifications via SSE
@@ -313,6 +506,42 @@ export class BaseMcpServer {
 
     // Handle DELETE requests for session termination
     app.delete("/mcp", handleSessionRequest);
+
+    // Reject unsupported HTTP methods on /mcp with 405 JSON and Allow header (REQ-261).
+    app.all("/mcp", (_req: Request, res: Response) => {
+      res.setHeader("Allow", "GET, POST, DELETE");
+      res.status(405).json({
+        jsonrpc: "2.0",
+        error: {
+          code: -32000,
+          message: "Method Not Allowed",
+        },
+        id: null,
+      });
+    });
+
+    // Catch-all 404 JSON response with Cache-Control: no-store for unknown routes (REQ-261).
+    app.use((_req: Request, res: Response) => {
+      res.setHeader("Cache-Control", "no-store");
+      res.status(404).json({
+        error: "Not Found",
+      });
+    });
+
+    // Final fallback Express error handler preventing HTML stack responses or unhandled rejections (REQ-261).
+    app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+      Logger.error(`[${this.serverName}] Unhandled HTTP middleware error:`, err);
+      if (!res.headersSent) {
+        res.status(500).json({
+          jsonrpc: "2.0",
+          error: {
+            code: -32603,
+            message: "Internal server error",
+          },
+          id: null,
+        });
+      }
+    });
 
     const displayHost = host === "0.0.0.0" ? "localhost" : host;
     await new Promise<void>((resolve, reject) => {
@@ -323,7 +552,9 @@ export class BaseMcpServer {
         Logger.log(`[${this.serverName}] MCP endpoint available at http://${displayHost}:${effectivePort}/mcp`);
         resolve();
       });
-      this.httpServer!.on("error", (error: Error) => reject(error));
+      this.httpServer.keepAliveTimeout = DEFAULT_HTTP_KEEP_ALIVE_TIMEOUT_MS;
+      this.httpServer.headersTimeout = DEFAULT_HTTP_HEADERS_TIMEOUT_MS;
+      this.httpServer.on("error", (error: Error) => reject(error));
     });
   }
 
@@ -397,6 +628,7 @@ export class BaseMcpServer {
         Logger.log(`[${this.serverName}] HTTP server stopped.`);
       } finally {
         this.httpServer = null;
+        this.expressApp = null;
         this.shuttingDown = false;
         this.shutdownPromise = null;
       }

@@ -472,7 +472,7 @@ selected, preserving legacy output. Complexity O(n + m).
 
 ---
 
-# BaseMcpServer.ts | TypeScript | 408L | 19 symbols | 12 imports | 33 comments
+# BaseMcpServer.ts | TypeScript | 640L | 23 symbols | 12 imports | 43 comments
 > Path: `src/core/BaseMcpServer.ts`
 
 ## Imports
@@ -482,7 +482,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { isInitializeRequest, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
-import express, { NextFunction, Request, Response } from "express";
+import express, { Express, NextFunction, Request, Response } from "express";
 import { Server } from "http";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -493,16 +493,32 @@ import { runWithContext } from "../utils/requestContext.js";
 
 ## Definitions
 
-### iface `export interface StopHttpServerOptions` (L20-23)
+### fn `function readSessionIdHeader(req: Request): string | undefined` (L47-55)
+- @brief Extracts a trimmed, non-empty `mcp-session-id` header value from an HTTP request.
+- @details Handles string and array header representations, treating blank values as absent.
+Complexity O(1).
+- @param req {Request} Incoming HTTP request.
+- @return {string | undefined} Trimmed session identifier, or undefined when missing/blank.
+- @satisfies REQ-003, REQ-004
+
+### fn `function classifyBodyParserError(error: unknown): "parse" | "too-large" | null` (L65-80)
+- @brief Classifies body-parser errors emitted by `express.json()`.
+- @details Detects JSON syntax errors (`entity.parse.failed` / HTTP 400 SyntaxError)
+and oversized bodies (`entity.too.large` / HTTP 413). Complexity O(1).
+- @param error {unknown} Error forwarded by Express middleware.
+- @return {"parse" | "too-large" | null} Classified body-parser error kind, or null.
+- @satisfies REQ-261
+
+### iface `export interface StopHttpServerOptions` (L83-86)
 - @brief Options controlling bounded HTTP soft-shutdown.
 
-### iface `export interface ToolConfig` (L26-32)
+### iface `export interface ToolConfig` (L89-95)
 
-### iface `export interface SessionContext` (L34-37)
+### iface `export interface SessionContext` (L97-100)
 
-### class `export class BaseMcpServer` (L39-408)
-- fn `constructor(name: string, tools: ToolConfig[])` (L50-54)
-- fn `updateTools(tools: ToolConfig[]): void` (L65-68)
+### class `export class BaseMcpServer` (L102-640)
+- fn `constructor(name: string, tools: ToolConfig[])` (L114-118)
+- fn `updateTools(tools: ToolConfig[]): void` (L129-132)
   - @brief Replaces the active tool set for subsequent MCP sessions and stdio connections.
   - @details Used by service-mode `SIGHUP` live configuration reload so newly initialized
 HTTP sessions expose the updated `enabledTools` allowlist without restarting the process
@@ -510,41 +526,56 @@ HTTP sessions expose the updated `enabledTools` allowlist without restarting the
   - @param tools {ToolConfig[]} New filtered tool configuration list.
   - @return {void}
   - @satisfies REQ-251
-- fn `getTools(): readonly ToolConfig[]` (L74-76)
+- fn `getTools(): readonly ToolConfig[]` (L138-140)
   - @brief Returns the active tool definitions currently registered on this server.
   - @return {readonly ToolConfig[]} Active tool definitions.
-- fn `getBoundAddress(): { host: string; port: number } | null` (L82-88)
+- fn `getBoundAddress(): { host: string; port: number } | null` (L146-152)
   - @brief Returns the currently bound HTTP host and port when listening.
   - @return {{ host: string; port: number } | null} Bound address, or null if not listening.
-- fn `private createMcpServer(): McpServer` (L90-107)
-- fn `async connect(transport: Transport): Promise<void>` (L109-122)
-- fn `private notifyDrainIfIdle(): void` (L128-135)
+- fn `getHttpServer(): Server | null` (L160-162)
+  - @brief Returns the active Node.js `http.Server` instance when running.
+  - @details Exposed for deterministic lifecycle and timeout verification (REQ-260).
+  - @return {Server | null} Active HTTP server, or null when not listening.
+  - @satisfies REQ-260
+- fn `getExpressApp(): Express | null` (L171-173)
+  - @brief Returns the active Express application instance when running.
+  - @details Exposed for deterministic Express configuration verification (`x-powered-by`,
+`trust proxy`, REQ-260).
+  - @return {Express | null} Active Express application, or null when not listening.
+  - @satisfies REQ-260
+- fn `private createMcpServer(): McpServer` (L175-192)
+- fn `async connect(transport: Transport): Promise<void>` (L194-207)
+- fn `private notifyDrainIfIdle(): void` (L213-220)
   - @brief Signals any waiters blocked on in-flight request drain once count hits zero.
   - @return {void}
-- fn `private waitForRequestDrain(timeoutMs: number): Promise<boolean>` (L145-170)
+- fn `private waitForRequestDrain(timeoutMs: number): Promise<boolean>` (L230-255)
   - @brief Waits until all in-flight non-SSE HTTP requests complete or `timeoutMs` elapses.
   - @details Bounded by a timer with `.unref()` so a hung request never blocks shutdown
 indefinitely (REQ-247).
   - @param timeoutMs {number} Maximum drain wait in milliseconds.
   - @return {Promise<boolean>} True if drained cleanly; false if timed out.
   - @satisfies REQ-247
-- fn `const onDrained = () =>` (L152-157)
-- fn `async startHttpServer(port: number, host: string = "127.0.0.1"): Promise<void>` (L185-328)
+- fn `const onDrained = () =>` (L237-242)
+- fn `async startHttpServer(port: number, host: string = "127.0.0.1"): Promise<void>` (L274-559)
   - @brief Starts the Streamable HTTP listener and resolves once it is accepting connections.
-  - @details Builds the Express app with soft-shutdown admission control (HTTP 503 +
-`Connection: close` while shutting down, REQ-246) and `/mcp` POST/GET/DELETE handlers,
-then wraps `app.listen` in a Promise that resolves from the listen callback and rejects
-on the server `error` event (e.g. EADDRINUSE). Default host is loopback `127.0.0.1`
-(REQ-008); pass `0.0.0.0` to bind all interfaces.
+  - @details Configures Express for local reverse-proxy interoperability (`x-powered-by` disabled,
+`trust proxy` set to `"loopback"`, `keepAliveTimeout` >= 95s and `headersTimeout` >
+`keepAliveTimeout`, REQ-260), exposes `GET /health` with `Cache-Control: no-store` (200 ok /
+503 shutting_down, REQ-262), enforces soft-shutdown admission control (HTTP 503 +
+`Connection: close`, REQ-246), parses JSON bodies with 4MB limit and JSON error responses
+(400 `-32700`, 405 with `Allow: GET, POST, DELETE`, 404 with `Cache-Control: no-store`,
+caught async 500 `-32603`, REQ-261), and routes `/mcp` POST/GET/DELETE with distinct 400
+(missing session ID) vs 404 (`-32001` unknown/expired session ID) handling (REQ-003, REQ-004).
+Default host is loopback `127.0.0.1` (REQ-008); pass `0.0.0.0` to bind all interfaces.
   - @param port {number} TCP port to listen on (1-65535; 0 for ephemeral in tests).
   - @param host {string} Bind address; defaults to `127.0.0.1`.
   - @return {Promise<void>} Resolves when listening; rejects with the listen error.
   - @throws {Error} Rejects when the HTTP listener emits an error (port in use, permission denied).
-  - @satisfies REQ-008, REQ-095, REQ-246, REQ-247
-- fn `const onDone = () =>` (L211-216)
-- fn `const handleSessionRequest = async (req: Request, res: Response) =>` (L289-309)
-- fn `async startStdio(): Promise<void>` (L330-333)
-- fn `async stopHttpServer(options: StopHttpServerOptions = {}): Promise<void>` (L349-407)
+  - @satisfies DES-005, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-016, REQ-017, REQ-018, REQ-095, REQ-246, REQ-247, REQ-260, REQ-261, REQ-262
+- fn `const onDone = () =>` (L316-321)
+- fn `const handleSessionRequest = async (req: Request, res: Response) =>` (L448-502)
+- fn `async startStdio(): Promise<void>` (L561-564)
+- fn `async stopHttpServer(options: StopHttpServerOptions = {}): Promise<void>` (L580-639)
   - @brief Performs bounded HTTP soft-shutdown: reject new traffic, drain active requests, close transports and sockets.
   - @details Idempotent: concurrent or repeated invocations share the active shutdown promise
 or return immediately when already stopped. Sequence (REQ-096, REQ-246, REQ-247):
@@ -557,30 +588,34 @@ or return immediately when already stopped. Sequence (REQ-096, REQ-246, REQ-247)
   - @return {Promise<void>} Resolves once the listener has closed; rejects when `server.close` errors.
   - @throws {Error} Rejects with the `server.close` error.
   - @satisfies REQ-096, REQ-246, REQ-247
-- fn `const runShutdown = async (): Promise<void> =>` (L362-403)
+- fn `const runShutdown = async (): Promise<void> =>` (L593-635)
 
 ## Symbol Index
 |Symbol|Kind|Vis|Lines|Sig|
 |---|---|---|---|---|
-|`StopHttpServerOptions`|iface||20-23|export interface StopHttpServerOptions|
-|`ToolConfig`|iface||26-32|export interface ToolConfig|
-|`SessionContext`|iface||34-37|export interface SessionContext|
-|`BaseMcpServer`|class||39-408|export class BaseMcpServer|
-|`BaseMcpServer.constructor`|fn||50-54|constructor(name: string, tools: ToolConfig[])|
-|`BaseMcpServer.updateTools`|fn||65-68|updateTools(tools: ToolConfig[]): void|
-|`BaseMcpServer.getTools`|fn||74-76|getTools(): readonly ToolConfig[]|
-|`BaseMcpServer.getBoundAddress`|fn||82-88|getBoundAddress(): { host: string; port: number } | null|
-|`BaseMcpServer.createMcpServer`|fn||90-107|private createMcpServer(): McpServer|
-|`BaseMcpServer.connect`|fn||109-122|async connect(transport: Transport): Promise<void>|
-|`BaseMcpServer.notifyDrainIfIdle`|fn||128-135|private notifyDrainIfIdle(): void|
-|`BaseMcpServer.waitForRequestDrain`|fn||145-170|private waitForRequestDrain(timeoutMs: number): Promise<b...|
-|`BaseMcpServer.onDrained`|fn||152-157|const onDrained = () =>|
-|`BaseMcpServer.startHttpServer`|fn||185-328|async startHttpServer(port: number, host: string = "127.0...|
-|`BaseMcpServer.onDone`|fn||211-216|const onDone = () =>|
-|`BaseMcpServer.handleSessionRequest`|fn||289-309|const handleSessionRequest = async (req: Request, res: Re...|
-|`BaseMcpServer.startStdio`|fn||330-333|async startStdio(): Promise<void>|
-|`BaseMcpServer.stopHttpServer`|fn||349-407|async stopHttpServer(options: StopHttpServerOptions = {})...|
-|`BaseMcpServer.runShutdown`|fn||362-403|const runShutdown = async (): Promise<void> =>|
+|`readSessionIdHeader`|fn||47-55|function readSessionIdHeader(req: Request): string | unde...|
+|`classifyBodyParserError`|fn||65-80|function classifyBodyParserError(error: unknown): "parse"...|
+|`StopHttpServerOptions`|iface||83-86|export interface StopHttpServerOptions|
+|`ToolConfig`|iface||89-95|export interface ToolConfig|
+|`SessionContext`|iface||97-100|export interface SessionContext|
+|`BaseMcpServer`|class||102-640|export class BaseMcpServer|
+|`BaseMcpServer.constructor`|fn||114-118|constructor(name: string, tools: ToolConfig[])|
+|`BaseMcpServer.updateTools`|fn||129-132|updateTools(tools: ToolConfig[]): void|
+|`BaseMcpServer.getTools`|fn||138-140|getTools(): readonly ToolConfig[]|
+|`BaseMcpServer.getBoundAddress`|fn||146-152|getBoundAddress(): { host: string; port: number } | null|
+|`BaseMcpServer.getHttpServer`|fn||160-162|getHttpServer(): Server | null|
+|`BaseMcpServer.getExpressApp`|fn||171-173|getExpressApp(): Express | null|
+|`BaseMcpServer.createMcpServer`|fn||175-192|private createMcpServer(): McpServer|
+|`BaseMcpServer.connect`|fn||194-207|async connect(transport: Transport): Promise<void>|
+|`BaseMcpServer.notifyDrainIfIdle`|fn||213-220|private notifyDrainIfIdle(): void|
+|`BaseMcpServer.waitForRequestDrain`|fn||230-255|private waitForRequestDrain(timeoutMs: number): Promise<b...|
+|`BaseMcpServer.onDrained`|fn||237-242|const onDrained = () =>|
+|`BaseMcpServer.startHttpServer`|fn||274-559|async startHttpServer(port: number, host: string = "127.0...|
+|`BaseMcpServer.onDone`|fn||316-321|const onDone = () =>|
+|`BaseMcpServer.handleSessionRequest`|fn||448-502|const handleSessionRequest = async (req: Request, res: Re...|
+|`BaseMcpServer.startStdio`|fn||561-564|async startStdio(): Promise<void>|
+|`BaseMcpServer.stopHttpServer`|fn||580-639|async stopHttpServer(options: StopHttpServerOptions = {})...|
+|`BaseMcpServer.runShutdown`|fn||593-635|const runShutdown = async (): Promise<void> =>|
 
 
 ---
@@ -1234,7 +1269,7 @@ import { getCurrentApiKey } from "../../utils/requestContext.js";
 
 ---
 
-# apiKeyManager.ts | TypeScript | 108L | 7 symbols | 1 imports | 13 comments
+# apiKeyManager.ts | TypeScript | 129L | 8 symbols | 1 imports | 12 comments
 > Path: `src/utils/apiKeyManager.ts`
 
 ## Imports
@@ -1244,23 +1279,24 @@ import { Request } from "express";
 
 ## Definitions
 
-### class `export class ApiKeyManager` (L13-108)
+### class `export class ApiKeyManager` (L14-129)
 - @brief Singleton resolver of the effective API key for each request.
 - @details Resolution priority (`getApiKey`): `X-Google-Maps-API-Key` header,
-then `Authorization: Bearer` token, then session key, then the startup
-default key injected via `setDefaultApiKey` (DES-005). The default key is
-configured exclusively from the persisted settings by the server-start path
-(REQ-142); no environment variable is consulted or written (CTN-002,
-DES-006).
+then session key, then the startup default key injected via
+`setDefaultApiKey` (DES-005). The HTTP `Authorization` header is ignored so
+OAuth 2.1 or reverse-proxy Bearer tokens never override or leak into Google
+Maps API requests (REQ-017). The default key is configured exclusively from
+the persisted settings by the server-start path (REQ-142); no environment
+variable is consulted or written (CTN-002, DES-006).
 - @satisfies DES-005, DES-006, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020
-- fn `private constructor()` (L17-20)
-- fn `public static getInstance(): ApiKeyManager` (L29-34)
+- fn `private constructor()` (L18-21)
+- fn `public static getInstance(): ApiKeyManager` (L30-35)
   - @brief Returns the process-wide singleton instance.
   - @details Lazily constructs the manager; the default key starts unset and
 MUST be injected by the server-start path before serving requests.
 Complexity O(1).
   - @return {ApiKeyManager} The singleton instance.
-- fn `public setDefaultApiKey(key: string | undefined): void` (L46-48)
+- fn `public setDefaultApiKey(key: string | undefined): void` (L47-49)
   - @brief Injects the startup default API key.
   - @details Called by the server-start command with the key resolved from
 the persisted settings (REQ-142); undefined clears the default so
@@ -1269,22 +1305,31 @@ Pure in-memory mutation; no environment writes.
   - @param key {string | undefined} Default key from the persisted settings; undefined clears it.
   - @return {void}
   - @satisfies DES-006, REQ-142
-- fn `public getApiKey(req?: Request, sessionApiKey?: string): string | undefined` (L60-82)
+- fn `public getHeaderApiKey(req?: Request): string | undefined` (L61-78)
+  - @brief Extracts an explicit Google Maps API key from the `X-Google-Maps-API-Key` header.
+  - @details Reads only `X-Google-Maps-API-Key` (supporting `string | string[]`, trimming
+whitespace, and ignoring blank values) while ignoring the `Authorization` header so
+OAuth 2.1 or reverse-proxy Bearer tokens never act as Google Maps API keys
+(DES-005, REQ-016, REQ-017). Complexity O(n) in header entry count.
+  - @param req {Request | undefined} Incoming HTTP request; undefined returns undefined.
+  - @return {string | undefined} Explicit trimmed header API key, or undefined when absent/blank.
+  - @satisfies DES-005, REQ-016, REQ-017
+- fn `public getApiKey(req?: Request, sessionApiKey?: string): string | undefined` (L90-103)
   - @brief Resolves the effective API key for one request.
-  - @details Priority: `X-Google-Maps-API-Key` header, then `Authorization:
-Bearer` token, then the session key, then the injected default key
-(DES-005, REQ-016, REQ-017, REQ-018). Complexity O(1).
+  - @details Priority: `X-Google-Maps-API-Key` header (`getHeaderApiKey`), then the
+session key, then the injected default key (DES-005, REQ-016, REQ-018). Always
+ignores the `Authorization` header (REQ-017). Complexity O(1).
   - @param req {Request | undefined} Incoming HTTP request; undefined skips header resolution.
   - @param sessionApiKey {string | undefined} Session-scoped key; consulted before the default.
   - @return {string | undefined} Effective key; undefined when nothing resolves.
   - @satisfies DES-005, REQ-016, REQ-017, REQ-018
-- fn `public hasApiKey(req?: Request, sessionApiKey?: string): boolean` (L91-93)
+- fn `public hasApiKey(req?: Request, sessionApiKey?: string): boolean` (L112-114)
   - @brief Reports whether any API key is resolvable for a request.
   - @details Delegates to `getApiKey` truthiness. Complexity O(1).
   - @param req {Request | undefined} Incoming HTTP request.
   - @param sessionApiKey {string | undefined} Session-scoped key.
   - @return {boolean} True when a key resolves.
-- fn `public isValidApiKeyFormat(key: string): boolean` (L103-107)
+- fn `public isValidApiKeyFormat(key: string): boolean` (L124-128)
   - @brief Validates the API key format.
   - @details Accepts 20-50 characters of `[A-Za-z0-9_-]` (REQ-020). Pure;
 complexity O(n) in key length.
@@ -1295,13 +1340,14 @@ complexity O(n) in key length.
 ## Symbol Index
 |Symbol|Kind|Vis|Lines|Sig|
 |---|---|---|---|---|
-|`ApiKeyManager`|class||13-108|export class ApiKeyManager|
-|`ApiKeyManager.constructor`|fn||17-20|private constructor()|
-|`ApiKeyManager.getInstance`|fn||29-34|public static getInstance(): ApiKeyManager|
-|`ApiKeyManager.setDefaultApiKey`|fn||46-48|public setDefaultApiKey(key: string | undefined): void|
-|`ApiKeyManager.getApiKey`|fn||60-82|public getApiKey(req?: Request, sessionApiKey?: string): ...|
-|`ApiKeyManager.hasApiKey`|fn||91-93|public hasApiKey(req?: Request, sessionApiKey?: string): ...|
-|`ApiKeyManager.isValidApiKeyFormat`|fn||103-107|public isValidApiKeyFormat(key: string): boolean|
+|`ApiKeyManager`|class||14-129|export class ApiKeyManager|
+|`ApiKeyManager.constructor`|fn||18-21|private constructor()|
+|`ApiKeyManager.getInstance`|fn||30-35|public static getInstance(): ApiKeyManager|
+|`ApiKeyManager.setDefaultApiKey`|fn||47-49|public setDefaultApiKey(key: string | undefined): void|
+|`ApiKeyManager.getHeaderApiKey`|fn||61-78|public getHeaderApiKey(req?: Request): string | undefined|
+|`ApiKeyManager.getApiKey`|fn||90-103|public getApiKey(req?: Request, sessionApiKey?: string): ...|
+|`ApiKeyManager.hasApiKey`|fn||112-114|public hasApiKey(req?: Request, sessionApiKey?: string): ...|
+|`ApiKeyManager.isValidApiKeyFormat`|fn||124-128|public isValidApiKeyFormat(key: string): boolean|
 
 
 ---
@@ -2588,7 +2634,7 @@ change (REQ-201, REQ-212).
 
 ---
 
-# logger.ts | TypeScript | 327L | 8 symbols | 1 imports | 28 comments
+# logger.ts | TypeScript | 336L | 8 symbols | 1 imports | 30 comments
 > Path: `src/utils/logger.ts`
 - @brief Structured stderr logger with level filtering, secret masking, and systemd journald support.
 - @details Single diagnostic logging surface shared by CLI, HTTP, stdio, and systemd service
@@ -2620,7 +2666,7 @@ import { format } from "node:util";
 service runtime startup/reload and deterministic unit tests.
 - @satisfies REQ-015, REQ-245
 
-### fn `export function maskSecret(value: string | undefined): string` (L83-91)
+### fn `export function maskSecret(value: string | undefined): string` (L89-97)
 - @brief Masks a secret value for safe inclusion in reports, logs, and diagnostics.
 - @details `undefined`/empty -> `unset`; length <= 8 -> `****`; otherwise first
 four characters + `****` + last four characters. The raw secret never
@@ -2629,31 +2675,32 @@ appears in the output. Pure; complexity O(n) in value length.
 - @return {string} Masked representation safe for stderr/stdout reports.
 - @satisfies DES-016, REQ-089, REQ-245
 
-### fn `export function isLogLevel(value: string): value is LogLevel` (L100-102)
+### fn `export function isLogLevel(value: string): value is LogLevel` (L106-108)
 - @brief Validates whether an arbitrary string is a supported `LogLevel`.
 - @details Pure membership test against `LOG_LEVELS`. Complexity O(1).
 - @param value {string} Candidate level string.
 - @return {boolean} True when `value` is a valid `LogLevel`.
 - @satisfies REQ-222, REQ-245
 
-### fn `function isJournalActive(): boolean` (L119-125)
+### fn `function isJournalActive(): boolean` (L125-131)
 - @brief Detects whether stderr is attached to a systemd journal stream.
 - @details Honors explicit test override first, otherwise inspects `process.env.JOURNAL_STREAM`.
 Complexity O(1).
 - @return {boolean} True when journald syslog prefixes should be emitted.
 - @satisfies REQ-245
 
-### fn `function sanitizeLogText(text: string, stripAnsi: boolean): string` (L137-146)
+### fn `function sanitizeLogText(text: string, stripAnsi: boolean): string` (L144-155)
 - @brief Sanitizes a formatted log message by masking secrets and stripping ANSI codes when required.
-- @details Replaces every registered secret and every Google API key token with its
-`maskSecret` rendering (DES-016, REQ-245). Strips ANSI escape codes when in service mode
-or attached to journald. Complexity O(n * s) where s is the registered secret count.
+- @details Replaces every registered secret, HTTP `Bearer` token, compact JWT (`eyJ...`), and
+Google API key token (`AIza...`) with its `maskSecret` rendering (DES-016, REQ-245). Strips
+ANSI escape codes when in service mode or attached to journald. Complexity O(n * s) where s
+is the registered secret count.
 - @param text {string} Raw formatted log message.
 - @param stripAnsi {boolean} True to strip ANSI SGR escape sequences.
 - @return {string} Sanitized message text.
 - @satisfies DES-016, REQ-245
 
-### fn `function emit(level: LogLevel, args: unknown[]): void` (L159-182)
+### fn `function emit(level: LogLevel, args: unknown[]): void` (L168-191)
 - @brief Formats and writes one log entry to stderr if its severity meets `currentLevel`.
 - @details Emits `<priority>[LEVEL] message` under `JOURNAL_STREAM`, or
 `<ISO-8601-UTC> [LEVEL] message` otherwise (REQ-245). Multi-line messages carry the
@@ -2670,11 +2717,11 @@ consistently. Complexity O(n) in message length.
 |`LogLevel`|type||28||
 |`LoggerStream`|iface||34-36|export interface LoggerStream|
 |`LoggerConfig`|iface||44-50|export interface LoggerConfig|
-|`maskSecret`|fn||83-91|export function maskSecret(value: string | undefined): st...|
-|`isLogLevel`|fn||100-102|export function isLogLevel(value: string): value is LogLevel|
-|`isJournalActive`|fn||119-125|function isJournalActive(): boolean|
-|`sanitizeLogText`|fn||137-146|function sanitizeLogText(text: string, stripAnsi: boolean...|
-|`emit`|fn||159-182|function emit(level: LogLevel, args: unknown[]): void|
+|`maskSecret`|fn||89-97|export function maskSecret(value: string | undefined): st...|
+|`isLogLevel`|fn||106-108|export function isLogLevel(value: string): value is LogLevel|
+|`isJournalActive`|fn||125-131|function isJournalActive(): boolean|
+|`sanitizeLogText`|fn||144-155|function sanitizeLogText(text: string, stripAnsi: boolean...|
+|`emit`|fn||168-191|function emit(level: LogLevel, args: unknown[]): void|
 
 
 ---
@@ -3657,10 +3704,10 @@ forwarded `--force` forced-reinstall option, REQ-187); `--uninstall` ->
 | Requirement ID | Symbols |
 |---|---|
 | **CTN-003** | `src/cli.ts:handleUndispatchedEntry (L942)` |
-| **DES-005** | `src/utils/apiKeyManager.ts:ApiKeyManager (L13)`, `src/utils/apiKeyManager.ts:getApiKey (L60)` |
-| **DES-006** | `src/utils/apiKeyManager.ts:ApiKeyManager (L13)`, `src/utils/apiKeyManager.ts:setDefaultApiKey (L46)`, `src/utils/requestContext.ts:getCurrentApiKey (L26)`, `src/utils/requestContext.ts:runWithContext (L40)` |
+| **DES-005** | `src/core/BaseMcpServer.ts:startHttpServer (L274)`, `src/utils/apiKeyManager.ts:ApiKeyManager (L14)`, `src/utils/apiKeyManager.ts:getHeaderApiKey (L61)`, `src/utils/apiKeyManager.ts:getApiKey (L90)` |
+| **DES-006** | `src/utils/apiKeyManager.ts:ApiKeyManager (L14)`, `src/utils/apiKeyManager.ts:setDefaultApiKey (L47)`, `src/utils/requestContext.ts:getCurrentApiKey (L26)`, `src/utils/requestContext.ts:runWithContext (L40)` |
 | **DES-015** | `src/utils/configResolver.ts:ResolvedRuntimeConfig (L56)`, `src/utils/configResolver.ts:resolveRuntimeConfig (L88)` |
-| **DES-016** | `src/utils/configResolver.ts:describeRuntimeConfig (L161)`, `src/utils/logger.ts (file)`, `src/utils/logger.ts:maskSecret (L83)`, `src/utils/logger.ts:sanitizeLogText (L137)` |
+| **DES-016** | `src/utils/configResolver.ts:describeRuntimeConfig (L161)`, `src/utils/logger.ts (file)`, `src/utils/logger.ts:maskSecret (L89)`, `src/utils/logger.ts:sanitizeLogText (L144)` |
 | **DES-018** | `src/utils/cliSettings.ts (file)`, `src/utils/cliSettings.ts:CliSettings (L49)`, `src/utils/cliSettings.ts:resolveCliSettingsPath (L75)`, `src/utils/cliSettings.ts:readCliSettingsDocument (L185)`, `src/utils/cliSettings.ts:bootstrapCliSettings (L223)`, `src/utils/cliSettings.ts:loadCliSettings (L251)`, `src/utils/cliSettings.ts:saveCliSettings (L304)`, `src/utils/configCli.ts:loadConfigurationForRead (L224)`, `src/utils/configSchema.ts:ConfigDocument (L39)` |
 | **DES-021** | `src/utils/cliSettings.ts (file)`, `src/utils/cliSettings.ts:resolveCliSettingsPath (L75)`, `src/utils/cliSettings.ts:loadCliSettings (L251)`, `src/utils/cliSettings.ts:saveCliSettings (L304)` |
 | **DES-023** | `src/utils/cliSettings.ts (file)`, `src/utils/cliSettings.ts:CliSettings (L49)`, `src/utils/cliSettings.ts:loadCliSettings (L251)`, `src/utils/cliSettings.ts:loadConfiguredApiKey (L282)`, `src/utils/cliSettings.ts:saveCliSettings (L304)` |
@@ -3683,17 +3730,23 @@ forwarded `--force` forced-reinstall option, REQ-187); `--uninstall` ->
 | **PRJ-023** | `src/utils/configCli.ts (file)`, `src/utils/configCli.ts:ConfigAction (L42)`, `src/utils/configCli.ts:ConfigCommandInvocation (L57)`, `src/utils/configCli.ts:parseConfigCommand (L152)`, `src/utils/configCli.ts:runConfigCommandInvocation (L437)`, `src/utils/configCli.ts:runConfigCommandIfMatched (L467)` |
 | **PRJ-030** | `src/utils/serviceManager.ts (file)`, `src/utils/serviceManager.ts:runServiceCommand (L321)`, `src/utils/serviceRuntime.ts (file)`, `src/utils/serviceRuntime.ts:startServiceRuntime (L125)` |
 | **PRJ-031** | `src/utils/serviceUpdater.ts (file)`, `src/utils/serviceUpdater.ts:ServiceUpdater (L194)` |
-| **REQ-008** | `src/cli.ts:startServer (L66)`, `src/cli.ts:buildServerCommandOptions (L1116)`, `src/core/BaseMcpServer.ts:startHttpServer (L185)`, `src/utils/configResolver.ts:resolveRuntimeConfig (L88)` |
+| **REQ-002** | `src/core/BaseMcpServer.ts:startHttpServer (L274)` |
+| **REQ-003** | `src/core/BaseMcpServer.ts:readSessionIdHeader (L47)`, `src/core/BaseMcpServer.ts:startHttpServer (L274)` |
+| **REQ-004** | `src/core/BaseMcpServer.ts:readSessionIdHeader (L47)`, `src/core/BaseMcpServer.ts:startHttpServer (L274)` |
+| **REQ-005** | `src/core/BaseMcpServer.ts:startHttpServer (L274)` |
+| **REQ-006** | `src/core/BaseMcpServer.ts:startHttpServer (L274)` |
+| **REQ-007** | `src/core/BaseMcpServer.ts:startHttpServer (L274)` |
+| **REQ-008** | `src/cli.ts:startServer (L66)`, `src/cli.ts:buildServerCommandOptions (L1116)`, `src/core/BaseMcpServer.ts:startHttpServer (L274)`, `src/utils/configResolver.ts:resolveRuntimeConfig (L88)` |
 | **REQ-009** | `src/cli.ts:startServer (L66)`, `src/utils/configResolver.ts:validateHttpEndpoint (L218)` |
 | **REQ-010** | `src/config.ts:filterTools (L187)`, `src/utils/configResolver.ts:resolveEnabledToolNames (L253)` |
 | **REQ-011** | `src/config.ts:filterTools (L187)`, `src/utils/configResolver.ts:resolveEnabledToolNames (L253)` |
 | **REQ-012** | `src/config.ts:filterTools (L187)`, `src/utils/configResolver.ts:resolveEnabledToolNames (L253)` |
-| **REQ-015** | `src/cli.ts:handleUndispatchedEntry (L942)`, `src/index.ts (file)`, `src/utils/logger.ts (file)`, `src/utils/logger.ts:LogLevel (L28)`, `src/utils/logger.ts:LoggerStream (L34)`, `src/utils/logger.ts:LoggerConfig (L44)`, `src/utils/logger.ts:emit (L159)` |
-| **REQ-016** | `src/utils/apiKeyManager.ts:ApiKeyManager (L13)`, `src/utils/apiKeyManager.ts:getApiKey (L60)` |
-| **REQ-017** | `src/utils/apiKeyManager.ts:ApiKeyManager (L13)`, `src/utils/apiKeyManager.ts:getApiKey (L60)` |
-| **REQ-018** | `src/utils/apiKeyManager.ts:ApiKeyManager (L13)`, `src/utils/apiKeyManager.ts:getApiKey (L60)`, `src/utils/requestContext.ts:getCurrentApiKey (L26)` |
-| **REQ-019** | `src/utils/apiKeyManager.ts:ApiKeyManager (L13)` |
-| **REQ-020** | `src/utils/apiKeyManager.ts:ApiKeyManager (L13)`, `src/utils/apiKeyManager.ts:isValidApiKeyFormat (L103)` |
+| **REQ-015** | `src/cli.ts:handleUndispatchedEntry (L942)`, `src/index.ts (file)`, `src/utils/logger.ts (file)`, `src/utils/logger.ts:LogLevel (L28)`, `src/utils/logger.ts:LoggerStream (L34)`, `src/utils/logger.ts:LoggerConfig (L44)`, `src/utils/logger.ts:emit (L168)` |
+| **REQ-016** | `src/core/BaseMcpServer.ts:startHttpServer (L274)`, `src/utils/apiKeyManager.ts:ApiKeyManager (L14)`, `src/utils/apiKeyManager.ts:getHeaderApiKey (L61)`, `src/utils/apiKeyManager.ts:getApiKey (L90)` |
+| **REQ-017** | `src/core/BaseMcpServer.ts:startHttpServer (L274)`, `src/utils/apiKeyManager.ts:ApiKeyManager (L14)`, `src/utils/apiKeyManager.ts:getHeaderApiKey (L61)`, `src/utils/apiKeyManager.ts:getApiKey (L90)` |
+| **REQ-018** | `src/core/BaseMcpServer.ts:startHttpServer (L274)`, `src/utils/apiKeyManager.ts:ApiKeyManager (L14)`, `src/utils/apiKeyManager.ts:getApiKey (L90)`, `src/utils/requestContext.ts:getCurrentApiKey (L26)` |
+| **REQ-019** | `src/utils/apiKeyManager.ts:ApiKeyManager (L14)` |
+| **REQ-020** | `src/utils/apiKeyManager.ts:ApiKeyManager (L14)`, `src/utils/apiKeyManager.ts:isValidApiKeyFormat (L124)` |
 | **REQ-070** | `src/cli.ts:runDoctor (L508)` |
 | **REQ-071** | `src/cli.ts:runDoctor (L508)` |
 | **REQ-072** | `src/cli.ts:runDoctor (L508)` |
@@ -3703,14 +3756,14 @@ forwarded `--force` forced-reinstall option, REQ-187); `--uninstall` ->
 | **REQ-083** | `src/utils/autoUpdate.ts:probeLatestVersion (L120)`, `src/utils/autoUpdate.ts:isAutoUpdateDisabled (L244)`, `src/utils/autoUpdate.ts:checkForUpdates (L305)` |
 | **REQ-084** | `src/utils/autoUpdate.ts:isNewerVersion (L263)`, `src/utils/autoUpdate.ts:checkForUpdates (L305)` |
 | **REQ-085** | `src/utils/autoUpdate.ts:checkForUpdates (L305)` |
-| **REQ-089** | `src/cli.ts:runDoctor (L508)`, `src/utils/configResolver.ts:describeRuntimeConfig (L161)`, `src/utils/configResolver.ts:formatConfigDiagnostics (L188)`, `src/utils/logger.ts:maskSecret (L83)` |
+| **REQ-089** | `src/cli.ts:runDoctor (L508)`, `src/utils/configResolver.ts:describeRuntimeConfig (L161)`, `src/utils/configResolver.ts:formatConfigDiagnostics (L188)`, `src/utils/logger.ts:maskSecret (L89)` |
 | **REQ-090** | `src/cli.ts:runDoctor (L508)`, `src/utils/toolProfiles.ts:describeToolsProfile (L133)` |
 | **REQ-091** | `src/cli.ts:parseDoctorProbes (L449)`, `src/cli.ts:runDoctor (L508)` |
 | **REQ-092** | `src/cli.ts:runSnippetCommand (L623)`, `src/utils/clientSnippets.ts (file)`, `src/utils/clientSnippets.ts:renderClientSnippet (L62)` |
 | **REQ-093** | `src/cli.ts:runSnippetCommand (L623)`, `src/utils/clientSnippets.ts (file)`, `src/utils/clientSnippets.ts:renderClientSnippet (L62)` |
 | **REQ-094** | `src/cli.ts:describeUndispatchedServerStart (L914)`, `src/cli.ts:handleUndispatchedEntry (L942)` |
-| **REQ-095** | `src/cli.ts:runServerCommand (L1165)`, `src/core/BaseMcpServer.ts:startHttpServer (L185)` |
-| **REQ-096** | `src/cli.ts:startServer (L66)`, `src/cli.ts:createShutdownHandler (L140)`, `src/cli.ts:installShutdownHandlers (L166)`, `src/core/BaseMcpServer.ts:stopHttpServer (L349)` |
+| **REQ-095** | `src/cli.ts:runServerCommand (L1165)`, `src/core/BaseMcpServer.ts:startHttpServer (L274)` |
+| **REQ-096** | `src/cli.ts:startServer (L66)`, `src/cli.ts:createShutdownHandler (L140)`, `src/cli.ts:installShutdownHandlers (L166)`, `src/core/BaseMcpServer.ts:stopHttpServer (L580)` |
 | **REQ-120** | `src/utils/upgradeManager.ts:checkVersionIdle (L354)`, `src/utils/upgradeManager.ts:parseManagementCommand (L511)`, `src/utils/upgradeManager.ts:renderVersionReportLine (L891)`, `src/utils/upgradeManager.ts:runVersionCommand (L945)`, `src/utils/upgradeManager.ts:runManagementCommand (L1058)` |
 | **REQ-121** | `src/utils/upgradeManager.ts:resolveIdleCachePath (L253)`, `src/utils/upgradeManager.ts:checkVersionIdle (L354)` |
 | **REQ-122** | `src/utils/upgradeManager.ts:resolveIdleCachePath (L253)`, `src/utils/upgradeManager.ts:loadIdleCache (L266)`, `src/utils/upgradeManager.ts:persistIdleCache (L307)`, `src/utils/upgradeManager.ts:checkVersionIdle (L354)` |
@@ -3724,7 +3777,7 @@ forwarded `--force` forced-reinstall option, REQ-187); `--uninstall` ->
 | **REQ-136** | `src/cli.ts:runApiKeyCommand (L659)` |
 | **REQ-137** | `src/cli.ts:runApiKeyCommand (L659)` |
 | **REQ-139** | `src/cli.ts:runApiKeyCommand (L659)` |
-| **REQ-142** | `src/cli.ts:runServerCommand (L1165)`, `src/utils/apiKeyManager.ts:setDefaultApiKey (L46)`, `src/utils/cliSettings.ts:isUnsetApiKey (L239)`, `src/utils/cliSettings.ts:loadConfiguredApiKey (L282)`, `src/utils/requestContext.ts:getCurrentApiKey (L26)` |
+| **REQ-142** | `src/cli.ts:runServerCommand (L1165)`, `src/utils/apiKeyManager.ts:setDefaultApiKey (L47)`, `src/utils/cliSettings.ts:isUnsetApiKey (L239)`, `src/utils/cliSettings.ts:loadConfiguredApiKey (L282)`, `src/utils/requestContext.ts:getCurrentApiKey (L26)` |
 | **REQ-143** | `src/cli.ts:runServerCommand (L1165)` |
 | **REQ-146** | `src/utils/upgradeManager.ts:runUpgradeCommand (L992)` |
 | **REQ-148** | `src/cli.ts:runAutoUpdateCommand (L703)` |
@@ -3777,7 +3830,7 @@ forwarded `--force` forced-reinstall option, REQ-187); `--uninstall` ->
 | **REQ-217** | `src/utils/configRenderer.ts (file)`, `src/utils/configRenderer.ts:ConfigTable (L46)`, `src/utils/configRenderer.ts:codePointWidth (L76)`, `src/utils/configRenderer.ts:displayWidth (L111)`, `src/utils/configRenderer.ts:escapeDetailText (L129)`, `src/utils/configRenderer.ts:padCell (L158)`, `src/utils/configRenderer.ts:renderConfigTable (L178)`, `src/utils/configRenderer.ts:asConfigTableDetail (L282)`, `src/utils/configView.ts:buildInfoParameterNode (L215)` |
 | **REQ-218** | `src/utils/configRenderer.ts:ConfigTable (L46)`, `src/utils/configRenderer.ts:renderConfigTable (L178)`, `src/utils/configRenderer.ts:asConfigTableDetail (L282)`, `src/utils/configSchema.ts:formatConfigDisplayValue (L245)`, `src/utils/configView.ts:buildPrintParameterNode (L118)` |
 | **REQ-219** | `src/utils/configCli.ts:reportConfigFailure (L210)` |
-| **REQ-222** | `src/utils/configCli.ts:createConfigSchemaContext (L136)`, `src/utils/configSchema.ts:ConfigSchemaContext (L169)`, `src/utils/configSchema.ts:validateConfigValue (L325)`, `src/utils/configView.ts:enabledToolsAllowedValuesTable (L148)`, `src/utils/configView.ts:logLevelAllowedValuesTable (L166)`, `src/utils/configView.ts:buildInfoParameterNode (L215)`, `src/utils/logger.ts:LogLevel (L28)`, `src/utils/logger.ts:isLogLevel (L100)` |
+| **REQ-222** | `src/utils/configCli.ts:createConfigSchemaContext (L136)`, `src/utils/configSchema.ts:ConfigSchemaContext (L169)`, `src/utils/configSchema.ts:validateConfigValue (L325)`, `src/utils/configView.ts:enabledToolsAllowedValuesTable (L148)`, `src/utils/configView.ts:logLevelAllowedValuesTable (L166)`, `src/utils/configView.ts:buildInfoParameterNode (L215)`, `src/utils/logger.ts:LogLevel (L28)`, `src/utils/logger.ts:isLogLevel (L106)` |
 | **REQ-223** | `src/utils/configCli.ts (file)` |
 | **REQ-224** | `src/cli.ts:wrapHelpText (L991)`, `src/cli.ts:formatHelpEntry (L1031)` |
 | **REQ-225** | `src/utils/upgradeManager.ts:buildDevelopUpgradeCommand (L150)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L992)` |
@@ -3787,13 +3840,13 @@ forwarded `--force` forced-reinstall option, REQ-187); `--uninstall` ->
 | **REQ-229** | `src/utils/upgradeManager.ts:runPackageUpdateCommand (L807)`, `src/utils/upgradeManager.ts:runUpgradeCommand (L992)` |
 | **REQ-242** | `src/utils/configRenderer.ts:renderConfigTable (L178)` |
 | **REQ-243** | `src/utils/configRenderer.ts:renderConfigTable (L178)` |
-| **REQ-245** | `src/index.ts (file)`, `src/utils/logger.ts (file)`, `src/utils/logger.ts:LogLevel (L28)`, `src/utils/logger.ts:LoggerStream (L34)`, `src/utils/logger.ts:LoggerConfig (L44)`, `src/utils/logger.ts:maskSecret (L83)`, `src/utils/logger.ts:isLogLevel (L100)`, `src/utils/logger.ts:isJournalActive (L119)`, `src/utils/logger.ts:sanitizeLogText (L137)`, `src/utils/logger.ts:emit (L159)` |
-| **REQ-246** | `src/core/BaseMcpServer.ts:startHttpServer (L185)`, `src/core/BaseMcpServer.ts:stopHttpServer (L349)` |
-| **REQ-247** | `src/core/BaseMcpServer.ts:waitForRequestDrain (L145)`, `src/core/BaseMcpServer.ts:startHttpServer (L185)`, `src/core/BaseMcpServer.ts:stopHttpServer (L349)` |
+| **REQ-245** | `src/index.ts (file)`, `src/utils/logger.ts (file)`, `src/utils/logger.ts:LogLevel (L28)`, `src/utils/logger.ts:LoggerStream (L34)`, `src/utils/logger.ts:LoggerConfig (L44)`, `src/utils/logger.ts:maskSecret (L89)`, `src/utils/logger.ts:isLogLevel (L106)`, `src/utils/logger.ts:isJournalActive (L125)`, `src/utils/logger.ts:sanitizeLogText (L144)`, `src/utils/logger.ts:emit (L168)` |
+| **REQ-246** | `src/core/BaseMcpServer.ts:startHttpServer (L274)`, `src/core/BaseMcpServer.ts:stopHttpServer (L580)` |
+| **REQ-247** | `src/core/BaseMcpServer.ts:waitForRequestDrain (L230)`, `src/core/BaseMcpServer.ts:startHttpServer (L274)`, `src/core/BaseMcpServer.ts:stopHttpServer (L580)` |
 | **REQ-248** | `src/cli.ts:buildServerCommandOptions (L1116)`, `src/cli.ts:runServerCommand (L1165)`, `src/utils/serviceRuntime.ts (file)`, `src/utils/serviceRuntime.ts:startServiceRuntime (L125)` |
 | **REQ-249** | `src/utils/serviceRuntime.ts (file)`, `src/utils/serviceRuntime.ts:startServiceRuntime (L125)`, `src/utils/serviceUpdater.ts:stop (L243)` |
 | **REQ-250** | `src/utils/cliSettings.ts:readCliSettingsDocument (L185)`, `src/utils/configSchema.ts:validateConfigDocument (L444)`, `src/utils/serviceRuntime.ts (file)`, `src/utils/serviceRuntime.ts:startServiceRuntime (L125)` |
-| **REQ-251** | `src/core/BaseMcpServer.ts:updateTools (L65)`, `src/utils/serviceRuntime.ts (file)`, `src/utils/serviceRuntime.ts:startServiceRuntime (L125)`, `src/utils/serviceUpdater.ts:reconfigure (L256)` |
+| **REQ-251** | `src/core/BaseMcpServer.ts:updateTools (L129)`, `src/utils/serviceRuntime.ts (file)`, `src/utils/serviceRuntime.ts:startServiceRuntime (L125)`, `src/utils/serviceUpdater.ts:reconfigure (L256)` |
 | **REQ-252** | `src/utils/serviceRuntime.ts (file)`, `src/utils/serviceRuntime.ts:startServiceRuntime (L125)` |
 | **REQ-253** | `src/utils/serviceManager.ts (file)`, `src/utils/serviceManager.ts:ServiceUnitOptions (L53)`, `src/utils/serviceManager.ts:ServiceCommandOptions (L72)`, `src/utils/serviceManager.ts:resolveServiceUnitPath (L98)`, `src/utils/serviceManager.ts:resolveDefaultCliEntryPath (L111)`, `src/utils/serviceManager.ts:buildServicePathEnv (L150)`, `src/utils/serviceManager.ts:resolveKillBinary (L172)`, `src/utils/serviceManager.ts:renderServiceUnit (L195)`, `src/utils/serviceManager.ts:writeServiceUnitAtomic (L241)`, `src/utils/serviceManager.ts:runSystemctl (L272)`, `src/utils/serviceManager.ts:runServiceCommand (L321)` |
 | **REQ-254** | `src/utils/serviceManager.ts (file)`, `src/utils/serviceManager.ts:ServiceAction (L34)`, `src/utils/serviceManager.ts:ServiceCommandOptions (L72)`, `src/utils/serviceManager.ts:runSystemctl (L272)`, `src/utils/serviceManager.ts:runServiceCommand (L321)` |
@@ -3802,3 +3855,6 @@ forwarded `--force` forced-reinstall option, REQ-187); `--uninstall` ->
 | **REQ-257** | `src/utils/serviceUpdater.ts (file)`, `src/utils/serviceUpdater.ts:runAsyncPackageCommand (L110)`, `src/utils/serviceUpdater.ts:ServiceUpdater (L194)`, `src/utils/serviceUpdater.ts:checkOnce (L296)` |
 | **REQ-258** | `src/utils/serviceUpdater.ts (file)`, `src/utils/serviceUpdater.ts:ServiceUpdater (L194)`, `src/utils/serviceUpdater.ts:checkOnce (L296)` |
 | **REQ-259** | `src/utils/serviceUpdater.ts (file)`, `src/utils/serviceUpdater.ts:ServiceUpdater (L194)`, `src/utils/serviceUpdater.ts:checkOnce (L296)` |
+| **REQ-260** | `src/core/BaseMcpServer.ts:getHttpServer (L160)`, `src/core/BaseMcpServer.ts:getExpressApp (L171)`, `src/core/BaseMcpServer.ts:startHttpServer (L274)` |
+| **REQ-261** | `src/core/BaseMcpServer.ts:classifyBodyParserError (L65)`, `src/core/BaseMcpServer.ts:startHttpServer (L274)` |
+| **REQ-262** | `src/core/BaseMcpServer.ts:startHttpServer (L274)` |

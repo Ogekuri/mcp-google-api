@@ -22,7 +22,7 @@ Create a key at <https://console.cloud.google.com/apis/credentials>, enable the 
 mcp-google-api api-key "AIza..."
 ```
 
-The persisted key is the only key source read at server startup (masked in every report and log line). On the Streamable HTTP transport each request may override it with the headers `X-Google-Maps-API-Key` or `Authorization: Bearer <key>`, and each MCP session retains its own key.
+The persisted key is the only key source read at server startup (masked in every report and log line). On the Streamable HTTP transport each request may override it with the `X-Google-Maps-API-Key` header, and sessions that supply that header retain their own key while keyless sessions inherit live default key reloads. The HTTP `Authorization` header is ignored so OAuth 2.1 or reverse-proxy Bearer tokens never override or leak into Google Maps requests.
 
 ## Settings commands
 
@@ -77,6 +77,15 @@ mcp-google-api start --service    # unattended Streamable HTTP service mode (sys
 - **stdio**: stdout is reserved for JSON-RPC frames; all server diagnostics go to stderr. Requires a configured API key (`mcp-google-api api-key <key>`).
 - **Streamable HTTP**: serves MCP at `http://<host>:<port>/mcp`. `--host` and `--port` flags override persisted settings for a single run. The default bind address is loopback `127.0.0.1`; use `mcp-google-api host 0.0.0.0` (or `--host 0.0.0.0`) to expose the server on all interfaces.
 - **Generic client snippets**: run `mcp-google-api snippet` (for stdio) or `mcp-google-api snippet --transport http` to print copy-pasteable JSON snippets to stdout without modifying any client files.
+
+### Reverse proxy, Cloudflare Tunnel, and Cloudflare Access (OAuth 2.1)
+
+The Streamable HTTP listener is ready to run behind a local reverse proxy such as `cloudflared` (Cloudflare Tunnel) with Cloudflare Access and Managed OAuth (OAuth 2.1):
+
+- **Loopback bind and proxy trust**: keep the default bind address `127.0.0.1` so only the local tunnel daemon reaches the server directly. Express disables `x-powered-by`, sets `trust proxy` to `"loopback"`, and accepts the external `Host` header forwarded by `cloudflared`.
+- **Health probe**: `GET /health` responds with `Cache-Control: no-store`, returning HTTP `200` `{"status":"ok"}` while serving and HTTP `503` `{"status":"shutting_down"}` with `Connection: close` during soft-shutdown.
+- **Authorization header isolation**: `Authorization: Bearer` tokens and Cloudflare Access JWTs are ignored during Google Maps API key resolution (only `X-Google-Maps-API-Key` overrides the configured key) and redacted from stderr diagnostic logs.
+- **Keep-alive, SSE, and automatic session recovery**: `keepAliveTimeout` (`95s`) and `headersTimeout` (`96s`) exceed Cloudflare Tunnel's default 90-second origin keep-alive timeout to avoid keep-alive race 502 errors; `GET /mcp` SSE streams emit `Cache-Control: no-cache, no-transform` and `X-Accel-Buffering: no`; unknown or expired `mcp-session-id` headers return HTTP `404` (JSON-RPC `-32001`, `"Session not found"`) so remote MCP clients automatically reinitialize after service restarts or auto-updates.
 
 ## Systemd user service
 

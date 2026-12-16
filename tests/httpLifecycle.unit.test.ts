@@ -1,6 +1,6 @@
 /**
- * @fileoverview HDT unit suite for HTTP server startup, soft-shutdown draining, and live tool updates.
- * @satisfies REQ-009, REQ-095, REQ-096, REQ-246, REQ-247, REQ-251, TST-016
+ * @fileoverview HDT unit suite for HTTP server startup, soft-shutdown draining, reverse-proxy hardening, health probe, JSON errors, SSE headers, and logger token redaction.
+ * @satisfies DES-016, REQ-003, REQ-004, REQ-007, REQ-009, REQ-095, REQ-096, REQ-245, REQ-246, REQ-247, REQ-251, REQ-260, REQ-261, REQ-262, TST-016, TST-044
  */
 
 import assert from "node:assert/strict";
@@ -16,7 +16,12 @@ process.argv[1] = "http-lifecycle-unit-test";
 const { createShutdownHandler, startServer } = await import("../src/cli.js");
 process.argv[1] = originalArgv1;
 
-const { BaseMcpServer } = await import("../src/core/BaseMcpServer.js");
+const {
+  BaseMcpServer,
+  DEFAULT_HTTP_HEADERS_TIMEOUT_MS,
+  DEFAULT_HTTP_KEEP_ALIVE_TIMEOUT_MS,
+} = await import("../src/core/BaseMcpServer.js");
+const { Logger } = await import("../src/utils/logger.js");
 const { resolveRuntimeConfig, validateHttpEndpoint } = await import("../src/utils/configResolver.js");
 const { loadCliSettings } = await import("../src/utils/cliSettings.js");
 
@@ -294,4 +299,417 @@ test("shutdown handler stops every server once and exits zero", async () => {
 
   assert.equal(stops, 1);
   assert.deepEqual(exitCodes, [0]);
+});
+
+test("BaseMcpServer configures proxy hardening, timeouts, external Host acceptance, and no wildcard CORS", async () => {
+  // REQ-260: x-powered-by disabled, trust proxy = "loopback", keepAliveTimeout >= 95000, headersTimeout > keepAliveTimeout.
+  const server = new BaseMcpServer("proxy-hardening-test", []);
+  try {
+    await server.startHttpServer(0, "127.0.0.1");
+    const bound = server.getBoundAddress();
+    assert.ok(bound !== null && bound.port > 0);
+
+    const app = server.getExpressApp();
+    assert.ok(app !== null);
+    assert.equal(app.get("x-powered-by"), false);
+    assert.equal(app.get("trust proxy"), "loopback");
+
+    const httpServer = server.getHttpServer();
+    assert.ok(httpServer !== null);
+    assert.equal(httpServer.keepAliveTimeout, DEFAULT_HTTP_KEEP_ALIVE_TIMEOUT_MS);
+    assert.equal(httpServer.headersTimeout, DEFAULT_HTTP_HEADERS_TIMEOUT_MS);
+    assert.ok(httpServer.keepAliveTimeout >= 95_000);
+    assert.ok(httpServer.headersTimeout > httpServer.keepAliveTimeout);
+
+    // Accept external Host header forwarded by cloudflared and omit wildcard CORS.
+    const initResponse = await new Promise<{ status: number; headers: http.IncomingHttpHeaders }>((resolve, reject) => {
+      const payload = JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-03-26",
+          capabilities: {},
+          clientInfo: { name: "cloudflared-client", version: "1.0.0" },
+        },
+      });
+      const req = http.request(
+        {
+          hostname: "127.0.0.1",
+          port: bound.port,
+          path: "/mcp",
+          method: "POST",
+          headers: {
+            Host: "maps.example.com",
+            "Content-Type": "application/json",
+            Accept: "application/json, text/event-stream",
+            "Content-Length": Buffer.byteLength(payload),
+          },
+        },
+        (res) => {
+          res.resume();
+          res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: res.headers }));
+        }
+      );
+      req.on("error", reject);
+      req.write(payload);
+      req.end();
+    });
+
+    assert.equal(initResponse.status, 200);
+    assert.equal(initResponse.headers["x-powered-by"], undefined);
+    assert.equal(initResponse.headers["access-control-allow-origin"], undefined);
+  } finally {
+    await server.stopHttpServer({ timeoutMs: 200 });
+  }
+});
+
+test("BaseMcpServer distinguishes missing (400/-32000) vs unknown/expired (404/-32001) mcp-session-id across POST, GET, and DELETE", async () => {
+  // REQ-003, REQ-004: missing session ID -> 400 (-32000); unknown/expired session ID -> 404 (-32001, "Session not found").
+  const server = new BaseMcpServer("session-status-test", []);
+  try {
+    await server.startHttpServer(0, "127.0.0.1");
+    const bound = server.getBoundAddress()!;
+    const endpoint = `http://127.0.0.1:${bound.port}/mcp`;
+
+    // POST missing session ID (non-initialize) -> 400 -32000
+    const postMissing = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+    });
+    assert.equal(postMissing.status, 400);
+    assert.equal(((await postMissing.json()) as { error: { code: number } }).error.code, -32000);
+
+    // POST unknown session ID -> 404 -32001 "Session not found"
+    const postUnknown = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        "mcp-session-id": "nonexistent-session-id",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }),
+    });
+    assert.equal(postUnknown.status, 404);
+    const postUnknownBody = (await postUnknown.json()) as { error: { code: number; message: string } };
+    assert.equal(postUnknownBody.error.code, -32001);
+    assert.equal(postUnknownBody.error.message, "Session not found");
+
+    // GET missing session ID -> 400 -32000
+    const getMissing = await fetch(endpoint, { method: "GET", headers: { Accept: "text/event-stream" } });
+    assert.equal(getMissing.status, 400);
+    assert.equal(((await getMissing.json()) as { error: { code: number } }).error.code, -32000);
+
+    // GET unknown session ID -> 404 -32001 "Session not found"
+    const getUnknown = await fetch(endpoint, {
+      method: "GET",
+      headers: { Accept: "text/event-stream", "mcp-session-id": "nonexistent-session-id" },
+    });
+    assert.equal(getUnknown.status, 404);
+    const getUnknownBody = (await getUnknown.json()) as { error: { code: number; message: string } };
+    assert.equal(getUnknownBody.error.code, -32001);
+    assert.equal(getUnknownBody.error.message, "Session not found");
+
+    // DELETE missing session ID -> 400 -32000
+    const deleteMissing = await fetch(endpoint, { method: "DELETE" });
+    assert.equal(deleteMissing.status, 400);
+    assert.equal(((await deleteMissing.json()) as { error: { code: number } }).error.code, -32000);
+
+    // DELETE unknown session ID -> 404 -32001 "Session not found"
+    const deleteUnknown = await fetch(endpoint, {
+      method: "DELETE",
+      headers: { "mcp-session-id": "nonexistent-session-id" },
+    });
+    assert.equal(deleteUnknown.status, 404);
+    const deleteUnknownBody = (await deleteUnknown.json()) as { error: { code: number; message: string } };
+    assert.equal(deleteUnknownBody.error.code, -32001);
+    assert.equal(deleteUnknownBody.error.message, "Session not found");
+
+    // Initialize a valid session, open GET SSE stream verifying reverse-proxy headers, then DELETE and confirm 404 after expiration.
+    const initResp = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 3,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-03-26",
+          capabilities: {},
+          clientInfo: { name: "sse-test-client", version: "1.0.0" },
+        },
+      }),
+    });
+    assert.equal(initResp.status, 200);
+    const sessionId = initResp.headers.get("mcp-session-id");
+    assert.ok(sessionId);
+    await initResp.text();
+
+    // Open GET /mcp SSE stream and assert Cache-Control and X-Accel-Buffering headers.
+    const sseResult = await new Promise<{ status: number; headers: http.IncomingHttpHeaders }>((resolve, reject) => {
+      const req = http.request(
+        {
+          hostname: "127.0.0.1",
+          port: bound.port,
+          path: "/mcp",
+          method: "GET",
+          headers: {
+            Accept: "text/event-stream",
+            "mcp-session-id": sessionId,
+          },
+        },
+        (res) => {
+          const captured = { status: res.statusCode ?? 0, headers: res.headers };
+          res.destroy();
+          resolve(captured);
+        }
+      );
+      req.on("error", reject);
+      req.end();
+    });
+    assert.equal(sseResult.status, 200);
+    assert.ok(String(sseResult.headers["content-type"]).includes("text/event-stream"));
+    assert.equal(sseResult.headers["cache-control"], "no-cache, no-transform");
+    assert.equal(sseResult.headers["x-accel-buffering"], "no");
+
+    // Terminate session with DELETE and confirm subsequent POST receives 404 -32001.
+    const delResp = await fetch(endpoint, { method: "DELETE", headers: { "mcp-session-id": sessionId } });
+    assert.equal(delResp.status, 200);
+
+    const postExpired = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        "mcp-session-id": sessionId,
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 4, method: "tools/list", params: {} }),
+    });
+    assert.equal(postExpired.status, 404);
+    assert.equal(((await postExpired.json()) as { error: { code: number } }).error.code, -32001);
+  } finally {
+    await server.stopHttpServer({ timeoutMs: 200 });
+  }
+});
+
+test("BaseMcpServer GET /health returns 200 ok while serving and 503 shutting_down during soft-shutdown", async () => {
+  // REQ-262: Cache-Control: no-store on /health; 200 {"status":"ok"} normally and 503 {"status":"shutting_down"} + Connection: close during soft-shutdown.
+  let releaseTool!: () => void;
+  let toolStarted!: () => void;
+  const startedPromise = new Promise<void>((resolve) => {
+    toolStarted = resolve;
+  });
+  const toolHold = new Promise<void>((resolve) => {
+    releaseTool = resolve;
+  });
+
+  const server = new BaseMcpServer("health-probe-test", [
+    {
+      name: "hold_health_tool",
+      description: "Holds shutdown open for deterministic /health 503 verification",
+      schema: {},
+      action: async () => {
+        toolStarted();
+        await toolHold;
+        return { content: [{ type: "text", text: "ok" }] };
+      },
+    },
+  ]);
+
+  let probeServer: http.Server | null = null;
+  try {
+    await server.startHttpServer(0, "127.0.0.1");
+    const bound = server.getBoundAddress()!;
+    const baseUrl = `http://127.0.0.1:${bound.port}`;
+
+    // Healthy state
+    const okResp = await fetch(`${baseUrl}/health`);
+    assert.equal(okResp.status, 200);
+    assert.equal(okResp.headers.get("cache-control"), "no-store");
+    assert.equal(okResp.headers.get("x-powered-by"), null);
+    assert.deepEqual(await okResp.json(), { status: "ok" });
+
+    // Mount the same Express app on an auxiliary listener so we can deterministically probe /health
+    // while BaseMcpServer's primary listener has closed idle sockets during genuine soft-shutdown.
+    probeServer = http.createServer(server.getExpressApp()!);
+    await new Promise<void>((resolve) => probeServer!.listen(0, "127.0.0.1", resolve));
+    const probeAddr = probeServer.address();
+    assert.ok(probeAddr && typeof probeAddr !== "string");
+
+    // Initialize and hold an in-flight tool request to keep soft-shutdown in draining state.
+    const initResp = await fetch(`${baseUrl}/mcp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-03-26",
+          capabilities: {},
+          clientInfo: { name: "health-test", version: "1.0.0" },
+        },
+      }),
+    });
+    const sid = initResp.headers.get("mcp-session-id")!;
+    await initResp.text();
+
+    const inFlight = fetch(`${baseUrl}/mcp`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        "mcp-session-id": sid,
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name: "hold_health_tool", arguments: {} },
+      }),
+    });
+    await startedPromise;
+
+    const shutdownPromise = server.stopHttpServer({ timeoutMs: 5000 });
+
+    const shuttingDownResp = await fetch(`http://127.0.0.1:${probeAddr.port}/health`);
+    assert.equal(shuttingDownResp.status, 503);
+    assert.equal(shuttingDownResp.headers.get("cache-control"), "no-store");
+    assert.equal(shuttingDownResp.headers.get("connection"), "close");
+    assert.deepEqual(await shuttingDownResp.json(), { status: "shutting_down" });
+
+    releaseTool();
+    const callResp = await inFlight;
+    assert.equal(callResp.status, 200);
+    await callResp.text();
+    await shutdownPromise;
+  } finally {
+    if (probeServer) {
+      await new Promise<void>((resolve) => probeServer!.close(() => resolve()));
+    }
+    await server.stopHttpServer({ timeoutMs: 200 }).catch(() => undefined);
+  }
+});
+
+test("BaseMcpServer returns JSON for bad JSON (400/-32700), unsupported /mcp methods (405), unknown routes (404), and caught async errors (500/-32603)", async () => {
+  // REQ-261: deterministic JSON errors and Express 4 async exception containment without unhandledRejection.
+  const server = new BaseMcpServer("json-errors-test", []);
+  const logLines: string[] = [];
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+
+  try {
+    Logger.configure({
+      level: "debug",
+      journalStream: false,
+      stderr: { write: (chunk: string) => logLines.push(chunk) },
+      now: () => new Date("2026-01-01T00:00:00.000Z"),
+    });
+
+    await server.startHttpServer(0, "127.0.0.1");
+    const bound = server.getBoundAddress()!;
+    const baseUrl = `http://127.0.0.1:${bound.port}`;
+
+    // Malformed JSON body -> 400 JSON-RPC -32700
+    const badJsonResp = await fetch(`${baseUrl}/mcp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+      body: "{not-valid-json",
+    });
+    assert.equal(badJsonResp.status, 400);
+    assert.ok((badJsonResp.headers.get("content-type") ?? "").includes("application/json"));
+    assert.equal(((await badJsonResp.json()) as { error: { code: number } }).error.code, -32700);
+
+    // Unsupported method on /mcp -> 405 with Allow: GET, POST, DELETE and JSON-RPC -32000
+    const putResp = await fetch(`${baseUrl}/mcp`, { method: "PUT" });
+    assert.equal(putResp.status, 405);
+    assert.equal(putResp.headers.get("allow"), "GET, POST, DELETE");
+    assert.equal(((await putResp.json()) as { error: { code: number } }).error.code, -32000);
+
+    // Unknown route -> 404 JSON with Cache-Control: no-store
+    const notFoundResp = await fetch(`${baseUrl}/unknown-route`);
+    assert.equal(notFoundResp.status, 404);
+    assert.equal(notFoundResp.headers.get("cache-control"), "no-store");
+    assert.equal(notFoundResp.headers.get("x-powered-by"), null);
+    assert.ok((notFoundResp.headers.get("content-type") ?? "").includes("application/json"));
+    assert.deepEqual(await notFoundResp.json(), { error: "Not Found" });
+
+    // Async throw inside /mcp handler -> caught, returns 500 JSON-RPC -32603, logs masked error, zero unhandledRejection.
+    const initResp = await fetch(`${baseUrl}/mcp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-03-26",
+          capabilities: {},
+          clientInfo: { name: "boom-client", version: "1.0.0" },
+        },
+      }),
+    });
+    const sid = initResp.headers.get("mcp-session-id")!;
+    await initResp.text();
+
+    const sessions = (server as unknown as { sessions: Record<string, { transport: { handleRequest: () => Promise<void> } }> }).sessions;
+    sessions[sid].transport.handleRequest = async () => {
+      throw new Error("boom with Bearer secret_token_1234567890");
+    };
+
+    const errorResp = await fetch(`${baseUrl}/mcp`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        "mcp-session-id": sid,
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }),
+    });
+    assert.equal(errorResp.status, 500);
+    assert.equal(((await errorResp.json()) as { error: { code: number } }).error.code, -32603);
+
+    const combinedLogs = logLines.join("");
+    assert.equal(combinedLogs.includes("secret_token_1234567890"), false);
+    assert.ok(combinedLogs.includes("Bearer secr****7890"));
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+    Logger.reset();
+    await server.stopHttpServer({ timeoutMs: 200 });
+  }
+});
+
+test("Logger redacts Bearer tokens, compact JWTs, and Google API keys in log output", () => {
+  // REQ-245, DES-016: defensive masking of opaque Bearer tokens, Bearer JWTs, standalone JWTs, and AIza keys.
+  const lines: string[] = [];
+  const rawOpaque = "opaque_oauth_access_token_99887766";
+  const rawJwt = "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyLTAxIn0.signature_tail_5544";
+  const rawApiKey = "AIzaSyExampleSecretGoogleKey12345678";
+
+  try {
+    Logger.configure({
+      level: "debug",
+      journalStream: false,
+      stderr: { write: (chunk: string) => lines.push(chunk) },
+      now: () => new Date("2026-01-01T00:00:00.000Z"),
+    });
+
+    Logger.info(`header Authorization: Bearer ${rawOpaque}.`);
+    Logger.warn(`header Authorization: Bearer ${rawJwt}`);
+    Logger.error(`Cf-Access-Jwt-Assertion=${rawJwt} key=${rawApiKey}`);
+
+    const output = lines.join("");
+    assert.equal(output.includes(rawOpaque), false);
+    assert.equal(output.includes(rawJwt), false);
+    assert.equal(output.includes(rawApiKey), false);
+    assert.ok(output.includes("Bearer opaq****7766."));
+    assert.ok(output.includes("Bearer eyJh****5544"));
+    assert.ok(output.includes("Cf-Access-Jwt-Assertion=eyJh****5544"));
+    assert.ok(output.includes("key=AIza****5678"));
+  } finally {
+    Logger.reset();
+  }
 });

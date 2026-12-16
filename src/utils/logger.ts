@@ -71,6 +71,12 @@ const ANSI_ESCAPE_PATTERN = /\u001b\[[0-9;]*[A-Za-z]/g;
 /** Pattern matching Google API key tokens (AIza...) for defensive redaction. */
 const GOOGLE_API_KEY_PATTERN = /\bAIza[A-Za-z0-9_-]{16,}\b/g;
 
+/** Pattern matching HTTP Bearer authorization credentials for defensive redaction (DES-016, REQ-245). */
+const BEARER_TOKEN_PATTERN = /\b(Bearer[ \t]+)([A-Za-z0-9_~+/-]+(?:\.[A-Za-z0-9_~+/-]+)*=*)/gi;
+
+/** Pattern matching compact JWT tokens (three base64url segments starting with eyJ) for defensive redaction (DES-016, REQ-245). */
+const COMPACT_JWT_PATTERN = /\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\b/g;
+
 /**
  * @brief Masks a secret value for safe inclusion in reports, logs, and diagnostics.
  * @details `undefined`/empty -> `unset`; length <= 8 -> `****`; otherwise first
@@ -126,9 +132,10 @@ function isJournalActive(): boolean {
 
 /**
  * @brief Sanitizes a formatted log message by masking secrets and stripping ANSI codes when required.
- * @details Replaces every registered secret and every Google API key token with its
- * `maskSecret` rendering (DES-016, REQ-245). Strips ANSI escape codes when in service mode
- * or attached to journald. Complexity O(n * s) where s is the registered secret count.
+ * @details Replaces every registered secret, HTTP `Bearer` token, compact JWT (`eyJ...`), and
+ * Google API key token (`AIza...`) with its `maskSecret` rendering (DES-016, REQ-245). Strips
+ * ANSI escape codes when in service mode or attached to journald. Complexity O(n * s) where s
+ * is the registered secret count.
  * @param text {string} Raw formatted log message.
  * @param stripAnsi {boolean} True to strip ANSI SGR escape sequences.
  * @return {string} Sanitized message text.
@@ -141,6 +148,8 @@ function sanitizeLogText(text: string, stripAnsi: boolean): string {
       result = result.split(secret).join(maskSecret(secret));
     }
   }
+  result = result.replace(BEARER_TOKEN_PATTERN, (_match, prefix: string, token: string) => `${prefix}${maskSecret(token)}`);
+  result = result.replace(COMPACT_JWT_PATTERN, (match) => maskSecret(match));
   result = result.replace(GOOGLE_API_KEY_PATTERN, (match) => maskSecret(match));
   return result;
 }
