@@ -1,26 +1,16 @@
 # Changelog
 
-## [Unreleased]
+## [0.28.1](https://github.com/Ogekuri/mcp-google-api/compare/v0.28.0..v0.28.1) - 2026-12-16
+### ⛰️  Features
+- Add .usereq.conf file.
+
 ### 🚜  Changes
-- register the OpenCode V2 mcp.servers entry with absolute paths [useReq] *(cliTargets)*
-  Defect: mcp-google-api 0.28.0 and earlier registered opencode directly under `mcp`
-  (JSON `mcp` map, `{ command, args }` without `type`); OpenCode V2 does not accept that
-  position and shape (2.3.0 logs `skipped malformed recognized value`), so the server was
-  never exposed in OpenCode.
-  Requirements: REQ-112/REQ-114/REQ-115/REQ-232/REQ-237/REQ-238/REQ-241/LIM-010/TST-036 updated
-  with stable IDs; the behavior of the other six targets is unchanged.
-  Source: CliTarget gains jsonMcpMapKeys, jsonLegacyMcpMapKeys, jsonEntryShape, and
-  launcherPathStyle; install writes `mcp.servers.mcp-google-api` as
-  `{ "type": "local", "command": [<node>, <launcher>, "start", "--stdio"] }` with absolute
-  paths and no other key (OpenCode V2 passes command elements verbatim), removes the matching
-  legacy `mcp.mcp-google-api` entry surgically, and uninstall removes both positions; show
-  decodes both stored shapes and marks a legacy-position entry STALE; resolveInstalledLauncher
-  returns the home-referenced and the absolute launcher.
-  Tests: registrationBinding suite covers the V2 entry write, the legacy-position removal,
-  show OK/STALE, the both-position uninstall, and the unchanged `{ command, args }` entries of
-  the other six targets; npm test 237/237 pass.
-  Docs: README.md and docs/CONFIGURATION.md describe the OpenCode V2 entry and the legacy
-  migration; WORKFLOW.md and REFERENCES.md refreshed.
+- write the OpenCode V2 mcp.servers entry [useReq] *(cliTargets)*
+  Defect: mcp-google-api <= 0.28.0 registered opencode under the JSON mcp map without type, which OpenCode V2 rejects, so the server was never exposed.
+  Requirements: REQ-112/REQ-114/REQ-115/REQ-232/REQ-237/REQ-238/REQ-241, LIM-010, and TST-036 updated with stable IDs; the other six targets are unchanged.
+  Source: install writes mcp.servers.mcp-google-api as { "type": "local", "command": [...] } with absolute paths and no other key, removes the matching legacy mcp entry surgically, and uninstall removes both positions; show decodes both stored shapes and marks a legacy-position entry STALE.
+  Tests: registrationBinding suite 18/18, npm test 237/237; the six other targets are byte-identical to the previous sources.
+  Docs: README.md, docs/CONFIGURATION.md, CHANGELOG.md, WORKFLOW.md, and REFERENCES.md refreshed.
 
 ## [0.28.0](https://github.com/Ogekuri/mcp-google-api/compare/v0.27.0..v0.28.0) - 2026-12-11
 ### 🚜  Changes
@@ -794,6 +784,7 @@
 - \[0.26.0\]: https://github.com/Ogekuri/mcp-google-api/releases/tag/v0.26.0
 - \[0.27.0\]: https://github.com/Ogekuri/mcp-google-api/releases/tag/v0.27.0
 - \[0.28.0\]: https://github.com/Ogekuri/mcp-google-api/releases/tag/v0.28.0
+- \[0.28.1\]: https://github.com/Ogekuri/mcp-google-api/releases/tag/v0.28.1
 
 [0.2.0]: https://github.com/Ogekuri/mcp-google-api/releases/tag/v0.2.0
 [0.3.0]: https://github.com/Ogekuri/mcp-google-api/compare/v0.2.0..v0.3.0
@@ -821,3 +812,4 @@
 [0.26.0]: https://github.com/Ogekuri/mcp-google-api/compare/v0.25.0..v0.26.0
 [0.27.0]: https://github.com/Ogekuri/mcp-google-api/compare/v0.26.0..v0.27.0
 [0.28.0]: https://github.com/Ogekuri/mcp-google-api/compare/v0.27.0..v0.28.0
+[0.28.1]: https://github.com/Ogekuri/mcp-google-api/compare/v0.28.0..v0.28.1
