@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.31.1](https://github.com/Ogekuri/mcp-google-api/compare/v0.31.0..v0.31.1) - 2026-12-23
+### 📚  Documentation
+- resolve 30 srs-lint warnings preserving all IDs [useReq] *(srs)*
+
 ## [0.31.0](https://github.com/Ogekuri/mcp-google-api/compare/v0.30.0..v0.31.0) - 2026-12-16
 ### ⛰️  Features
 - add MCP manifest, discovery endpoints, and icons [useReq] *(manifest)*
@@ -821,6 +825,7 @@
 - \[0.29.0\]: https://github.com/Ogekuri/mcp-google-api/releases/tag/v0.29.0
 - \[0.30.0\]: https://github.com/Ogekuri/mcp-google-api/releases/tag/v0.30.0
 - \[0.31.0\]: https://github.com/Ogekuri/mcp-google-api/releases/tag/v0.31.0
+- \[0.31.1\]: https://github.com/Ogekuri/mcp-google-api/releases/tag/v0.31.1
 
 [0.2.0]: https://github.com/Ogekuri/mcp-google-api/releases/tag/v0.2.0
 [0.3.0]: https://github.com/Ogekuri/mcp-google-api/compare/v0.2.0..v0.3.0
@@ -851,3 +856,4 @@
 [0.29.0]: https://github.com/Ogekuri/mcp-google-api/compare/v0.28.0..v0.29.0
 [0.30.0]: https://github.com/Ogekuri/mcp-google-api/compare/v0.29.0..v0.30.0
 [0.31.0]: https://github.com/Ogekuri/mcp-google-api/compare/v0.30.0..v0.31.0
+[0.31.1]: https://github.com/Ogekuri/mcp-google-api/compare/v0.31.0..v0.31.1
