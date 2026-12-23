@@ -166,8 +166,6 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 - **PKG-060**: `scripts/pre-release-check.sh` MUST exit 0 only when every stage passes, MUST exit non-zero otherwise, and MUST NOT run package publication.
 - **PKG-061**: `scripts/pre-release-check.sh` MUST write every test-build output into a private temporary directory located outside the repository working tree.
 - **PKG-062**: `scripts/pre-release-check.sh` MUST NOT create, modify, delete, chmod, or clean any entry of the repository `dist/` directory.
-- **PKG-123**: `scripts/pre-release-check.sh` MUST NOT read, list, compare, or validate any repository `dist/` entry or repository release tarball.
-- **PKG-124**: The `scripts/pre-release-check.sh` outcome MUST be independent of the repository `dist/` content in every state: absent, empty, and populated.
 - **PKG-064**: README.md MUST document the `--upgrade` command with its `--develop`/`--dev` channel options and its `--force` forced-reinstall option.
 - **PKG-065**: MUST ship `scripts/build.sh` as the standalone release artifact generator and obsolete-build cleaner, runnable without any prior execution of `scripts/pre-release-check.sh`.
 - **PKG-066**: `scripts/build.sh` MUST resolve the repository root from its own location and MUST produce identical outputs regardless of the invocation working directory.
@@ -211,6 +209,8 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 - **PKG-114**: `README.md` MUST resolve every documentation link from the published package by referencing absolute repository URLs for documents excluded from the tarball (PKG-038).
 - **PKG-115**: Every Markdown document of the project (`README.md`, `CHANGELOG.md`, `docs/**`) MUST be written in English.
 - **PKG-116**: `package.json` `files` MUST allowlist `bin` and `dist` and MUST exclude the committed `dist/*.tgz` archive from any repacking.
+- **PKG-123**: `scripts/pre-release-check.sh` MUST NOT read, list, compare, or validate any repository `dist/` entry or repository release tarball.
+- **PKG-124**: The `scripts/pre-release-check.sh` outcome MUST be independent of the repository `dist/` content in every state: absent, empty, and populated.
 - **PKG-125**: The release pipeline MUST execute the ordered chain local `scripts/build.sh`, committed `dist/<package name>-<version>.tgz` tarball, release-job artifact resolution, then published package.
 - **PKG-126**: The GitHub Release MUST attach exactly one asset, the committed `dist/<package name>-<version>.tgz` tarball.
 - **PKG-127**: `tools/check-release-artifacts.mjs` MUST report a release failure naming every packed entry outside the publication allowlist, because repository sources are not release artifacts.
@@ -286,9 +286,6 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 - **REQ-007**: MUST serve GET `/mcp` for server-to-client SSE notifications and DELETE `/mcp` for session termination through one shared handler.
 - **REQ-008**: MUST bind the HTTP server to `--host` (default: persisted `host` setting or `127.0.0.1`) and port `--port` (default: persisted `port` setting or 3000).
 - **REQ-009**: MUST skip starting a server instance, log remediation guidance, and mark startup failed when its port value is unset or invalid.
-- **REQ-094**: MUST start stdio mode directly from the built `dist` artifact, failing with build remediation guidance instead of implicit builds.
-- **REQ-095**: MUST exit non-zero from HTTP startup when zero server instances are listening.
-- **REQ-096**: MUST perform soft-shutdown closing HTTP sessions and the listening socket on SIGINT or SIGTERM before exiting.
 - **REQ-010**: MUST return the full tool set when the persisted `enabledTools` setting is unset, empty, or `*`.
 - **REQ-011**: MUST return the named tool subset when the persisted `enabledTools` setting matches at least one tool name, trimming whitespace and ignoring empty items.
 - **REQ-012**: MUST return the full tool set and log an error when the persisted `enabledTools` setting matches zero tools.
@@ -321,7 +318,6 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 - **REQ-033**: MUST include `raw_place` and the applied field mask when `maps_place_details` runs with `includeRaw: true`.
 - **REQ-034**: MUST derive the legacy place ID from the `places/{id}` resource name, falling back to the `id` field (`extractLegacyPlaceId`).
 - **REQ-035**: MUST compute open-now status from `currentOpeningHours.openNow`, then `regularOpeningHours.openNow`, then period arithmetic using `utcOffsetMinutes` when available, else machine local time (`isCurrentlyOpen`).
-- **REQ-081**: MUST return `nextPageToken` in `maps_search_places` output when the Places API response includes one.
 
 #### Routing Tools
 - **REQ-036**: MUST compute directions for `maps_directions` via Routes `computeRoutes`, returning routes, summary, and total distance/duration in value and text form.
@@ -348,7 +344,7 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 - **REQ-053**: MUST reject static map requests whose assembled URL exceeds 16384 characters with a message advising fewer markers or path points.
 
 #### Composite Tools
-- **REQ-054**: MUST resolve each location string at most once for composite tools: coordinate strings pass range validation (lat ±90, lng ±180) and use geocoding only for a display address whose failure is tolerated; other strings try geocoding then Places Text Search (`resolveLocation`).
+- **REQ-054**: MUST resolve composite-tool locations once: validate coordinates (lat ±90, lng ±180) with best-effort geocode display address, otherwise try geocoding then Places Text Search (`resolveLocation`).
 - **REQ-055**: MUST throw a combined error naming both geocoding and text-search failures when a location string resolves by neither method.
 - **REQ-056**: MUST explore an area by searching each type sequentially (default types: restaurant, cafe, tourist_attraction; default radius 1000 m) and enriching the top N (default 3) results with phone and website for `maps_explore_area`.
 - **REQ-057**: MUST require at least 2 stops for `maps_plan_route`, throwing otherwise.
@@ -369,29 +365,15 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 - **REQ-070**: MUST verify Node >= 24 per `package.json` `engines`, non-zero package version, and API key presence in `doctor` local mode without network calls, exiting 0 only when no check fails.
 - **REQ-071**: MUST add a skipped `live-api` check in `doctor` when `--live` is absent or no API key is configured, making no billable calls.
 - **REQ-072**: MUST probe Geocoding, Places (New), and Routes APIs independently via geocode, search-places, and directions calls in `doctor --live` mode, failing only the probes that error.
-- **REQ-089**: MUST report effective configuration with per-field sources and masked secrets in `doctor` local mode.
-- **REQ-090**: MUST report the Google APIs required by each enabled tool from the tool/API profiles in `doctor` local mode without network calls.
-- **REQ-091**: MUST probe a `--probes`-selected subset of Geocoding, Places (New), and Routes in `doctor --live`, probing all three when `--probes` is absent.
 - **REQ-073**: MUST execute a named tool with JSON parameters for `exec`, accepting exactly the canonical `maps_`-prefixed tool names defined by PRJ-001.
-- **REQ-074**: MUST exit 1 with a JSON error on stderr for `exec` when no API key is configured, when the tool reports `{ success: false }`, when parameters are not valid JSON, or when the tool name is unknown.
+- **REQ-074**: MUST exit 1 with stderr JSON in `exec` when API key is unset, parameters are invalid JSON, tool name is unknown, or result reports `{ success: false }`.
 - **REQ-075**: MUST write successful `exec` results as pretty-printed JSON to stdout with exit code 0.
 - **REQ-076**: MUST read one address per line for `batch-geocode` from `--input` file or stdin when `--input -`, rejecting empty input with exit 1.
 - **REQ-077**: MUST bound `batch-geocode` concurrency between 1 and 50 (default 20), print a JSON summary with counts and per-address results, and write progress to stderr only when `--output` is set.
 - **REQ-078**: MUST write `batch-geocode` results to `--output` file when given, otherwise stdout, and exit 1 when any address failed.
 - **REQ-079**: MUST start the MCP server via `start`/`run` in stdio mode (`--stdio`), HTTP mode (default), or systemd service mode (`--service`), rejecting `--service --stdio` with exit 1.
 - **REQ-080**: MUST log a warning instead of failing when the `start` or `run` server-start command runs in HTTP mode without an API key.
-- **REQ-092**: MUST print valid generic JSON MCP-client registration snippets for stdio and Streamable HTTP to stdout in `snippet`, supporting no CLI-agent targets and writing no file.
-- **REQ-093**: MUST NOT embed API keys or environment variables in `snippet` output; notes MUST point to `api-key` as the configuration path.
-- **REQ-129**: MUST print the `--help` text on stdout and exit 0 when no command argument is supplied, without starting any server.
-- **REQ-130**: MUST print the application version adjacent to the first `mcp-google-api` line in help output.
-- **REQ-131**: MUST list in the help text the management commands `--upgrade`, `--uninstall`, `--ver`, and `--version`, each with a description.
-- **REQ-174**: The `--help` text MUST limit command and option descriptions to user-facing usage (purpose, arguments, defaults, examples) without internal implementation details.
-- **REQ-175**: The `--help` text MUST document the `--develop` and `--dev` upgrade-channel options of `--upgrade`.
-- **REQ-191**: The `--help` text MUST document the `--force` auxiliary option of `--upgrade` as forcing package re-download and complete reinstallation.
-- **REQ-224**: The `--help` text MUST wrap usage, epilog, and description lines at word boundaries without splitting any token mid-word.
-- **REQ-176**: The `--help` text MUST describe `--ver`/`--version` as printing the installed, npmjs-latest, and GitHub-latest versions.
-- **REQ-142**: `start`/`run` MUST resolve the effective API key exclusively from the persisted settings key (REQ-136), treating empty values as unset.
-- **REQ-143**: `start`/`run` with `--stdio` MUST exit 1 before creating any server when REQ-142 resolves no key, printing a stderr JSON error naming the `api-key` command.
+- **REQ-081**: MUST return `nextPageToken` in `maps_search_places` output when the Places API response includes one.
 
 #### Automatic Update Check
 - **REQ-082**: MUST run a startup npm registry update check in non-service stdio/HTTP modes subject to the idle cache (REQ-121), and periodic checks in service mode (REQ-255).
@@ -400,57 +382,106 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 - **REQ-085**: MUST NOT block server startup on the automatic update check and MUST tolerate registry, network, and malformed-response failures with stderr diagnostics only.
 - **REQ-086**: MUST document `auto-update`, `autoUpdate`, `autoUpdateIntervalMinutes`, and periodic service self-update in `README.md` and `docs/CONFIGURATION.md`, stating auto-update defaults to enabled every 5 minutes.
 
-#### Self-Upgrade and Version Reporting
+#### CLI Diagnostics, Startup, and Management
+- **REQ-089**: MUST report effective configuration with per-field sources and masked secrets in `doctor` local mode.
+- **REQ-090**: MUST report the Google APIs required by each enabled tool from the tool/API profiles in `doctor` local mode without network calls.
+- **REQ-091**: MUST probe a `--probes`-selected subset of Geocoding, Places (New), and Routes in `doctor --live`, probing all three when `--probes` is absent.
+- **REQ-092**: MUST print valid generic JSON MCP-client registration snippets for stdio and Streamable HTTP to stdout in `snippet`, supporting no CLI-agent targets and writing no file.
+- **REQ-093**: MUST NOT embed API keys or environment variables in `snippet` output; notes MUST point to `api-key` as the configuration path.
+- **REQ-094**: MUST start stdio mode directly from the built `dist` artifact, failing with build remediation guidance instead of implicit builds.
+- **REQ-095**: MUST exit non-zero from HTTP startup when zero server instances are listening.
+- **REQ-096**: MUST perform soft-shutdown closing HTTP sessions and the listening socket on SIGINT or SIGTERM before exiting.
+
+#### Self-Upgrade, Version Reporting, and CLI Settings Management
 - **REQ-120**: MUST provide top-level `--ver` and `--version` commands that print on stdout exactly three lines with all ` : ` separators column-aligned (REQ-192, REQ-162, REQ-163), exiting 0.
+- **REQ-121**: MUST gate the automatic update check with an idle cache file at `~/.cache/mcp-google-api/check_version_idle-time.json`, skipping the registry request while its `idle_time_epoch` is in the future.
+- **REQ-122**: MUST persist cache fields `last_success_epoch`, `last_success_human`, `idle_time_epoch`, and `idle_time_human` (ISO-8601 UTC) after each executed check, tolerating missing or malformed cache content.
+- **REQ-123**: MUST set the idle window to 3600 seconds when a newer version is found and 86400 seconds otherwise.
+- **REQ-124**: MUST report executed checks on stderr only: `Available Version: <latest> | Installed Version: <current>` plus upgrade command when newer, error on failure, silent otherwise.
+- **REQ-125**: In the default npm channel, `--upgrade` MUST run `npm install -g mcp-google-api@latest` as a child process, echoing its captured output on stderr and propagating its exit code.
+- **REQ-127**: MUST implement `--uninstall` to run `npm uninstall -g mcp-google-api` as a child process with inherited stdio, propagating its exit code.
+- **REQ-128**: MUST print the manual package-manager command and return exit code 1 when a management child process fails to spawn.
+- **REQ-129**: MUST print the `--help` text on stdout and exit 0 when no command argument is supplied, without starting any server.
+- **REQ-130**: MUST print the application version adjacent to the first `mcp-google-api` line in help output.
+- **REQ-131**: MUST list in the help text the management commands `--upgrade`, `--uninstall`, `--ver`, and `--version`, each with a description.
+- **REQ-132**: MUST print on stdout a human-readable summary after a successful `--upgrade` package update stating the starting version and the updated version.
+- **REQ-134**: MUST print `unknown` as the updated version in the `--upgrade` summary when the post-upgrade latest-version probe fails.
+- **REQ-136**: `api-key <key>` MUST persist the supplied Google Maps API key into the DES-018 user settings file atomically.
+- **REQ-137**: `api-key` MUST reject empty, whitespace-only, or REQ-020-invalid keys with a human-readable stderr error and non-zero exit, persisting nothing.
+- **REQ-139**: `api-key` MUST print on stdout a human-readable confirmation stating the configured key masked per DES-016 and exit 0.
+- **REQ-142**: `start`/`run` MUST resolve the effective API key exclusively from the persisted settings key (REQ-136), treating empty values as unset.
+- **REQ-143**: `start`/`run` with `--stdio` MUST exit 1 before creating any server when REQ-142 resolves no key, printing a stderr JSON error naming the `api-key` command.
+- **REQ-146**: `--upgrade` MUST run the REQ-125 package update and the REQ-132 summary in every default-channel invocation without invoking any CLI-agent installer.
+- **REQ-148**: The `auto-update <value>` command MUST accept `enable`, `disable`, `1`, and `0` case-insensitively, resolving to the boolean automatic-update enablement.
+- **REQ-149**: `auto-update` MUST persist the resolved boolean into the DES-018 settings `autoUpdate` field with an atomic write before printing any result.
+- **REQ-150**: `auto-update` MUST print on stdout a human-readable confirmation naming the resulting automatic-update state and exit 0.
+- **REQ-151**: `auto-update` MUST reject a missing or non-accepted value with a human-readable stderr error listing the accepted values, exiting non-zero without persisting anything.
 - **REQ-161**: `--ver` and `--version` MUST probe the npm registry and the GitHub releases API online, bypassing the idle cache gate, before printing the REQ-120 lines.
 - **REQ-162**: `--ver` and `--version` MUST print the second stdout line exactly `Latest @ NPMjs    : <version>` where `<version>` is the latest `mcp-google-api` version published on the npm registry.
 - **REQ-163**: `--ver` and `--version` MUST print the third stdout line exactly `Latest @ GitHub   : <version>` where `<version>` is the latest GitHub release of `Ogekuri/mcp-google-api` with any leading `v` stripped.
 - **REQ-164**: `--ver` and `--version` MUST print `unknown` in place of any REQ-120 version that cannot be determined: failed, disabled, or malformed probe result, or undetermined installed version, rendering failed-probe diagnostics per REQ-181.
-- **REQ-121**: MUST gate the automatic update check with an idle cache file at `~/.cache/mcp-google-api/check_version_idle-time.json`, skipping the registry request while its `idle_time_epoch` is in the future.
-- **REQ-122**: MUST persist cache fields `last_success_epoch`, `last_success_human`, `idle_time_epoch`, and `idle_time_human` (ISO-8601 UTC) after each executed check, tolerating missing or malformed cache content.
-- **REQ-123**: MUST set the idle window to 3600 seconds when a newer version is found and 86400 seconds otherwise.
-- **REQ-124**: MUST report each executed check on stderr only: `Available Version: <latest> | Installed Version: <current>` plus an upgrade command when newer and an error notice on failure; it MUST emit no output when no newer version exists.
-- **REQ-125**: In the default npm channel, `--upgrade` MUST run `npm install -g mcp-google-api@latest` as a child process, echoing its captured output on stderr and propagating its exit code.
-- **REQ-127**: MUST implement `--uninstall` to run `npm uninstall -g mcp-google-api` as a child process with inherited stdio, propagating its exit code.
-- **REQ-128**: MUST print the manual package-manager command and return exit code 1 when a management child process fails to spawn.
-- **REQ-132**: MUST print on stdout a human-readable summary after a successful `--upgrade` package update stating the starting version and the updated version.
-- **REQ-134**: MUST print `unknown` as the updated version in the `--upgrade` summary when the post-upgrade latest-version probe fails.
-- **REQ-146**: `--upgrade` MUST run the REQ-125 package update and the REQ-132 summary in every default-channel invocation without invoking any CLI-agent installer.
+- **REQ-165**: `start`/`run` startup diagnostics MUST identify the application as `MCP Google API server` (distribution name `mcp-google-api`).
+- **REQ-167**: `tools <list|*>` MUST persist the comma-separated enabled-tool allowlist (or `*`) into the settings `enabledTools` field, rejecting unknown tool names with a human-readable stderr error and non-zero exit while persisting nothing.
+- **REQ-168**: `host <host>` MUST persist a non-empty bind hostname into the settings `host` field with a human-readable confirmation, rejecting empty input while persisting nothing.
+- **REQ-169**: `port <port>` MUST persist an integer port 1-65535 into the settings `port` field with a human-readable confirmation, rejecting any other value while persisting nothing.
 - **REQ-170**: `--upgrade` MUST accept a `--develop` option and its equivalent alias `--dev`, selecting the latest tagged GitHub release as the package install source.
 - **REQ-171**: With `--develop` or `--dev` selected, `--upgrade` MUST run `npm install -g https://github.com/Ogekuri/mcp-google-api/releases/download/<tag>/mcp-google-api-<version>.tgz`, the PKG-012 release asset of the tagged commit.
-- **REQ-225**: The develop-channel install asset name MUST be `mcp-google-api-<version>.tgz`, where `<version>` is the REQ-177 probed `tag_name` without any leading `v`.
 - **REQ-172**: The develop-channel `--upgrade` MUST install the latest tagged GitHub release asset in every invocation regardless of the installed version or the branch carrying the tag.
-- **REQ-228**: The develop-channel install child MUST echo its captured output on stderr and MUST propagate its exit code.
 - **REQ-173**: The develop-channel `--upgrade` summary MUST report the probed latest GitHub release version (REQ-177) as the updated version.
+- **REQ-174**: The `--help` text MUST limit command and option descriptions to user-facing usage (purpose, arguments, defaults, examples) without internal implementation details.
+- **REQ-175**: The `--help` text MUST document the `--develop` and `--dev` upgrade-channel options of `--upgrade`.
+- **REQ-176**: The `--help` text MUST describe `--ver`/`--version` as printing the installed, npmjs-latest, and GitHub-latest versions.
 - **REQ-177**: The develop-channel `--upgrade` MUST run one forced probe of `https://api.github.com/repos/Ogekuri/mcp-google-api/releases/latest` bypassing the idle cache gate before spawning any child process.
 - **REQ-178**: When the develop-channel GitHub probe fails, `--upgrade` MUST print a stderr diagnostic carrying the probe message, spawn no child process, and exit non-zero.
 - **REQ-179**: The `--ver`/`--version` npm probe MUST fetch the npm registry packument manifest listing all published package versions using the abbreviated-manifest Accept header.
 - **REQ-180**: The `--ver`/`--version` npm probe MUST resolve the npmjs latest version from the packument `dist-tags.latest` field.
 - **REQ-181**: When the GitHub releases probe fails, `--ver` and `--version` MUST print the third stdout line as `Latest @ GitHub   : unknown (<reason>)` where `<reason>` is the probe diagnostic message.
-- **REQ-192**: `--ver` and `--version` MUST print the first stdout line exactly `Current Installed : <version>` where `<version>` is the installed package version, or `unknown` when undeterminable (REQ-164).
 - **REQ-182**: When a `--upgrade` package-update child exits non-zero with an ENOENT diagnostic in its captured stderr, `--upgrade` MUST force-remove the global package directory and retry the package update once.
-- **REQ-226**: The REQ-182 removal MUST delete the global package directory and every sibling `.mcp-google-api-*` retired directory of the npm global root.
-- **REQ-227**: The REQ-182 removal MUST resolve the npm global root through `npm prefix -g`, MUST run before the retry, and MUST verify the package directory absent.
 - **REQ-183**: When the recovery retry also exits non-zero, `--upgrade` MUST spawn at most one restore child running `npm install -g mcp-google-api@latest`.
-- **REQ-229**: `--upgrade` MUST propagate the recovery retry exit code and MUST report the restore child outcome on stderr only.
-- **REQ-230**: `--upgrade --dev` over an existing global installation MUST exit 0 and MUST leave the installed bin resolving an existing `dist/cli.js`.
 - **REQ-187**: `--upgrade` MUST accept the auxiliary `--force` option combined with the default channel or the `--develop`/`--dev` channel, in any option order.
 - **REQ-188**: With `--force`, the default-channel `--upgrade` MUST run `npm install -g mcp-google-api@latest --force`, forcing package re-download and complete reinstallation.
 - **REQ-189**: With `--force`, the develop-channel `--upgrade` MUST append the npm `--force` flag to the REQ-171 release-asset install command.
 - **REQ-190**: Without `--force`, `--upgrade` MUST run the standard channel-specific update child carrying no force or reinstall option.
-- **REQ-148**: The `auto-update <value>` command MUST accept `enable`, `disable`, `1`, and `0` case-insensitively, resolving to the boolean automatic-update enablement.
-- **REQ-149**: `auto-update` MUST persist the resolved boolean into the DES-018 settings `autoUpdate` field with an atomic write before printing any result.
-- **REQ-150**: `auto-update` MUST print on stdout a human-readable confirmation naming the resulting automatic-update state and exit 0.
-- **REQ-151**: `auto-update` MUST reject a missing or non-accepted value with a human-readable stderr error listing the accepted values, exiting non-zero without persisting anything.
+- **REQ-191**: The `--help` text MUST document the `--force` auxiliary option of `--upgrade` as forcing package re-download and complete reinstallation.
+- **REQ-192**: `--ver` and `--version` MUST print the first stdout line exactly `Current Installed : <version>` where `<version>` is the installed package version, or `unknown` when undeterminable (REQ-164).
 
-#### CLI Settings Management
-- **REQ-136**: `api-key <key>` MUST persist the supplied Google Maps API key into the DES-018 user settings file atomically.
-- **REQ-137**: `api-key` MUST reject empty, whitespace-only, or REQ-020-invalid keys with a human-readable stderr error and non-zero exit, persisting nothing.
-- **REQ-139**: `api-key` MUST print on stdout a human-readable confirmation stating the configured key masked per DES-016 and exit 0.
-- **REQ-165**: `start`/`run` startup diagnostics MUST identify the application as `MCP Google API server` (distribution name `mcp-google-api`).
-- **REQ-167**: `tools <list|*>` MUST persist the comma-separated enabled-tool allowlist (or `*`) into the settings `enabledTools` field, rejecting unknown tool names with a human-readable stderr error and non-zero exit while persisting nothing.
-- **REQ-168**: `host <host>` MUST persist a non-empty bind hostname into the settings `host` field with a human-readable confirmation, rejecting empty input while persisting nothing.
-- **REQ-169**: `port <port>` MUST persist an integer port 1-65535 into the settings `port` field with a human-readable confirmation, rejecting any other value while persisting nothing.
+#### Configuration Interface
+- **REQ-193**: MUST expose the persisted configuration as one canonical schema section `Settings` with parameters `apiKey`, `autoUpdate`, `autoUpdateIntervalMinutes`, `enabledTools`, `host`, `port`, and `logLevel` in that order.
+- **REQ-194**: MUST resolve configuration CLI paths as colon-separated case-sensitive tokens against the canonical schema, excluding the virtual `Application_Configuration` root label.
+- **REQ-195**: MUST reject an unresolvable section, parameter, operation, or index token on stderr with the offending path and exit status 1.
+- **REQ-199**: MUST create the settings directory and initialize the settings file from schema defaults when missing before any configuration display or mutation command, never rewriting an existing file.
+- **REQ-200**: `--print [Path]` MUST render the complete configuration tree, or only the requested section or parameter, with current values.
+- **REQ-201**: `--info [Path]` MUST render the schema documentation tree, or only the requested section or parameter, through the same renderer as `--print`.
+- **REQ-202**: `--print-raw` MUST write the settings file bytes unchanged to stdout without tree formatting, re-serialization, headings, or appended text.
+- **REQ-203**: `--get Path` MUST write the addressed value as bare JSON on stdout without labels, tree decoration, or confirmation text.
+- **REQ-204**: `--set Path Value` MUST parse the value into the schema type, validate the resulting document, persist it atomically, and exit 0.
+- **REQ-205**: `--unset Path` MUST restore the schema default of the addressed parameter or section atomically and exit 0.
+- **REQ-206**: MUST reject a `--set` or `--unset` request with malformed JSON, wrong type, violated constraint, or invalid existing document without mutating the settings file.
+- **REQ-207**: MUST print an English stdout confirmation naming the full canonical path after every successful `--set` and `--unset`, exiting 0.
+- **REQ-208**: MUST print an English stderr diagnostic and exit 1 without stdout output when a configuration command fails.
+- **REQ-209**: MUST render both `--print` and `--info` through one deterministic renderer emitting `├── `, `└── `, `│   `, and four-space segments derived from real configuration nodes only.
+- **REQ-210**: MUST mark only real configuration nodes with `├── ` or `└── ` and render attached metadata as detail lines carrying the owning node continuation prefix.
+- **REQ-211**: MUST display `[Path: <full canonical path>]` on every section heading emitted by `--print` and `--info`.
+- **REQ-212**: MUST render a requested section or parameter as the unconnected output root without invented ancestors or dangling continuation columns.
+- **REQ-213**: `--print` MUST render each scalar parameter with `(default)` or `(custom | default: <JSON default>)` and every string value as a JSON-quoted string.
+- **REQ-215**: `--info` MUST render per parameter a `Default` detail carrying its restoring `--unset` command and a `Set cmd` detail with a schema-valid shell-quoted example.
+- **REQ-217**: MUST render every table through one formatter that sizes columns by display width, aligns all borders, and pads each cell on both sides.
+- **REQ-218**: MUST omit collection tables when empty and MUST NOT mask, truncate, or obfuscate stored values in `--get`, `--print`, or `--print-raw`.
+- **REQ-219**: MUST keep every configuration identifier, description, help line, confirmation, and diagnostic in English.
+- **REQ-220**: MUST document `--print`, `--info`, `--print-raw`, `--get`, `--set`, and `--unset` with complete canonical paths in the CLI help text and `docs/CONFIGURATION.md`.
+- **REQ-222**: MUST validate `enabledTools` (`*` or registered tool names), `port` (integer 1..65535), `autoUpdateIntervalMinutes` (integer 1..1440), and `logLevel` (`debug|info|warn|error`).
+- **REQ-223**: MUST preserve the `tools`, `host`, `port`, `auto-update`, and `api-key` commands while sharing canonical schema defaults and validation.
+
+#### CLI Help, Recovery, and ASCII Table Rendering
+- **REQ-224**: The `--help` text MUST wrap usage, epilog, and description lines at word boundaries without splitting any token mid-word.
+- **REQ-225**: The develop-channel install asset name MUST be `mcp-google-api-<version>.tgz`, where `<version>` is the REQ-177 probed `tag_name` without any leading `v`.
+- **REQ-226**: The REQ-182 removal MUST delete the global package directory and every sibling `.mcp-google-api-*` retired directory of the npm global root.
+- **REQ-227**: The REQ-182 removal MUST resolve the npm global root through `npm prefix -g`, MUST run before the retry, and MUST verify the package directory absent.
+- **REQ-228**: The develop-channel install child MUST echo its captured output on stderr and MUST propagate its exit code.
+- **REQ-229**: `--upgrade` MUST propagate the recovery retry exit code and MUST report the restore child outcome on stderr only.
+- **REQ-230**: `--upgrade --dev` over an existing global installation MUST exit 0 and MUST leave the installed bin resolving an existing `dist/cli.js`.
+- **REQ-242**: Every ASCII table generated by any program module MUST use the rounded corner characters `╭`, `╮`, `╰`, `╯` for its outer borders.
+- **REQ-243**: Every program-generated ASCII table MUST separate its header row from the data block with the double-line separator `╞`, `═`, `╤`, `╪`, `╡`.
 
 #### Systemd User Service, Signals, and Periodic Auto-Update
 - **REQ-244**: The installed `mcp-google-api` bin launcher (`bin/mcp-google-api.mjs`) MUST spawn `dist/cli.js` asynchronously, forwarding `SIGINT`, `SIGTERM`, and `SIGHUP` to the child and propagating its exit status.
@@ -482,37 +513,6 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 - **REQ-268**: When `--allowed-origins` or `--allowed-hosts` are set, `BaseMcpServer` MUST reject untrusted `Origin`/`Host` on `/mcp` with 403 JSON (`-32000`, `no-store`) and serve strict matched-origin CORS plus `OPTIONS /mcp` `204` without `*`.
 - **REQ-269**: `start` and `run` MUST accept `--stateless` to run Streamable HTTP without server-side session storage (`sessionIdGenerator: undefined`), isolating per-request API keys without requiring `mcp-session-id`.
 - **REQ-270**: `snippet --transport http` MUST accept optional `--url <url>` (`https://` or `http://`) to render remote Cloudflare Tunnel endpoint snippets while preserving `--host`/`--port` defaults when omitted.
-
-#### ASCII Table Rendering
-- **REQ-242**: Every ASCII table generated by any program module MUST use the rounded corner characters `╭`, `╮`, `╰`, `╯` for its outer borders.
-- **REQ-243**: Every program-generated ASCII table MUST separate its header row from the data block with the double-line separator `╞`, `═`, `╤`, `╪`, `╡`.
-
-#### Configuration Interface
-- **REQ-193**: MUST expose the persisted configuration as one canonical schema section `Settings` with parameters `apiKey`, `autoUpdate`, `autoUpdateIntervalMinutes`, `enabledTools`, `host`, `port`, and `logLevel` in that order.
-- **REQ-194**: MUST resolve configuration CLI paths as colon-separated case-sensitive tokens against the canonical schema, excluding the virtual `Application_Configuration` root label.
-- **REQ-195**: MUST reject an unresolvable section, parameter, operation, or index token on stderr with the offending path and exit status 1.
-- **REQ-199**: MUST create the settings directory and initialize the settings file from schema defaults when missing before any configuration display or mutation command, never rewriting an existing file.
-- **REQ-200**: `--print [Path]` MUST render the complete configuration tree, or only the requested section or parameter, with current values.
-- **REQ-201**: `--info [Path]` MUST render the schema documentation tree, or only the requested section or parameter, through the same renderer as `--print`.
-- **REQ-202**: `--print-raw` MUST write the settings file bytes unchanged to stdout without tree formatting, re-serialization, headings, or appended text.
-- **REQ-203**: `--get Path` MUST write the addressed value as bare JSON on stdout without labels, tree decoration, or confirmation text.
-- **REQ-204**: `--set Path Value` MUST parse the value into the schema type, validate the resulting document, persist it atomically, and exit 0.
-- **REQ-205**: `--unset Path` MUST restore the schema default of the addressed parameter or section atomically and exit 0.
-- **REQ-206**: MUST reject a `--set` or `--unset` request with malformed JSON, wrong type, violated constraint, or invalid existing document without mutating the settings file.
-- **REQ-207**: MUST print an English stdout confirmation naming the full canonical path after every successful `--set` and `--unset`, exiting 0.
-- **REQ-208**: MUST print an English stderr diagnostic and exit 1 without stdout output when a configuration command fails.
-- **REQ-209**: MUST render both `--print` and `--info` through one deterministic renderer emitting `├── `, `└── `, `│   `, and four-space segments derived from real configuration nodes only.
-- **REQ-210**: MUST mark only real configuration nodes with `├── ` or `└── ` and render attached metadata as detail lines carrying the owning node continuation prefix.
-- **REQ-211**: MUST display `[Path: <full canonical path>]` on every section heading emitted by `--print` and `--info`.
-- **REQ-212**: MUST render a requested section or parameter as the unconnected output root without invented ancestors or dangling continuation columns.
-- **REQ-213**: `--print` MUST render each scalar parameter with `(default)` or `(custom | default: <JSON default>)` and every string value as a JSON-quoted string.
-- **REQ-215**: `--info` MUST render per parameter a `Default` detail carrying its restoring `--unset` command and a `Set cmd` detail with a schema-valid shell-quoted example.
-- **REQ-217**: MUST render every table through one formatter that sizes columns by display width, aligns all borders, and pads each cell on both sides.
-- **REQ-218**: MUST omit collection tables when empty and MUST NOT mask, truncate, or obfuscate stored values in `--get`, `--print`, or `--print-raw`.
-- **REQ-219**: MUST keep every configuration identifier, description, help line, confirmation, and diagnostic in English.
-- **REQ-220**: MUST document `--print`, `--info`, `--print-raw`, `--get`, `--set`, and `--unset` with complete canonical paths in the CLI help text and `docs/CONFIGURATION.md`.
-- **REQ-222**: MUST validate `enabledTools` (`*` or registered tool names), `port` (integer 1..65535), `autoUpdateIntervalMinutes` (integer 1..1440), and `logLevel` (`debug|info|warn|error`).
-- **REQ-223**: MUST preserve the `tools`, `host`, `port`, `auto-update`, and `api-key` commands while sharing canonical schema defaults and validation.
 
 #### Places Autocomplete, Address Validation, Area Insights, and API Extensions
 - **REQ-271**: MUST expose `maps_autocomplete` calling `POST https://places.googleapis.com/v1/places:autocomplete` with `input`, optional `locationBias`/`locationRestriction`, `includedPrimaryTypes`, `includedRegionCodes`, `languageCode`, `regionCode`, `sessionToken`, and `includeQueryPredictions`.
@@ -559,25 +559,25 @@ Components and libraries (evidence: `package.json` `dependencies`/`devDependenci
 - **TST-012**: MUST verify REQ-089/DES-015/DES-016 by running `npm test` (`tests/configResolver.unit.test.ts`): typed resolution from persisted settings with per-field sources and masked secrets.
 - **TST-013**: MUST verify PRJ-009/REQ-090 by running `npm test` (`tests/toolProfiles.unit.test.ts`): all 21 tools mapped to Google APIs with composite tool dependencies included.
 - **TST-014**: MUST verify PRJ-010/REQ-092/REQ-093 by running `npm test` (`tests/snippet.unit.test.ts`): snippets parse as JSON, stdio entries carry command/args only with no key or env material, no file writes.
-- **TST-022**: MUST verify REQ-136/REQ-137/REQ-139/REQ-167/REQ-168/REQ-169 by running `npm test` (`tests/cliConfigCommands.unit.test.ts`): `api-key`, `tools`, `host`, and `port` persist validated settings with human-readable confirmations and reject invalid input without writes.
 - **TST-016**: MUST verify REQ-009/REQ-095/REQ-096/REQ-246/REQ-247 by running `npm test` (`tests/httpLifecycle.unit.test.ts`): invalid port fails startup, zero listening instances exit non-zero, and soft-shutdown rejects new requests with 503 while draining active requests.
 - **TST-017**: MUST verify REQ-079/REQ-129/REQ-130/REQ-131/REQ-165/REQ-191/REQ-224/REQ-244/REQ-248 by running `npm test` (`tests/cliSpawn.unit.test.ts`): spawned CLI verifies HTTP startup, `--service --stdio` rejection, signal forwarding, help text, and exit codes.
-- **TST-020**: MUST verify PKG-008/PKG-009/PKG-010/PKG-012/PKG-026/PKG-027/PKG-028/PKG-029/PKG-030/PKG-031/PKG-032/PKG-042/PKG-043/PKG-110/PKG-111/PKG-112/PKG-113 by running `npm test` (`tests/ciContract.unit.test.ts`): `.github/workflows/ci.yml` is absent, the single release job resolves master and develop reachability before the pre-built artifact resolution, fails on neither-branch tags, runs no dependency install, build, pack, or verification script, verifies the committed `dist/mcp-google-api-<version>.tgz` through `git cat-file` before publish and release creation, gates `npm publish` of that tarball on master reachability while develop-only tags release without publishing, and publish authenticates via OIDC Trusted Publishing with `id-token: write`, no `NPM_TOKEN`/`NODE_AUTH_TOKEN`, and npm >= 11.5.1 on the pinned Node runtime.
-- **TST-021**: MUST verify PKG-033/PKG-034/PKG-035/PKG-036/PKG-037/PKG-038/PKG-039/PKG-040/PKG-075/PKG-116 by running `npm test` (`tests/npmPublishContract.unit.test.ts`): metadata, lockfile identity, and `npm pack --dry-run` tarball-list assertions pass, including the absence of `main`/`exports`, the `bin`/`dist` `files` allowlist with the `!dist/*.tgz` archive exclusion, the single packed `dist/cli.js`, absence of every `skills/` entry, and exclusion of every `.ts`, `*.tgz`, and source map entry; pass when all assertions hold.
+- **TST-020**: MUST verify PKG-008..PKG-010/PKG-012/PKG-026..PKG-032/PKG-042/PKG-043/PKG-110..PKG-113 via `npm test` (`tests/ciContract.unit.test.ts`): single tag-gated job, no build/install/pack, `git cat-file` tarball check, master-only OIDC publish (`id-token: write`, npm >= 11.5.1, no tokens).
+- **TST-021**: MUST verify PKG-033..PKG-040/PKG-075/PKG-116 via `npm test` (`tests/npmPublishContract.unit.test.ts`): metadata, lockfile parity, no `main`/`exports`, `bin`/`dist` allowlist excluding `dist/*.tgz`, single `dist/cli.js`, and no `skills/`, `.ts`, `*.tgz`, or maps.
+- **TST-022**: MUST verify REQ-136/REQ-137/REQ-139/REQ-167/REQ-168/REQ-169 by running `npm test` (`tests/cliConfigCommands.unit.test.ts`): `api-key`, `tools`, `host`, and `port` persist validated settings with human-readable confirmations and reject invalid input without writes.
 - **TST-023**: MUST verify REQ-132/REQ-146/REQ-170/REQ-171/REQ-172/REQ-173/REQ-177/REQ-178/REQ-187-REQ-190/REQ-225/REQ-228 by running `npm test` (`tests/upgradeManager.unit.test.ts`): channel probing, tarball install, `--force`, and summary output without CLI-agent install children.
-- **TST-034**: MUST verify REQ-182/REQ-183/REQ-226/REQ-227/REQ-229/REQ-230 by running `npm test` (`tests/upgradeManager.unit.test.ts`): injected spawn and filesystem stubs assert the ENOENT recovery resolves the npm global root, removes the package directory plus every retired directory, retries once, spawns at most one restore child on retry failure, and propagates the retry exit code.
-- **TST-024**: MUST verify PKG-058/PKG-059/PKG-060/PKG-061/PKG-062/PKG-123/PKG-124/PKG-147/PKG-148 by running `npm test` (`tests/preReleaseCheck.unit.test.ts`): stage order, fail-fast wiring, repository-root execution, publication-free pipeline, temporary-directory build output, and no executable `dist/` reference; sandbox runs assert fail-fast exit 1, a byte-identical pre-existing `dist/`, the pre-flight static source-code check invoking `cli-usereq static-check` with the repository base path and discarded stdout, and the abort naming `cli-usereq` when it is absent from `PATH`.
+- **TST-024**: MUST verify PKG-058..PKG-062/PKG-123/PKG-124/PKG-147/PKG-148 via `npm test` (`tests/preReleaseCheck.unit.test.ts`): stage order, fail-fast, temp build, untouched `dist/`, no publication, `cli-usereq static-check` invocation (stdout discarded), and abort when missing from `PATH`.
 - **TST-025**: MUST verify REQ-209/REQ-210/REQ-211/REQ-212 by running `npm test` (`tests/configRenderer.unit.test.ts`): golden comparisons cover root children, siblings, nested nodes, detail prefixes, section badges, and requested subtrees byte for byte.
 - **TST-026**: MUST verify REQ-209/REQ-210/REQ-211 by running `npm test` (`tests/configRenderer.unit.test.ts`): a structural validator parses real `--print` and `--info` output and rejects orphan connectors, extra continuation segments, and misplaced markers.
 - **TST-027**: MUST verify REQ-217/REQ-218 by running `npm test` (`tests/configTableRenderer.unit.test.ts`): border alignment, wide-character widths, escaped control characters, and empty-collection table omission are asserted.
 - **TST-028**: MUST verify REQ-193-REQ-195/REQ-199-REQ-208/REQ-213/REQ-215/REQ-217-REQ-220/REQ-222 by running `npm test` (`tests/configCommands.unit.test.ts`): get/set/unset/print/info/print-raw behavior, new settings validation, exit codes, stream separation, and no mutation on rejection.
-- **TST-029**: MUST verify PKG-090/PKG-091/PKG-092/PKG-093 by running `npm test` (`tests/gitignoreDist.unit.test.ts`): static contract asserts the active `.gitignore` re-inclusion of `dist/` and `dist/*.tgz`, the absence of any plain `dist/` exclusion rule, the `!tools/` and `!bin/` tail exceptions, and the validator nested-tarball rejection guard; pass when all assertions hold.
-- **TST-030**: MUST verify PKG-114/PKG-115 by running `npm test` (`tests/docsContract.unit.test.ts`): every `README.md` documentation link that targets an excluded `docs/` document is an absolute repository URL, and every project Markdown document (`README.md`, `CHANGELOG.md`, `docs/**`) contains no non-English marker; pass when all assertions hold.
-- **TST-031**: MUST verify PKG-071/PKG-102/PKG-108/PKG-109/PKG-132/PKG-133/PKG-134/PKG-135/PKG-136 by running `npm test` (`tests/releaseBuildScript.unit.test.ts`): a sandboxed build MUST leave the version-stamped release tarball as the only `dist/` artifact, MUST invoke the artifact validator on that tarball, MUST remove the compiled bundle, MUST remove every foreign-version token entry while preserving version-free non-generated entries, MUST remove its private work directory, and MUST run the cleanup before the compile; pass when all assertions hold.
+- **TST-029**: MUST verify PKG-090..PKG-093 via `npm test` (`tests/gitignoreDist.unit.test.ts`): `.gitignore` re-includes `dist/` and `dist/*.tgz` without plain `dist/` exclusion, keeps `!tools/` and `!bin/`, and rejects nested tarballs.
+- **TST-030**: MUST verify PKG-114/PKG-115 via `npm test` (`tests/docsContract.unit.test.ts`): `README.md` uses absolute repository URLs for excluded `docs/` files, and `README.md`, `CHANGELOG.md`, and `docs/**` stay English-only.
+- **TST-031**: MUST verify PKG-071/PKG-102/PKG-108/PKG-109/PKG-132..PKG-136 via `npm test` (`tests/releaseBuildScript.unit.test.ts`): cleanup before compile, temp-dir removal, validator run, foreign-version purge preserving non-generated entries, bundle removal, and release tarball left alone in `dist/`.
 - **TST-032**: MUST verify PKG-129/PKG-130 by running `npm test` (`tests/buildOutputContract.unit.test.ts`): a sandboxed `build` lifecycle MUST emit only `dist/cli.js` and MUST remove every stale generated output of an earlier build; pass when all assertions hold.
 - **TST-033**: MUST verify PKG-131 by running `npm test` (`tests/buildOutputContract.unit.test.ts`): a sandboxed lifecycle MUST exit non-zero when the compiler fails; pass when all assertions hold.
+- **TST-034**: MUST verify REQ-182/REQ-183/REQ-226/REQ-227/REQ-229/REQ-230 via `npm test` (`tests/upgradeManager.unit.test.ts`): ENOENT recovery resolves `npm prefix -g`, purges package and retired directories, retries once, restores once on failure, and propagates retry exit code.
 - **TST-035**: MUST verify PRJ-019/PRJ-024/PRJ-026/PRJ-029 by running `npm test` (`tests/launcherBundleSource.unit.test.ts`): sandboxed launcher runs assert compiler-preferred build, committed-tarball fallback, dual-source abort, `dist/` byte identity, and temporary-directory cleanup.
-- **TST-038**: MUST verify PKG-140/PKG-141/PKG-142/PKG-143/PKG-144/PKG-145 by running `npm test` (`tests/preReleaseCheck.unit.test.ts`): stubbed-`npm` sandbox runs assert no install in default mode, `npm ci` provisioning under `--install`, provisioning failure aborting in the `provisioning` phase, an unchanged integrity baseline after provisioning, and rejection of unsupported arguments.
+- **TST-038**: MUST verify PKG-140..PKG-145 via `npm test` (`tests/preReleaseCheck.unit.test.ts`): no default install, `--install` runs `npm ci`, abort names `provisioning` on failure, baseline unchanged, and unsupported arguments rejected.
 - **TST-039**: MUST verify REQ-242/REQ-243 by running `npm test` (`tests/configTableRenderer.unit.test.ts`, `tests/configRenderer.unit.test.ts`, `tests/configCommands.unit.test.ts`): validators assert rounded-corner borders and `╞═╪═╡` header separator on generated tables.
 - **TST-040**: MUST verify PKG-146 by running `npm run lint` from the repository root after `npm ci`; pass requires exit status 0 with no ESLint findings for `src/` and `tests/`.
 - **TST-041**: MUST verify DES-032/REQ-253/REQ-254 by running `npm test` (`tests/serviceManager.unit.test.ts`): unit rendering, atomic unit installation, `daemon-reload`, idempotent uninstall, and `systemctl --user` delegation pass with injected mocks.
